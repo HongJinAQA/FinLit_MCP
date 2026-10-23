@@ -1,0 +1,38 @@
+# FinLit-MCP 開發規則
+
+完整規格：docs/architecture_s1.md（System 1 系統架構書）。開始任何里程碑前，先讀該文件中與本次里程碑相關的章節；規格沒寫到的地方先問，不要自行假設。
+
+## 環境
+- 專案使用根目錄的 .venv 虛擬環境（Python 3.11 以上）。若 .venv 不存在，停下來請使用者先完成 M0，不要自行建立。
+- 執行 Python 一律直接用虛擬環境內的直譯器，不依賴 activate：
+  - macOS / Linux：.venv/bin/python
+  - Windows：.venv\Scripts\python.exe
+- 架構書中的 python、pytest、streamlit 指令，一律改用「.venv 直譯器 -m pytest」「.venv 直譯器 -m streamlit run app.py」的形式執行。
+- 安裝套件用「.venv 直譯器 -m pip install 套件名」，安裝後用「.venv 直譯器 -m pip freeze > requirements.txt」更新版本清單。
+- 不得安裝到全域 Python，不得使用 sudo。
+
+## 開發規則
+1. 只做使用者本次指定的里程碑，完成後停下來，不要開始下一個。
+2. 只使用架構書第 2 節列出的套件；不得新增其他套件（例如 LangChain、LlamaIndex）。若認為必要，先說明理由並等待確認。
+3. app.py 只負責畫面；所有邏輯都透過 system1/answer.py 的 answer() 執行。
+4. 資料庫操作只能寫在 shared/db.py；向量庫操作只能寫在 system1/retriever.py 與 scripts/ingest_docs.py。其他檔案不得直接寫 SQL 或呼叫 Chroma，之後換資料庫只需改這幾個檔案。
+5. 模型 ID、temperature、top_k、歷史輪數等設定一律從 config.yaml 讀取；金鑰只從 .env 讀取，不得寫進程式碼、紀錄或 Git。
+6. 不得替 System 1 加入計算工具、即時資料、輸出檢查、重試生成或學習者檔案；這些屬於 System 2。
+7. 不要建立 system2/ 或 servers/ 資料夾。
+8. 不得修改 system1/prompts/system_v1.md，除非使用者明確要求。
+9. 每個函式加上型別註記與繁體中文 docstring；回傳資料結構用 pydantic 定義。
+10. 單元測試不得呼叫 Cloudflare；需要連線的測試標記 @pytest.mark.live。
+
+## Git 與 GitHub
+1. 遠端儲存庫在 GitHub（私有）；main 分支必須隨時可以執行。
+2. 每個里程碑開一個分支：m1-env、m2-retrieval、m3-answer、m4-ui、m5-eval。開始前先執行 git switch main 與 git pull，再用 git switch -c 建立分支。
+3. 驗收指令全部通過後才 commit；一個 commit 只做一件事，一個里程碑可以有多個 commit。
+4. Commit 訊息格式：類型(範圍): [里程碑] 繁體中文摘要。類型用 feat、fix、test、docs、chore，例如：feat(llm): [M1] 新增 Cloudflare 連線與額度錯誤處理。
+5. commit 前先執行 git status 與 git diff --staged 檢查；不得提交 .env、.venv/、data/chroma/、data/finlit.db、__pycache__/。這些必須列在 .gitignore。
+6. commit 後詢問使用者是否 push 分支；不得直接 push 到 main。合併到 main 由使用者在 GitHub 開 Pull Request，經另一位組員看過後合併。
+7. 不得使用 git push --force、git reset --hard，也不得改寫已經 push 的紀錄。
+8. 若發現金鑰已經進入 commit，立刻停止並告知使用者；金鑰需要到 Cloudflare 撤銷重發，只刪檔案不夠。
+
+## 完成回報
+列出：新增或修改的檔案、執行方式、驗收指令與實際輸出、所在分支與 commit 訊息。
+完成的定義：本次里程碑的所有驗收指令都執行通過，且已 commit。
