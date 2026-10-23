@@ -1,0 +1,25 @@
+llm:
+  base_url: "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/ai/v1"
+  model: "@cf/qwen/qwen3-30b-a3b-fp8"
+  temperature: 0.2
+  max_tokens: 800
+  timeout_s: 60
+  max_retries: 2          # 只針對網路錯誤與 5xx，額度用完不重試
+embedding:
+  model: "@cf/baai/bge-m3"
+  batch_size: 50
+retrieval:
+  collection: "kb_v1"
+  top_k: 3
+  chunk_chars: 500
+history:
+  max_turns: 10           # 送進 LLM 的最近對話輪數（一問一答算一輪）
+system1:
+  prompt_file: "system1/prompts/system_v1.md"
+  prompt_version: "s1-v1"
+paths:
+  db: "data/finlit.db"
+  chroma: "data/chroma"
+  docs: "data/docs"
+  logs: "logs"
+timezone: "Asia/Taipei"
