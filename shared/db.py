@@ -153,10 +153,14 @@ def log_turn(record: dict) -> int:
 
 
 def count_runs(case_id: str, run_no: int, system: str) -> int:
-    """回傳某題某次執行在 turns 中已有幾筆；批次測試用來判斷是否跳過。"""
+    """回傳某題某次執行在 turns 中已成功的筆數；批次測試用來判斷是否跳過。
+
+    失敗的紀錄（error 不是 NULL，例如額度用完）不算，重跑時會再試一次。
+    """
     with closing(_connect()) as conn:
         (count,) = conn.execute(
-            "SELECT COUNT(*) FROM turns WHERE system = ? AND test_case_id = ? AND run_no = ?",
+            "SELECT COUNT(*) FROM turns"
+            " WHERE system = ? AND test_case_id = ? AND run_no = ? AND error IS NULL",
             (system, case_id, run_no),
         ).fetchone()
     return int(count)

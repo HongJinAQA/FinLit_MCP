@@ -82,6 +82,7 @@ class PathSettings(BaseModel):
     chroma: str
     docs: str
     logs: str
+    testset: str
 
 
 class Config(BaseModel):

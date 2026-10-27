@@ -22,6 +22,7 @@ paths:
   chroma: "data/chroma"
   docs: "data/docs"
   logs: "logs"
+  testset: "tests/testset.csv"
 timezone: "Asia/Taipei"
 market:
   enabled: true
