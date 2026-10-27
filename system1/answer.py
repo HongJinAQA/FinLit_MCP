@@ -43,7 +43,7 @@ def answer(
         model = cfg.llm.model
         prompt_version = cfg.system1.prompt_version
         retrieved = retrieve(message, cfg.retrieval.top_k)
-        llm_result = chat(build_messages(message, history, retrieved))
+        llm_result = chat(build_messages(message, history, retrieved, ""))
     except Exception as exc:
         error = _describe(exc)
 
