@@ -9,6 +9,7 @@ import system1.answer as answer_module
 from shared.schemas import AnswerResult, Turn
 
 APP = str(Path(__file__).resolve().parent.parent / "app.py")
+APP_TIMEOUT_S = 30
 
 
 def _result(market_codes: list[str], market_text: str, market_error: str | None) -> AnswerResult:
@@ -28,7 +29,8 @@ def _ask(monkeypatch: pytest.MonkeyPatch, result: AnswerResult) -> AppTest:
         return result
 
     monkeypatch.setattr(answer_module, "answer", fake_answer)
-    app = AppTest.from_file(APP).run()
+    # 第一次執行要載入 chromadb 等套件，預設 3 秒逾時在冷啟動時可能不夠
+    app = AppTest.from_file(APP, default_timeout=APP_TIMEOUT_S).run()
     app.chat_input[0].set_value("問題").run()
     return app
 
