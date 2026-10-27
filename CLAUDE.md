@@ -1,6 +1,7 @@
 # FinLit-MCP 開發規則
 
 完整規格：docs/architecture_s1.md（System 1 系統架構書）。開始任何里程碑前，先讀該文件中與本次里程碑相關的章節；規格沒寫到的地方先問，不要自行假設。
+變更規格：docs/s1_change_request.md。與架構書衝突時，以變更規格為準。
 
 ## 環境
 - 專案使用根目錄的 .venv 虛擬環境（Python 3.11 以上）。若 .venv 不存在，停下來請使用者先完成 M0，不要自行建立。
@@ -17,7 +18,7 @@
 3. app.py 只負責畫面；所有邏輯都透過 system1/answer.py 的 answer() 執行。
 4. 資料庫操作只能寫在 shared/db.py；向量庫操作只能寫在 system1/retriever.py 與 scripts/ingest_docs.py。其他檔案不得直接寫 SQL 或呼叫 Chroma，之後換資料庫只需改這幾個檔案。
 5. 模型 ID、temperature、top_k、歷史輪數等設定一律從 config.yaml 讀取；金鑰只從 .env 讀取，不得寫進程式碼、紀錄或 Git。
-6. 不得替 System 1 加入計算工具、即時資料、輸出檢查、重試生成或學習者檔案；這些屬於 System 2。
+6. 不得替 System 1 加入計算工具、輸出檢查、重試生成、學習者檔案、名稱轉代號或資料來源與時效標記；這些屬於 System 2。市場資料只能依 docs/s1_change_request.md 的規格，透過 system1/market_context.py 接入，且這是 System 1 唯一可以呼叫外部 API 的地方。
 7. 不要建立 system2/ 或 servers/ 資料夾。
 8. 不得修改 system1/prompts/system_v1.md，除非使用者明確要求。
 9. 每個函式加上型別註記與繁體中文 docstring；回傳資料結構用 pydantic 定義。
