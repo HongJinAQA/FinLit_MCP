@@ -60,6 +60,21 @@ class System1Settings(BaseModel):
     prompt_version: str
 
 
+class MarketSettings(BaseModel):
+    """證交所與央行市場資料設定；只有 system1/market_context.py 使用。"""
+
+    enabled: bool
+    twse_base_url: str
+    twse_daily_path: str
+    twse_valuation_path: str
+    cbc_oas_url: str
+    cbc_rates_url: str
+    timeout_s: float
+    cache_ttl_s: float
+    max_codes: int
+    simulate_failure: bool
+
+
 class PathSettings(BaseModel):
     """資料檔路徑（相對於專案根目錄）。"""
 
@@ -77,6 +92,7 @@ class Config(BaseModel):
     retrieval: RetrievalSettings
     history: HistorySettings
     system1: System1Settings
+    market: MarketSettings
     paths: PathSettings
     timezone: str
     cf_account_id: str
