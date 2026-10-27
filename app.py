@@ -17,11 +17,13 @@ QUOTA_MESSAGE = "今日免費額度已用完，請於台灣時間早上 8 點後
 
 
 class ChatMessage(BaseModel):
-    """畫面上的一則訊息；助教訊息另外帶引用段落與耗時。"""
+    """畫面上的一則訊息；助教訊息另外帶引用段落、使用的市場資料與耗時。"""
 
     role: Literal["user", "assistant"]
     content: str
     sources: list[str] = []
+    market_codes: list[str] = []
+    market_text: str = ""  # 實際放進提示詞的市場資料文字
     latency_ms: int | None = None
     ok: bool = True        # 助教回答是否成功；失敗的那一輪不送進對話歷史
 
@@ -43,7 +45,10 @@ def history_turns(messages: list[ChatMessage]) -> list[Turn]:
 
 
 def render(message: ChatMessage) -> None:
-    """顯示一則訊息；助教訊息下方加上可收合的引用段落與耗時。"""
+    """顯示一則訊息；助教訊息下方加上可收合的引用段落與耗時，以及使用的市場資料。
+
+    市場資料抓取失敗時不在畫面上提示（System 1 不讓使用者知道），只會看到（無）。
+    """
     with st.chat_message(message.role):
         # Streamlit 會把成對的 $ 當成 LaTeX，金額會被吃掉，所以先跳脫
         st.markdown(message.content.replace("$", "\\$"))
@@ -54,6 +59,12 @@ def render(message: ChatMessage) -> None:
                 else:
                     st.markdown("（沒有引用段落）")
                 st.caption(f"耗時 {message.latency_ms / 1000:.1f} 秒")
+            with st.expander("使用的市場資料"):
+                if message.market_codes or message.market_text:
+                    st.markdown(f"代號：{'、'.join(message.market_codes) or '（無）'}")
+                    st.code(message.market_text or "（無）", language=None, wrap_lines=True)
+                else:
+                    st.markdown("（無）")
 
 
 def main() -> None:
@@ -92,6 +103,8 @@ def main() -> None:
         role="assistant",
         content=QUOTA_MESSAGE if quota_used_up else result.text,
         sources=[f"{chunk.title}（{chunk.chunk_id}）" for chunk in result.retrieved],
+        market_codes=result.market_codes,
+        market_text=result.market_text,
         latency_ms=result.latency_ms,
         ok=result.error is None,
     )
