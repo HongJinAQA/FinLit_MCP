@@ -1,4 +1,4 @@
-"""System 1 唯一的對外入口：檢索 → 組提示詞 → 呼叫 LLM → 寫入紀錄。"""
+"""System 1 唯一的對外入口：檢索 → 市場資料 → 組提示詞 → 呼叫 LLM → 寫入紀錄。"""
 
 import time
 from typing import Optional
@@ -6,7 +6,8 @@ from typing import Optional
 from shared.config import load_config
 from shared.db import log_turn
 from shared.llm_client import chat
-from shared.schemas import AnswerResult, Chunk, LLMResult, Turn
+from shared.schemas import AnswerResult, Chunk, LLMResult, MarketContext, Turn
+from system1.market_context import build_market_context
 from system1.prompt_builder import build_messages
 from system1.retriever import retrieve
 
@@ -29,12 +30,14 @@ def answer(
 ) -> AnswerResult:
     """回答一則問題並寫入 turns；永遠不丟例外，失敗時 text 為固定訊息、error 記錄原因。
 
-    latency_ms 是檢索加上 LLM 呼叫的總耗時，不含寫入資料庫。
+    市場資料抓取失敗不影響回答，原因只記在 market_error。
+    latency_ms 是檢索、市場資料與 LLM 呼叫的總耗時，不含寫入資料庫。
     """
     start = time.perf_counter()
     model = ""
     prompt_version = ""
     retrieved: list[Chunk] = []
+    market = MarketContext(text="", codes=[], error=None)
     llm_result: LLMResult | None = None
     error: str | None = None
 
@@ -43,7 +46,8 @@ def answer(
         model = cfg.llm.model
         prompt_version = cfg.system1.prompt_version
         retrieved = retrieve(message, cfg.retrieval.top_k)
-        llm_result = chat(build_messages(message, history, retrieved, ""))
+        market = build_market_context(message)
+        llm_result = chat(build_messages(message, history, retrieved, market.text))
     except Exception as exc:
         error = _describe(exc)
 
@@ -70,6 +74,8 @@ def answer(
                 "error": error,
                 "test_case_id": test_case_id,
                 "run_no": run_no,
+                "market_codes": market.codes,
+                "market_error": market.error,
             }
         )
     except Exception as exc:
@@ -86,4 +92,7 @@ def answer(
         latency_ms=latency_ms,
         turn_id=turn_id,
         error=error,
+        market_codes=market.codes,
+        market_text=market.text,
+        market_error=market.error,
     )

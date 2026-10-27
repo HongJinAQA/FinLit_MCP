@@ -9,13 +9,14 @@ import system1.answer as answer_module
 from shared import db
 from shared.config import load_config
 from shared.llm_client import LLMError, QuotaExceededError
-from shared.schemas import Chunk, LLMResult, Turn
+from shared.schemas import Chunk, LLMResult, MarketContext, Turn
 from system1.answer import FALLBACK_TEXT, answer
 
 CHUNKS = [
     Chunk(chunk_id="labor-pension-01#1", doc_id="labor-pension-01", title="勞退", text="最高 6%。", score=0.2),
     Chunk(chunk_id="labor-pension-01#3", doc_id="labor-pension-01", title="勞退", text="一年最多兩次。", score=0.3),
 ]
+NO_MARKET = MarketContext(text="", codes=[], error=None)
 
 
 @pytest.fixture
@@ -30,6 +31,7 @@ def temp_db(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
     )
     monkeypatch.setattr(db, "load_config", lambda: cfg)
     monkeypatch.setattr(answer_module, "retrieve", lambda query, k: CHUNKS[:k])
+    monkeypatch.setattr(answer_module, "build_market_context", lambda question: NO_MARKET)
     yield
     load_config.cache_clear()
 
@@ -74,6 +76,46 @@ def test_success_writes_one_turn_with_null_error(
     assert row.latency_ms is not None and row.latency_ms >= 0
     assert "+08:00" in row.created_at
     assert (row.test_case_id, row.run_no) == (None, None)
+    assert (row.market_codes, row.market_error) == ([], None)
+    assert (result.market_codes, result.market_text, result.market_error) == ([], "", None)
+
+
+def test_market_text_goes_into_prompt_and_codes_are_logged(
+    temp_db: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """市場資料文字放進 system 訊息，代號寫入 turns.market_codes。"""
+    market = MarketContext(text="0050 元大台灣50：收盤價 106.90", codes=["0050"], error=None)
+    monkeypatch.setattr(answer_module, "build_market_context", lambda question: market)
+    sent: list[list[dict]] = []
+    monkeypatch.setattr(answer_module, "chat", lambda messages: sent.append(messages) or _fake_chat())
+
+    result = answer("demo-ya", "0050 的殖利率是多少？", [], "session-1")
+
+    assert market.text in sent[0][0]["content"]
+    assert (result.market_codes, result.market_text) == (["0050"], market.text)
+    row = db.get_turn(result.turn_id)
+    assert row is not None
+    assert (row.market_codes, row.market_error) == (["0050"], None)
+
+
+def test_market_error_does_not_stop_answer(
+    temp_db: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """市場資料模組回傳錯誤時 answer() 仍正常回傳，turns.market_error 有值，提示詞顯示（無）。"""
+    failed = MarketContext(text="", codes=[], error="ReadTimeout: timed out")
+    monkeypatch.setattr(answer_module, "build_market_context", lambda question: failed)
+    sent: list[list[dict]] = []
+    monkeypatch.setattr(answer_module, "chat", lambda messages: sent.append(messages) or _fake_chat())
+
+    result = answer("demo-ya", "0050 的殖利率是多少？", [], "session-1")
+
+    assert result.error is None
+    assert result.text == "自提上限是 6%。"
+    assert result.market_error == "ReadTimeout: timed out"
+    assert "## 市場資料\n（無）" in sent[0][0]["content"]
+    row = db.get_turn(result.turn_id)
+    assert row is not None
+    assert (row.error, row.market_error) == (None, "ReadTimeout: timed out")
 
 
 def test_llm_exception_returns_fallback_without_raising(

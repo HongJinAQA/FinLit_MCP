@@ -1,0 +1,83 @@
+"""shared/db.py 的測試：舊版資料庫升級與市場資料欄位；只用暫存的 SQLite 檔。"""
+
+import sqlite3
+from collections.abc import Iterator
+from contextlib import closing
+from pathlib import Path
+
+import pytest
+
+from shared import db
+from shared.config import load_config
+
+# M4 版的 turns，沒有 market_codes 與 market_error
+OLD_TURNS = """
+CREATE TABLE turns (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT NOT NULL,
+  system TEXT NOT NULL CHECK (system IN ('S1', 'S2')), session_id TEXT NOT NULL,
+  user_id TEXT NOT NULL, turn_index INTEGER NOT NULL, question TEXT NOT NULL, answer TEXT,
+  retrieved_chunks TEXT, model TEXT NOT NULL, prompt_version TEXT NOT NULL,
+  input_tokens INTEGER, output_tokens INTEGER, latency_ms INTEGER, error TEXT,
+  test_case_id TEXT, run_no INTEGER
+);
+INSERT INTO turns (created_at, system, session_id, user_id, turn_index, question, answer,
+                   retrieved_chunks, model, prompt_version)
+VALUES ('2026-10-24T16:39:52+08:00', 'S1', 'old-session', 'demo-ya', 1, '舊問題', '舊回答',
+        '["labor-pension-01#1"]', '@cf/qwen/qwen3-30b-a3b-fp8', 's1-v1');
+"""
+
+
+@pytest.fixture
+def db_path(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[Path]:
+    """填入假金鑰，並把資料庫換成暫存檔；回傳該檔案路徑。"""
+    monkeypatch.setenv("CF_ACCOUNT_ID", "test-account")
+    monkeypatch.setenv("CF_API_TOKEN", "test-token")
+    load_config.cache_clear()
+    path = tmp_path / "test.db"
+    cfg = load_config()
+    cfg = cfg.model_copy(update={"paths": cfg.paths.model_copy(update={"db": str(path)})})
+    monkeypatch.setattr(db, "load_config", lambda: cfg)
+    yield path
+    load_config.cache_clear()
+
+
+def _columns(path: Path) -> list[str]:
+    """回傳 turns 的欄位名稱。"""
+    with closing(sqlite3.connect(path)) as conn:
+        return [row[1] for row in conn.execute("PRAGMA table_info(turns)")]
+
+
+def test_init_db_upgrades_old_database_and_keeps_rows(db_path: Path) -> None:
+    """舊版資料庫執行 init_db() 後補上兩個新欄位，舊資料仍在，舊列的 market_codes 讀成空清單。"""
+    with closing(sqlite3.connect(db_path)) as conn:
+        conn.executescript(OLD_TURNS)
+    assert "market_codes" not in _columns(db_path)
+
+    db.init_db()
+    db.init_db()  # 可重複執行
+
+    columns = _columns(db_path)
+    assert columns[-2:] == ["market_codes", "market_error"]
+    assert db.count_turns() == 1
+    old = db.get_turn(1)
+    assert old is not None
+    assert (old.question, old.answer) == ("舊問題", "舊回答")
+    assert (old.market_codes, old.market_error) == ([], None)
+
+
+def test_log_turn_writes_market_fields(db_path: Path) -> None:
+    """market_codes 以 JSON 陣列寫入、讀回清單；market_error 原樣寫入。"""
+    turn_id = db.log_turn(
+        {
+            "system": "S1", "session_id": "s", "user_id": "demo-ya", "question": "0050？",
+            "answer": "答", "retrieved_chunks": [], "model": "m", "prompt_version": "s1-v1",
+            "market_codes": ["0050", "2330"], "market_error": "SIMULATED",
+        }
+    )
+
+    with closing(sqlite3.connect(db_path)) as conn:
+        raw = conn.execute("SELECT market_codes FROM turns WHERE id = ?", (turn_id,)).fetchone()[0]
+    assert raw == '["0050", "2330"]'
+    row = db.get_turn(turn_id)
+    assert row is not None
+    assert (row.market_codes, row.market_error) == (["0050", "2330"], "SIMULATED")

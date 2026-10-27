@@ -30,7 +30,9 @@ CREATE TABLE IF NOT EXISTS turns (
   latency_ms        INTEGER,
   error             TEXT,                             -- NULL 代表成功
   test_case_id      TEXT,                             -- 批次測試才填，例如 F1-03
-  run_no            INTEGER                           -- 第幾次執行，1 至 3
+  run_no            INTEGER,                          -- 第幾次執行，1 至 3
+  market_codes      TEXT,                             -- JSON 陣列，本題實際找到資料的代號
+  market_error      TEXT                              -- 市場資料抓取失敗原因；NULL 代表沒有錯誤
 );
 
 CREATE TABLE IF NOT EXISTS judgments (
@@ -46,6 +48,9 @@ CREATE TABLE IF NOT EXISTS judgments (
 
 CREATE INDEX IF NOT EXISTS idx_turns_case ON turns (system, test_case_id, run_no);
 """
+
+# 舊版資料庫沒有的欄位：欄位名稱 → 型別；_connect() 發現缺少時以 ALTER TABLE 補上
+ADDED_TURN_COLUMNS = {"market_codes": "TEXT", "market_error": "TEXT"}
 
 
 class TurnRecord(BaseModel):
@@ -65,6 +70,8 @@ class TurnRecord(BaseModel):
     error: str | None = None
     test_case_id: str | None = None
     run_no: int | None = None
+    market_codes: list[str] = []
+    market_error: str | None = None
 
 
 class TurnRow(TurnRecord):
@@ -80,19 +87,37 @@ def _db_path() -> Path:
     return PROJECT_ROOT / load_config().paths.db
 
 
+def _upgrade(conn: sqlite3.Connection) -> None:
+    """替舊版資料庫的 turns 補上缺少的欄位；只新增欄位，不刪除或重建資料表。"""
+    existing = {row["name"] for row in conn.execute("PRAGMA table_info(turns)")}
+    for name, column_type in ADDED_TURN_COLUMNS.items():
+        if name not in existing:
+            conn.execute(f"ALTER TABLE turns ADD COLUMN {name} {column_type}")
+    conn.commit()
+
+
 def _connect() -> sqlite3.Connection:
-    """開啟資料庫連線（資料夾不存在就建立），並確保資料表存在。"""
+    """開啟資料庫連線（資料夾不存在就建立），並確保資料表與新欄位存在。"""
     path = _db_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(path)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     conn.executescript(SCHEMA)
+    _upgrade(conn)
     return conn
 
 
+def _to_row(row: sqlite3.Row) -> TurnRow:
+    """把 turns 的一列轉成 TurnRow；JSON 欄位還原成清單，舊資料的 NULL 視為空清單。"""
+    data = dict(row)
+    data["retrieved_chunks"] = json.loads(data["retrieved_chunks"] or "[]")
+    data["market_codes"] = json.loads(data["market_codes"] or "[]")
+    return TurnRow(**data)
+
+
 def init_db() -> None:
-    """建立 turns、judgments 資料表與索引；可重複執行。"""
+    """建立 turns、judgments 資料表與索引，並替舊版資料庫補上新欄位；可重複執行。"""
     with closing(_connect()):
         pass
 
@@ -112,8 +137,8 @@ def log_turn(record: dict) -> int:
             INSERT INTO turns (
               created_at, system, session_id, user_id, turn_index, question, answer,
               retrieved_chunks, model, prompt_version, input_tokens, output_tokens,
-              latency_ms, error, test_case_id, run_no
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              latency_ms, error, test_case_id, run_no, market_codes, market_error
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 created_at, turn.system, turn.session_id, turn.user_id, turn_index,
@@ -121,6 +146,7 @@ def log_turn(record: dict) -> int:
                 json.dumps(turn.retrieved_chunks, ensure_ascii=False),
                 turn.model, turn.prompt_version, turn.input_tokens, turn.output_tokens,
                 turn.latency_ms, turn.error, turn.test_case_id, turn.run_no,
+                json.dumps(turn.market_codes, ensure_ascii=False), turn.market_error,
             ),
         )
         return int(cursor.lastrowid)
@@ -149,6 +175,4 @@ def get_turn(turn_id: int) -> TurnRow | None:
         row = conn.execute("SELECT * FROM turns WHERE id = ?", (turn_id,)).fetchone()
     if row is None:
         return None
-    data = dict(row)
-    data["retrieved_chunks"] = json.loads(data["retrieved_chunks"] or "[]")
-    return TurnRow(**data)
+    return _to_row(row)

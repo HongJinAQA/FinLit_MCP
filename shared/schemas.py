@@ -52,3 +52,6 @@ class AnswerResult(BaseModel):
     latency_ms: int
     turn_id: int | None    # 寫入 SQLite 後的 id
     error: str | None      # None 代表成功
+    market_codes: list[str]        # 本題實際找到資料的代號
+    market_text: str               # 實際放進提示詞的市場資料文字；介面顯示用
+    market_error: str | None       # 市場資料抓取失敗原因；不影響 error
