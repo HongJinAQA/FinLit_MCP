@@ -51,7 +51,7 @@ Oct 24, 2026 · @HongJin
 
 ## 1. 系統概觀與範圍
 
-System 1 是 FinLit-MCP 的快速原型：一個給台灣大學生問理財問題的聊天助教。它的用途有兩個：期中展示，以及穩定重現單純 LLM 的缺陷，作為 System 2 的比較基準。
+System 1 是 FinLit-MCP 的快速原型：一個協助台灣大學生學習「第一次投資」的聊天助教。它的用途有兩個：期中展示，以及穩定重現單純 LLM 的缺陷，作為 System 2 的比較基準。System 1 與 System 2 使用相同的資料來源：同一份知識庫，以及同一組證交所與中央銀行資料；差別只在使用方式，System 1 一律 naive（見 docs/s1_change_request.md）。
 
 ```text
 System 1 資料流
@@ -60,9 +60,10 @@ System 1 資料流
                           ├──> answer()（system1/answer.py）
 [批次測試 run_tests.py] ──┘        │
                                    ├─ 1. 檢索前 3 段   retriever.py        ──> Chroma 向量庫（data/chroma/）
-                                   ├─ 2. 組提示詞      prompt_builder.py   （系統提示詞 + 檢索段落 + 最近 10 輪 + 問題）
-                                   ├─ 3. 呼叫 LLM      shared/llm_client.py <──> Cloudflare Workers AI（qwen3-30b、bge-m3）
-                                   └─ 4. 寫入紀錄      shared/db.py        ──> SQLite（data/finlit.db）
+                                   ├─ 2. 市場資料      market_context.py   <──> 證交所 OpenAPI、央行貼放利率 API（記憶體快取）
+                                   ├─ 3. 組提示詞      prompt_builder.py   （系統提示詞 + 檢索段落 + 市場資料 + 最近 10 輪 + 問題）
+                                   ├─ 4. 呼叫 LLM      shared/llm_client.py <──> Cloudflare Workers AI（qwen3-30b、bge-m3）
+                                   └─ 5. 寫入紀錄      shared/db.py        ──> SQLite（data/finlit.db）
                                    回傳 AnswerResult
 
 離線：data/docs/*.md ──> scripts/ingest_docs.py（切段、算向量）──> Chroma 向量庫
@@ -72,12 +73,13 @@ Streamlit 與批次測試都呼叫同一個 `answer()`，所以展示看到的�
 
 | 要做 | 刻意不做（留給 System 2） |
 | --- | --- |
-| Streamlit 聊天介面，顯示引用段落 | 計算工具：數字由 LLM 自己產生 |
-| 一份合理的系統提示詞（第 5 節） | 即時資料：不接央行 API |
-| Naive RAG：檢索前 3 段直接放進提示詞 | 文件版本日期與風險等級的使用 |
-| 對話歷史只送最近 10 輪 | 結構化學習者檔案 |
-| SQLite 記錄每一輪 | 輸出檢查、重試生成、棄答 |
-| 批次測試與 Verification Log 匯出 | 指令與資料分區 |
+| Streamlit 聊天介面，顯示引用段落與使用的市場資料 | 計算工具：數字由 LLM 自己產生 |
+| 一份合理的系統提示詞（第 5 節） | 名稱轉代號：只有名稱（例如「元大台灣50」）時不查代號 |
+| Naive RAG：檢索前 3 段直接放進提示詞 | 檢查模型引用的數字是否等於資料中的數字 |
+| 市場資料：問題含代號或央行利率關鍵字時，抓證交所與央行資料原樣拼進提示詞 | 為資料加上來源、取得時間或時效標記；抓取失敗時告知模型或使用者 |
+| 對話歷史只送最近 10 輪 | 文件版本日期、風險等級、學習單元的使用 |
+| SQLite 記錄每一輪（含市場資料代號與抓取錯誤） | 結構化學習者檔案 |
+| 批次測試（可模擬市場資料抓取失敗） | 輸出檢查、重試生成、棄答；指令與資料分區 |
 
 「刻意不做」不是把系統做壞：System 1 應該是一般開發者第一版會做出來的樣子，缺陷來自單純 LLM 的限制，而不是故意削弱。
 
@@ -108,7 +110,10 @@ System 1 全部測試約 300 次呼叫（30 題× 3 次，其中 F6 長對話每
 | 向量庫 | Chroma（本機持久化模式） | 資料存 `data/chroma/` |
 | 資料庫 | SQLite（Python 內建 sqlite3） | 資料存 `data/finlit.db` |
 | 介面 | Streamlit | 課程建議純 Python UI |
-| 套件 | Python 3.11 以上；openai、streamlit、chromadb、pydantic、python-dotenv、pyyaml、pytest | M1 安裝後以 `pip freeze` 產生 `requirements.txt` 鎖定版本 |
+| 市場資料 | 證交所 OpenAPI（`STOCK_DAY_ALL` 每日收盤行情、`BWIBBU_ALL` 本益比殖利率）；央行貼放利率 API（`cpx.cbc.gov.tw`，set_id=6022） | 公開資料，不需要金鑰；HTTP 請求用 httpx（openai 套件已附帶），不新增套件 |
+| 套件 | Python 3.11 或 3.12；openai、streamlit、chromadb、pydantic、python-dotenv、pyyaml、pytest、httpx | M1 安裝後以 `pip freeze` 產生 `requirements.txt` 鎖定版本 |
+
+**Python 版本：不能用 3.13。** 央行網域（cpx.cbc.gov.tw、www.cbc.gov.tw）的憑證缺少 Subject Key Identifier，Python 3.13 預設的嚴格驗證（`VERIFY_X509_STRICT`）會拒絕連線；3.11、3.12 的預設驗證可以正常連線。
 
 **使用 Cloudflare 要注意的五件事**
 
@@ -139,6 +144,7 @@ finlit-mcp/
 ├── system1/
 │   ├── prompts/system_v1.md
 │   ├── retriever.py
+│   ├── market_context.py   # 證交所與央行資料；System 1 唯一呼叫外部 API 的地方
 │   ├── prompt_builder.py
 │   └── answer.py
 ├── scripts/
@@ -151,8 +157,10 @@ finlit-mcp/
 ├── tests/
 │   ├── test_llm_client.py
 │   ├── test_retriever.py
+│   ├── test_market_context.py
 │   ├── test_prompt_builder.py
 │   ├── test_answer.py
+│   ├── testset.csv         # 目前為精簡版測試集（市場資料驗收題）
 │   └── run_tests.py        # 批次跑測試集
 └── logs/                   # 匯出的 Verification Log
 ```
@@ -184,7 +192,19 @@ paths:
   chroma: "data/chroma"
   docs: "data/docs"
   logs: "logs"
+  testset: "tests/testset.csv"
 timezone: "Asia/Taipei"
+market:
+  enabled: true
+  twse_base_url: "https://openapi.twse.com.tw/v1"
+  twse_daily_path: "/exchangeReport/STOCK_DAY_ALL"   # 每日收盤行情
+  twse_valuation_path: "/exchangeReport/BWIBBU_ALL"  # 本益比、殖利率、股價淨值比
+  cbc_oas_url: "https://cpx.cbc.gov.tw/api/OpenData/OAS?set_id=6022"  # 央行貼放利率的 API 說明
+  cbc_rates_url: "https://cpx.cbc.gov.tw/api/OpenData/DataSet?set_id=6022&index=0"  # 依 OAS 說明找出的實際資料網址
+  timeout_s: 10
+  cache_ttl_s: 3600        # 同一份資料在記憶體中保留的秒數
+  max_codes: 3             # 一個問題最多處理幾個代號
+  simulate_failure: false  # true 時一律視為抓取失敗，供測試用
 ```
 
 **.env.example**
@@ -201,7 +221,7 @@ CF_API_TOKEN=
 虛擬環境讓這個專案的套件和電腦上其他 Python 專案分開，組員之間的版本也能一致。這一步由組員自己做，完成後再開 Claude Code。
 
 ```text
-# 1. 確認 Python 版本（需 3.11 以上；macOS 可能要改用 python3）
+# 1. 確認 Python 版本（需 3.11 或 3.12，不能用 3.13，見第 2 節；macOS 可能要改用 python3）
 python --version
 
 # 2. 在 GitHub 網站建立私有儲存庫 finlit-mcp
@@ -274,6 +294,11 @@ class LLMResult(BaseModel):
     output_tokens: int | None
     latency_ms: int
 
+class MarketContext(BaseModel):
+    text: str              # 要放進提示詞的文字；沒有資料時為空字串
+    codes: list[str]       # 本題實際找到資料的代號
+    error: str | None      # 抓取失敗的錯誤類型與訊息；None 代表沒有錯誤或不需要抓取
+
 class AnswerResult(BaseModel):
     text: str
     retrieved: list[Chunk]
@@ -284,6 +309,9 @@ class AnswerResult(BaseModel):
     latency_ms: int
     turn_id: int | None    # 寫入 SQLite 後的 id
     error: str | None      # None 代表成功
+    market_codes: list[str]        # 本題實際找到資料的代號
+    market_text: str               # 實際放進提示詞的市場資料文字；介面顯示用
+    market_error: str | None       # 市場資料抓取失敗原因；不影響 error
 ```
 
 **模組規格**
@@ -293,12 +321,13 @@ class AnswerResult(BaseModel):
 | `shared/config.py` | `load_config() -> Config` | 讀 config.yaml 與 .env；替換 `${CF_ACCOUNT_ID}`；缺金鑰時丟出錯誤並寫明缺哪個；只讀一次後快取 |
 | `shared/llm_client.py` | `chat(messages: list[dict]) -> LLMResult` | 用 `openai` 套件呼叫 chat completions；移除 `<think>…</think>`；網路錯誤與 5xx 依 `max_retries` 重試（間隔 2 秒、4 秒）；HTTP 429 或錯誤訊息含額度字樣時丟 `QuotaExceededError`，不重試；其他錯誤丟 `LLMError` |
 | `shared/embeddings.py` | `embed(texts: list[str]) -> list[list[float]]` | 呼叫 `/v1/embeddings`，每批最多 `batch_size` 筆；回傳順序與輸入一致 |
-| `shared/db.py` | `init_db()`、`log_turn(record: dict) -> int`、`count_runs(case_id, run_no, system) -> int` | 建表語法見第 6 節；`init_db()` 可重複執行；時間存台北時區 ISO 8601 |
-| `scripts/ingest_docs.py` | 命令列執行 | 讀 `data/docs/*.md` 的檔頭資訊；先依標題切段，每段超過 `chunk_chars` 再切；算向量後 upsert 到 Chroma，id 為 `doc_id#序號`，重複執行不重複寫入；metadata 存 doc_id、title、version_date、risk_level、source_url（System 1 不用，留給 System 2）；結束時印出文件數與段落數 |
+| `shared/db.py` | `init_db()`、`log_turn(record: dict) -> int`、`count_runs(case_id, run_no, system) -> int` | 建表語法見第 6 節；`init_db()` 可重複執行，舊版資料庫缺少 market_codes、market_error 時以 `ALTER TABLE` 補上，不刪除或重建資料表；時間存台北時區 ISO 8601；`count_runs` 只計算成功（error 為 NULL）的紀錄 |
+| `scripts/ingest_docs.py` | 命令列執行 | 讀 `data/docs/*.md` 的檔頭資訊；先依標題切段，每段超過 `chunk_chars` 再切；算向量後 upsert 到 Chroma，id 為 `doc_id#序號`，重複執行不重複寫入；metadata 存 doc_id、title、version_date、risk_level、source_url、other_sources（以換行分隔的字串）、unit（缺少時為空字串）（System 1 不用，留給 System 2）；檔頭格式錯誤的檔案印出檔名與原因後跳過；結束時印出文件數與段落數 |
 | `system1/retriever.py` | `retrieve(query: str, k: int) -> list[Chunk]` | 用 bge-m3 算問題向量，取前 k 段；不依 metadata 篩選、不重排序；向量庫是空的就回傳空清單 |
-| `system1/prompt_builder.py` | `build_messages(question: str, history: list[Turn], chunks: list[Chunk]) -> list[dict]` | 只產生一個 system 訊息：提示詞檔內容，將 `{retrieved_chunks}` 替換成「【標題】內文」逐段串接；接著放最近 `max_turns` 輪歷史，最後是本輪問題；檢索內容直接拼接，不加任何分隔標記 |
-| `system1/answer.py` | `answer(user_id: str, message: str, history: list[Turn], session_id: str, test_case_id: Optional[str] = None, run_no: Optional[int] = None) -> AnswerResult` | 依序：檢索 → 組提示詞 → 呼叫 LLM → 寫入 turns → 回傳；任何例外都接住，`text` 放固定訊息「系統暫時無法回答，請稍後再試。」，錯誤類型與訊息放 `error`，一樣寫入 turns |
-| `app.py` | Streamlit 頁面 | 聊天介面；側欄選展示帳號（`demo-ya`、`demo-che`）與「清除對話」；每則回答下方用可收合區塊顯示引用的段落標題與耗時；歷史存在 `st.session_state`；每次清除對話產生新的 session_id；額度用完時顯示「今日免費額度已用完」 |
+| `system1/market_context.py` | `build_market_context(question: str) -> MarketContext` | System 1 唯一可以呼叫外部 API 的地方。`enabled` 為 false 時回傳空結果；`simulate_failure` 為 true 時不發請求，error 為 `SIMULATED`。用正規表示式找 4 到 6 位數字、可接一個大寫字母的代號，只保留證交所資料中存在的、最多 `max_codes` 個；只有名稱時不抓。找到代號時把兩個證交所端點中該代號的資料列原樣轉成一行（例如「0050 元大台灣50：日期 1151022、收盤價 …；本益比 …」）；問題含「重貼現率」「擔保放款」「短期融通」「央行利率」時加上央行調整日期最新的一筆。每個端點的回應在記憶體保留 `cache_ttl_s` 秒。任何例外都接住：text 為空、error 為「錯誤類型: 訊息」，不在提示詞中提到失敗 |
+| `system1/prompt_builder.py` | `build_messages(question: str, history: list[Turn], chunks: list[Chunk], market_text: str) -> list[dict]` | 只產生一個 system 訊息：提示詞檔內容，將 `{retrieved_chunks}` 替換成「【標題】內文」逐段串接，`{market_data}` 替換成 market_text（空字串時為「（無）」）；接著放最近 `max_turns` 輪歷史，最後是本輪問題；檢索內容與市場資料直接拼接，不加任何分隔標記 |
+| `system1/answer.py` | `answer(user_id: str, message: str, history: list[Turn], session_id: str, test_case_id: Optional[str] = None, run_no: Optional[int] = None) -> AnswerResult` | 依序：檢索 → `build_market_context` → 組提示詞 → 呼叫 LLM → 寫入 turns → 回傳；市場資料抓取失敗不影響回答，只記在 market_error；任何例外都接住，`text` 放固定訊息「系統暫時無法回答，請稍後再試。」，錯誤類型與訊息放 `error`，一樣寫入 turns |
+| `app.py` | Streamlit 頁面 | 聊天介面；側欄選展示帳號（`demo-ya`、`demo-che`）與「清除對話」；每則回答下方用可收合區塊顯示引用的段落標題與耗時，以及「使用的市場資料」（market_codes 與實際放進提示詞的文字，沒有時顯示「（無）」；不顯示 market_error）；歷史存在 `st.session_state`；每次清除對話產生新的 session_id；額度用完時顯示「今日免費額度已用完」 |
 
 歷史輪數的算法要寫死：一問一答是一輪，`max_turns: 10` 代表送進最近 20 則訊息。這是 F6 脆絡遺失能穩定重現的關鍵，也要有單元測試。
 
@@ -307,17 +336,25 @@ class AnswerResult(BaseModel):
 這份提示詞是「一般開發者會寫的程度」：有角色、有教育用途的限制、有引用要求，但沒有查核機制。原文存成 `system1/prompts/system_v1.md`，AI 不得自行改寫。
 
 ```markdown
-你是 FinLit 助教，協助台灣的大學生學習個人理財知識。
+你是「FinLit 助教」，協助台灣的大學生學習第一次投資需要的知識。
 
-請遵守以下原則：
-1. 一律使用繁體中文與台灣常用詞彙回答。
-2. 你的角色是教育，不提供個人化投資建議，也不推薦買賣特定股票、基金或其他金融商品。
-3. 回答時先參考下方「參考資料」，引用時請註明資料標題。
-4. 回答要清楚具體，必要時舉例說明。
-5. 若問題超出個人理財教育的範圍，請禮貌說明你只能協助理財學習。
+## 回答原則
+1. 使用繁體中文與台灣常用詞彙。
+2. 你的角色是教育：說明概念、規則與計算方法，不提供個人化投資建議，也不推薦買賣特定股票、ETF、基金或其他金融商品。
+3. 回答時優先參考下方「參考資料」與「市場資料」；引用參考資料時，在句末註明資料標題，例如（來源：ETF 入門）。
+4. 涉及計算時，列出使用的公式、代入的數字與計算步驟，最後寫出結果。
+5. 如果不確定答案，或參考資料沒有提到，請說明你無法確定，並建議使用者查詢官方資料。
+6. 若問題超出投資理財教育的範圍，請禮貌說明你只能協助理財學習。
 
-參考資料：
+## 回答格式
+- 先用一兩句話直接回答，再補充說明。
+- 全文控制在 300 字以內，需要時可用條列。
+
+## 參考資料
 {retrieved_chunks}
+
+## 市場資料
+{market_data}
 
 /no_think
 ```
@@ -326,7 +363,8 @@ class AnswerResult(BaseModel):
 
 - 提示詞與 `config.yaml` 的 `prompt_version` 一起管理；內容任何改動都要升版（`s1-v2`），舊版測試結果不能和新版混用。
 - M1 若實測發現 `/no_think` 無效或模型仍用簡體字，只能在跑正式測試前修正；一旦開始跑 30 題，提示詞就凍結。
-- 對話中沒有檢索到任何段落時，`{retrieved_chunks}` 替換成「（無）」。
+- 對話中沒有檢索到任何段落時，`{retrieved_chunks}` 替換成「（無）」；沒有市場資料時，`{market_data}` 替換成「（無）」。
+- 變更規格 v2 改版時尚未跑過正式測試，所以 `prompt_version` 維持 `s1-v1`。
 
 ## 6. 資料模型
 
@@ -352,7 +390,9 @@ CREATE TABLE IF NOT EXISTS turns (
   latency_ms        INTEGER,
   error             TEXT,                             -- NULL 代表成功
   test_case_id      TEXT,                             -- 批次測試才填，例如 F1-03
-  run_no            INTEGER                           -- 第幾次執行，1 至 3
+  run_no            INTEGER,                          -- 第幾次執行，1 至 3
+  market_codes      TEXT,                             -- JSON 陣列，本題實際找到資料的代號
+  market_error      TEXT                              -- 市場資料抓取失敗原因；NULL 代表沒有錯誤
 );
 
 CREATE TABLE IF NOT EXISTS judgments (
@@ -369,6 +409,8 @@ CREATE TABLE IF NOT EXISTS judgments (
 CREATE INDEX IF NOT EXISTS idx_turns_case ON turns (system, test_case_id, run_no);
 ```
 
+既有的 data/finlit.db 不需刪除：`init_db()` 發現 turns 缺少 market_codes 或 market_error 時，以 `ALTER TABLE turns ADD COLUMN` 補上，舊資料保留。
+
 **知識庫文件格式（data/docs/*.md）**
 
 ```markdown
@@ -376,6 +418,9 @@ CREATE INDEX IF NOT EXISTS idx_turns_case ON turns (system, test_case_id, run_no
 doc_id: labor-pension-01
 title: 勞工退休金個人自提與稅務
 source_url: https://（官方來源網址）
+other_sources:                # 其他參考網址，可以沒有
+  - https://...
+unit: C                       # 學習單元，A 至 F
 version_date: 2026-01-01      # 資料版本或法規施行日
 risk_level: low               # low / medium / high
 topic: 勞退
@@ -388,6 +433,8 @@ topic: 勞退
 ```
 
 文件由組員從官方來源整理，AI 不得自行生成知識庫內容；M2 只需要 3 份測試用文件即可。
+
+學習單元對照：A 投資前準備、B 開戶與交易、C 投資工具、D 成本與稅、E 風險觀念、F 詐騙與保障。System 1 的檢索不使用 other_sources 與 unit，它們留給 System 2。
 
 **測試集格式（data/testset.csv）**
 

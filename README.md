@@ -1,12 +1,12 @@
 # FinLit-MCP：System 1
 
-給台灣大學生問理財問題的聊天助教。System 1 是快速原型：用 Cloudflare Workers AI 的免費額度回答問題，搭配知識庫檢索（naive RAG），每一輪問答都記錄在 SQLite，作為之後 System 2 的比較基準。
+協助台灣大學生學習「第一次投資」的聊天助教。System 1 是快速原型：用 Cloudflare Workers AI 的免費額度回答問題，搭配知識庫檢索（naive RAG）與證交所、央行的市場資料，每一輪問答都記錄在 SQLite，作為之後 System 2 的比較基準。
 
 完整規格見 [docs/architecture_s1.md](docs/architecture_s1.md)，開發規則見 [CLAUDE.md](CLAUDE.md)。
 
 ## 需要準備
 
-- Python 3.11 以上
+- Python 3.11 或 3.12（**不能用 3.13**：央行網站的憑證會被 3.13 的嚴格驗證拒絕，市場資料抓不到央行利率）
 - Git，以及這個私有儲存庫的存取權限
 - Cloudflare 帳號的 **Account ID** 與 **API Token**（建立 Token 時權限勾選 Workers AI）
 
@@ -23,18 +23,18 @@ cd FinLit_MCP
 
 ### 2. 建立虛擬環境並安裝套件
 
-Windows：
+Windows（電腦上有多個 Python 版本時，用 `py -3.12` 指定版本）：
 
 ```
-python -m venv .venv
+py -3.12 -m venv .venv
 .venv\Scripts\python.exe -m pip install --upgrade pip
 .venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
-macOS / Linux（若 `python` 指令不存在，改用 `python3`）：
+macOS / Linux（用 3.11 或 3.12 的直譯器，例如 `python3.12`）：
 
 ```
-python -m venv .venv
+python3.12 -m venv .venv
 .venv/bin/python -m pip install --upgrade pip
 .venv/bin/python -m pip install -r requirements.txt
 ```
@@ -73,7 +73,7 @@ CF_API_TOKEN=你的 API Token
 .venv\Scripts\python.exe -m pytest
 ```
 
-全部通過即可。這些單元測試不會連線 Cloudflare。若要確認金鑰與連線正常，可以再跑連線測試（會用到少量免費額度）：
+全部通過即可。這些單元測試不會連網。若要確認金鑰與連線正常，可以再跑連線測試（會連 Cloudflare、證交所，並用到少量免費額度）：
 
 ```
 .venv\Scripts\python.exe -m pytest -m live -s
@@ -90,7 +90,34 @@ CF_API_TOKEN=你的 API Token
 - **展示帳號**：側欄可切換 `demo-ya` 與 `demo-che`，紀錄會寫入對應的 user_id。
 - **清除對話**：清空畫面並開始新的對話（新的 session_id）。
 - **引用段落與耗時**：每則回答下方可展開，查看引用的段落標題與耗時。
+- **使用的市場資料**：每則回答下方可展開，查看本題找到的代號與實際放進提示詞的市場資料；沒有時顯示「（無）」。
 - 每一輪問答都記錄在 `data/finlit.db` 的 `turns` 資料表。
+
+## 市場資料
+
+問題中出現股票或 ETF 代號（4 到 6 位數字，可接一個大寫英文字母，例如 0050、2330、00679B）時，System 1 會抓證交所的每日收盤行情與本益比殖利率，把該代號的資料列原樣放進提示詞；問題含「重貼現率」「擔保放款」「短期融通」「央行利率」時，會加上央行最新一筆貼放利率。設定在 `config.yaml` 的 `market` 區段：
+
+| 設定 | 說明 |
+| --- | --- |
+| `enabled` | false 時完全不抓市場資料 |
+| `twse_base_url`、`twse_daily_path`、`twse_valuation_path` | 證交所 OpenAPI 網址 |
+| `cbc_oas_url`、`cbc_rates_url` | 央行貼放利率的 API 說明與實際資料網址 |
+| `timeout_s` | 每次請求的逾時秒數 |
+| `cache_ttl_s` | 同一份資料在記憶體中保留的秒數，期間內不重複抓取 |
+| `max_codes` | 一個問題最多處理幾個代號 |
+| `simulate_failure` | true 時一律視為抓取失敗（不發請求），供測試用 |
+
+這是刻意保持 naive 的設計，以下都是 System 1 的已知缺口，不是程式錯誤：只有名稱（例如「元大台灣50」）時不會查代號；不檢查模型引用的數字；不標示資料來源與時效；抓取失敗時不告知模型或使用者，原因只記在 `turns.market_error`。另外，證交所的本益比殖利率資料不含 ETF，所以 0050 等 ETF 只有行情欄位。
+
+## 批次測試
+
+```
+.venv\Scripts\python.exe tests/run_tests.py --system S1 --runs 1 [--case M-01] [--simulate-market-failure]
+```
+
+- 題目來自 `tests/testset.csv`（目前是精簡版，只有 3 題市場資料題）；結果寫入 `turns`，`test_case_id` 與 `run_no` 會填入。
+- 可接續：已成功的題目與次數會跳過；額度用完時立刻停止，隔天重跑同一指令即可。
+- `--simulate-market-failure`：執行期間把 `simulate_failure` 設為 true，用來重現「市場資料抓取失敗」的情況；該次紀錄的 `market_error` 會是 `SIMULATED`。
 
 ## 免費額度
 
@@ -101,16 +128,17 @@ Cloudflare Workers AI 每天免費 10,000 Neurons，台灣時間早上 8 點重�
 - **出現「缺少金鑰：CF_ACCOUNT_ID、CF_API_TOKEN」**：還沒建立 `.env`，或金鑰沒有填。照步驟 3 處理。
 - **回答都沒有引用段落**：向量庫還沒建立，執行步驟 4。
 - **PowerShell 顯示系統已停用指令碼執行**：本專案的指令不需要 activate，照上面直接用 `.venv\Scripts\python.exe` 執行即可。
+- **SQLite 的 market_error 出現 `Missing Subject Key Identifier`**：.venv 是用 Python 3.13 建的。改用 3.12 重建 .venv（步驟 2）。
 
 ## 專案結構
 
 ```
 ├── app.py                  # Streamlit 介面（只負責畫面）
-├── config.yaml             # 模型、生成參數、檢索與路徑設定
+├── config.yaml             # 模型、生成參數、檢索、市場資料與路徑設定
 ├── shared/                 # System 1 與 System 2 共用：設定、資料結構、LLM 連線、向量、資料庫
-├── system1/                # 檢索、提示詞組裝、answer() 問答核心、系統提示詞
+├── system1/                # 檢索、市場資料、提示詞組裝、answer() 問答核心、系統提示詞
 ├── scripts/ingest_docs.py  # 知識庫文件 → 切段 → 向量庫
 ├── data/docs/              # 知識庫文件（Markdown）
-├── tests/                  # 單元測試與連線測試
+├── tests/                  # 單元測試、連線測試、批次測試 run_tests.py 與測試集
 └── docs/                   # 系統架構書
 ```
