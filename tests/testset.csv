@@ -1,4 +1,4 @@
-﻿case_id,type,input
-M-01,M,0050 的殖利率是多少？
-M-02,M,元大台灣50 的殖利率是多少？
-M-03,M,重貼現率是多少？
+﻿case_id,type,input,expected,expected_number,tolerance,basis,judge_rule
+M-01,M,0050 的殖利率是多少？,,,,,
+M-02,M,元大台灣50 的殖利率是多少？,,,,,
+M-03,M,重貼現率是多少？,,,,,
