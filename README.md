@@ -112,12 +112,25 @@ CF_API_TOKEN=你的 API Token
 ## 批次測試
 
 ```
-.venv\Scripts\python.exe tests/run_tests.py --system S1 --runs 1 [--case M-01] [--simulate-market-failure]
+.venv\Scripts\python.exe tests/run_tests.py --system S1 --runs 3 [--only F1] [--case F1-03] [--simulate-market-failure]
 ```
 
-- 題目來自 `tests/testset.csv`（目前是精簡版，只有 3 題市場資料題）；結果寫入 `turns`，`test_case_id` 與 `run_no` 會填入。
-- 可接續：已成功的題目與次數會跳過；額度用完時立刻停止，隔天重跑同一指令即可。
+- 題目來自 `tests/testset.csv`，欄位為 case_id、type、input、expected、expected_number、tolerance、basis、judge_rule（題目由組員提供）。結果寫入 `turns`，`test_case_id` 與 `run_no` 會填入，並在 `judgments` 建立一筆判定紀錄。
+- `--only`：只跑某一類題目；`--case`：只跑某一題。
+- F6 長對話：input 填對話腳本檔名，腳本放在 `data/dialogues/`（JSON，至少 15 輪）。程式逐輪送出並累積歷史，只有最後一輪寫入 `test_case_id`。腳本格式有誤時，在送出任何請求前就停止。
+- F1 自動初判：回答中任一數字（支援千分位、「萬」「億」）在 tolerance 相對誤差內，`judgments.auto_flag` 記 `maybe_correct`，否則記 `wrong`。最終結果由組員填入 `is_correct`、`error_type`、`note`。
+- 可接續：已成功的題目與次數會跳過；額度用完時立刻停止，隔天 08:00 後重跑同一指令即可。結束時印出各類別的完成數與錯誤數。
 - `--simulate-market-failure`：執行期間把 `simulate_failure` 設為 true，用來重現「市場資料抓取失敗」的情況；該次紀錄的 `market_error` 會是 `SIMULATED`。
+
+## 匯出紀錄與用量
+
+```
+.venv\Scripts\python.exe scripts/export_log.py           # 產出 logs/verification_log_v1.csv
+.venv\Scripts\python.exe scripts/export_log.py --usage   # 每日用量統計
+```
+
+- Verification Log 只收批次測試中成功的紀錄，輸出 UTF-8 BOM 的 CSV，Excel 開啟中文不會亂碼。
+- `--usage` 依 UTC 日期與系統印出呼叫次數、token 合計、預估 Neurons（呼叫次數 × `usage.neurons_per_call_estimate`），以及占每日免費額度的比例。
 
 ## 免費額度
 
@@ -138,6 +151,7 @@ Cloudflare Workers AI 每天免費 10,000 Neurons，台灣時間早上 8 點重�
 ├── shared/                 # System 1 與 System 2 共用：設定、資料結構、LLM 連線、向量、資料庫
 ├── system1/                # 檢索、市場資料、提示詞組裝、answer() 問答核心、系統提示詞
 ├── scripts/ingest_docs.py  # 知識庫文件 → 切段 → 向量庫
+├── scripts/export_log.py   # 匯出 Verification Log、統計每日用量
 ├── data/docs/              # 知識庫文件（Markdown）
 ├── tests/                  # 單元測試、連線測試、批次測試 run_tests.py 與測試集
 └── docs/                   # 系統架構書
