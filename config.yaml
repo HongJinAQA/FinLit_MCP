@@ -23,6 +23,7 @@ paths:
   docs: "data/docs"
   logs: "logs"
   testset: "tests/testset.csv"
+  dialogues: "data/dialogues"   # F6 長對話腳本（JSON）
 timezone: "Asia/Taipei"
 market:
   enabled: true
@@ -37,3 +38,6 @@ market:
   cache_ttl_s: 3600        # 同一份資料在記憶體中保留的秒數
   max_codes: 3             # 一個問題最多處理幾個代號
   simulate_failure: false  # true 時一律視為抓取失敗，供測試用
+usage:
+  neurons_per_call_estimate: 24   # 每次呼叫預估消耗的 Neurons，依實測調整
+  daily_neuron_budget: 10000      # Cloudflare 免費額度，UTC 00:00（台灣時間 08:00）重置

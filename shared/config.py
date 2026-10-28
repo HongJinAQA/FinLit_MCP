@@ -83,6 +83,14 @@ class PathSettings(BaseModel):
     docs: str
     logs: str
     testset: str
+    dialogues: str
+
+
+class UsageSettings(BaseModel):
+    """用量統計設定；scripts/export_log.py --usage 用來估算免費額度。"""
+
+    neurons_per_call_estimate: float
+    daily_neuron_budget: float
 
 
 class Config(BaseModel):
@@ -95,6 +103,7 @@ class Config(BaseModel):
     system1: System1Settings
     market: MarketSettings
     paths: PathSettings
+    usage: UsageSettings
     timezone: str
     cf_account_id: str
     cf_api_token: SecretStr
