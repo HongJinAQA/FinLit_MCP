@@ -32,6 +32,14 @@ class LLMResult(BaseModel):
     latency_ms: int
 
 
+class MarketContext(BaseModel):
+    """一個問題用到的市場資料；由 system1/market_context.py 產生。"""
+
+    text: str              # 要放進提示詞的文字；沒有資料時為空字串
+    codes: list[str]       # 本題實際找到資料的代號
+    error: str | None      # 抓取失敗的錯誤類型與訊息；None 代表沒有錯誤或不需要抓取
+
+
 class AnswerResult(BaseModel):
     """answer() 的回傳結果；error 為 None 代表成功。"""
 
@@ -44,3 +52,6 @@ class AnswerResult(BaseModel):
     latency_ms: int
     turn_id: int | None    # 寫入 SQLite 後的 id
     error: str | None      # None 代表成功
+    market_codes: list[str]        # 本題實際找到資料的代號
+    market_text: str               # 實際放進提示詞的市場資料文字；介面顯示用
+    market_error: str | None       # 市場資料抓取失敗原因；不影響 error

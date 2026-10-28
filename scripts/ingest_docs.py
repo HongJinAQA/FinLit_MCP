@@ -34,6 +34,8 @@ class Doc(BaseModel):
     source_url: str
     version_date: str
     risk_level: str
+    other_sources: list[str] = []   # 其他參考網址，可以沒有
+    unit: str = ""                  # 學習單元 A 至 F，缺少時為空字串
     body: str
 
 
@@ -47,19 +49,45 @@ class IngestStats(BaseModel):
 
 
 def parse_doc(path: Path) -> Doc:
-    """讀取一份 Markdown 文件，解析 --- 包住的檔頭；缺欄位時丟出 ValueError。"""
+    """讀取一份 Markdown 文件，解析 --- 包住的檔頭；檔頭格式錯誤或缺欄位時丟出 ValueError。"""
     text = path.read_text(encoding="utf-8-sig").replace("\r\n", "\n")
     match = _FRONT_MATTER.match(text)
     if not match:
         raise ValueError(f"{path.name}：開頭缺少以 --- 包住的檔頭資訊")
 
-    meta = yaml.safe_load(match.group(1)) or {}
+    try:
+        meta = yaml.safe_load(match.group(1)) or {}
+    except yaml.YAMLError as exc:
+        raise ValueError(f"{path.name}：檔頭不是合法的 YAML（{exc}）") from exc
+    if not isinstance(meta, dict):
+        raise ValueError(f"{path.name}：檔頭必須是「欄位: 值」的格式")
+
     missing = [field for field in REQUIRED_FIELDS if not meta.get(field)]
     if missing:
         raise ValueError(f"{path.name}：檔頭缺少 {'、'.join(missing)}")
 
+    other_sources = meta.get("other_sources") or []
+    if not isinstance(other_sources, list) or not all(isinstance(url, str) for url in other_sources):
+        raise ValueError(f"{path.name}：other_sources 必須是網址清單")
+
     # version_date 會被 YAML 讀成日期物件，一律轉成字串存放
-    return Doc(**{field: str(meta[field]) for field in REQUIRED_FIELDS}, body=match.group(2))
+    return Doc(
+        **{field: str(meta[field]) for field in REQUIRED_FIELDS},
+        other_sources=other_sources,
+        unit=str(meta.get("unit") or ""),
+        body=match.group(2),
+    )
+
+
+def load_docs(docs_dir: Path) -> list[Doc]:
+    """讀取資料夾內所有 .md 文件；檔頭有問題的檔案印出檔名與原因後跳過，不中斷匯入。"""
+    docs: list[Doc] = []
+    for path in sorted(docs_dir.glob("*.md")):
+        try:
+            docs.append(parse_doc(path))
+        except ValueError as exc:
+            print(f"跳過 {exc}", file=sys.stderr)
+    return docs
 
 
 def split_sections(body: str) -> list[str]:
@@ -112,7 +140,7 @@ def ingest(docs_dir: Path | None = None) -> IngestStats:
     """匯入資料夾內所有 .md 文件；以 doc_id#序號 upsert，並移除已不存在的舊段落。"""
     cfg = load_config()
     docs_dir = docs_dir or PROJECT_ROOT / cfg.paths.docs
-    docs = [parse_doc(path) for path in sorted(docs_dir.glob("*.md"))]
+    docs = load_docs(docs_dir)
 
     seen: dict[str, str] = {}
     for doc in docs:
@@ -134,6 +162,9 @@ def ingest(docs_dir: Path | None = None) -> IngestStats:
                 "version_date": doc.version_date,
                 "risk_level": doc.risk_level,
                 "source_url": doc.source_url,
+                # Chroma metadata 不接受清單，以換行分隔存成字串；System 1 檢索不使用這兩個欄位
+                "other_sources": "\n".join(doc.other_sources),
+                "unit": doc.unit,
             }
             for _ in pieces
         )

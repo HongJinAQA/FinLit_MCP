@@ -22,4 +22,18 @@ paths:
   chroma: "data/chroma"
   docs: "data/docs"
   logs: "logs"
+  testset: "tests/testset.csv"
 timezone: "Asia/Taipei"
+market:
+  enabled: true
+  # 台灣證券交易所的 API 說明：https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL
+  twse_base_url: "https://openapi.twse.com.tw/v1"
+  twse_daily_path: "/exchangeReport/STOCK_DAY_ALL"   # 證交所(每日收盤行情)
+  twse_valuation_path: "/exchangeReport/BWIBBU_ALL"  # 本益比、殖利率、股價淨值比
+  # 央行的 API 說明：https://cpx.cbc.gov.tw/api/OpenData/OAS?set_id=6022
+  cbc_oas_url: "https://cpx.cbc.gov.tw/api/OpenData/OAS?set_id=6022"  # 央行貼放利率的 API 說明
+  cbc_rates_url: "https://cpx.cbc.gov.tw/api/OpenData/DataSet?set_id=6022&index=0"  # 依 OAS 說明找出的實際資料網址
+  timeout_s: 10            # 連線逾時秒數
+  cache_ttl_s: 3600        # 同一份資料在記憶體中保留的秒數
+  max_codes: 3             # 一個問題最多處理幾個代號
+  simulate_failure: false  # true 時一律視為抓取失敗，供測試用
