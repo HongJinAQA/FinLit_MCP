@@ -82,6 +82,15 @@ class TurnRow(TurnRecord):
     turn_index: int
 
 
+class CaseResult(TurnRow):
+    """批次測試的一筆成功紀錄，加上最新一筆人工或自動判定（沒有判定時為 None）。"""
+
+    is_correct: int | None = None
+    error_type: str | None = None
+    auto_flag: str | None = None
+    note: str | None = None
+
+
 def _db_path() -> Path:
     """回傳 SQLite 檔案的絕對路徑。"""
     return PROJECT_ROOT / load_config().paths.db
@@ -108,12 +117,17 @@ def _connect() -> sqlite3.Connection:
     return conn
 
 
-def _to_row(row: sqlite3.Row) -> TurnRow:
-    """把 turns 的一列轉成 TurnRow；JSON 欄位還原成清單，舊資料的 NULL 視為空清單。"""
+def _row_data(row: sqlite3.Row) -> dict:
+    """把查詢結果的一列轉成 dict；JSON 欄位還原成清單，舊資料的 NULL 視為空清單。"""
     data = dict(row)
     data["retrieved_chunks"] = json.loads(data["retrieved_chunks"] or "[]")
     data["market_codes"] = json.loads(data["market_codes"] or "[]")
-    return TurnRow(**data)
+    return data
+
+
+def _to_row(row: sqlite3.Row) -> TurnRow:
+    """把 turns 的一列轉成 TurnRow。"""
+    return TurnRow(**_row_data(row))
 
 
 def init_db() -> None:
@@ -164,6 +178,41 @@ def count_runs(case_id: str, run_no: int, system: str) -> int:
             (system, case_id, run_no),
         ).fetchone()
     return int(count)
+
+
+def log_judgment(turn_id: int, auto_flag: str | None = None) -> int:
+    """替一筆 turns 建立判定紀錄並回傳 id；is_correct 與 error_type 留給組員填寫。"""
+    with closing(_connect()) as conn, conn:
+        cursor = conn.execute(
+            "INSERT INTO judgments (turn_id, auto_flag) VALUES (?, ?)", (turn_id, auto_flag)
+        )
+        return int(cursor.lastrowid)
+
+
+def list_case_results() -> list[CaseResult]:
+    """列出所有批次測試的成功紀錄（test_case_id 有值、error 為 NULL），依 id 排序。
+
+    同一筆 turns 有多筆判定時，取 id 最大（最新）的那一筆。
+    """
+    with closing(_connect()) as conn:
+        rows = conn.execute(
+            """
+            SELECT t.*, j.is_correct, j.error_type, j.auto_flag, j.note
+            FROM turns AS t
+            LEFT JOIN judgments AS j
+              ON j.id = (SELECT MAX(id) FROM judgments WHERE turn_id = t.id)
+            WHERE t.test_case_id IS NOT NULL AND t.error IS NULL
+            ORDER BY t.id
+            """
+        ).fetchall()
+    return [CaseResult(**_row_data(row)) for row in rows]
+
+
+def list_turns() -> list[TurnRow]:
+    """列出 turns 的全部紀錄，依 id 排序；用量統計用。"""
+    with closing(_connect()) as conn:
+        rows = conn.execute("SELECT * FROM turns ORDER BY id").fetchall()
+    return [_to_row(row) for row in rows]
 
 
 def count_turns() -> int:

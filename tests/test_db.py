@@ -81,3 +81,45 @@ def test_log_turn_writes_market_fields(db_path: Path) -> None:
     row = db.get_turn(turn_id)
     assert row is not None
     assert (row.market_codes, row.market_error) == (["0050", "2330"], "SIMULATED")
+
+
+def _log(question: str, test_case_id: str | None = None, error: str | None = None) -> int:
+    """寫入一筆最簡單的紀錄並回傳 id。"""
+    return db.log_turn(
+        {
+            "system": "S1", "session_id": question, "user_id": "batch", "question": question,
+            "answer": "答", "retrieved_chunks": [], "model": "m", "prompt_version": "s1-v1",
+            "error": error, "test_case_id": test_case_id, "run_no": 1 if test_case_id else None,
+        }
+    )
+
+
+def test_list_case_results_only_successful_batch_turns_with_latest_judgment(db_path: Path) -> None:
+    """只列出有 test_case_id 且成功的紀錄；判定取最新一筆，沒有判定時欄位為 None。"""
+    _log("一般對話")
+    _log("失敗", "F1-01", error="QuotaExceededError: 額度")
+    judged = _log("有判定", "F1-01")
+    plain = _log("沒判定", "F1-02")
+    db.log_judgment(judged, "wrong")
+    latest = db.log_judgment(judged, "maybe_correct")
+    with closing(sqlite3.connect(db_path)) as conn, conn:
+        conn.execute(
+            "UPDATE judgments SET is_correct = 1, error_type = 'F1', note = '人工確認' WHERE id = ?",
+            (latest,),
+        )
+
+    results = db.list_case_results()
+
+    assert [result.id for result in results] == [judged, plain]
+    first, second = results
+    assert (first.auto_flag, first.is_correct, first.error_type, first.note) == (
+        "maybe_correct", 1, "F1", "人工確認"
+    )
+    assert (second.auto_flag, second.is_correct) == (None, None)
+
+
+def test_list_turns_returns_all_rows_in_order(db_path: Path) -> None:
+    """list_turns() 依 id 列出全部紀錄，包含失敗與非批次的紀錄。"""
+    ids = [_log("a"), _log("b", "F1-01", error="LLMError: x")]
+
+    assert [row.id for row in db.list_turns()] == ids
