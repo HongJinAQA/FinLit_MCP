@@ -134,6 +134,19 @@
 3. **M5 的測試集位置：** 架構書是 data/testset.csv，目前程式讀 tests/testset.csv。M5 開始前要決定使用哪一個，題目內容需要組員提供。
 4. **央行 API：** 仍回傳空內容，M6 驗收第 3 題要等央行恢復後重跑。
 
+## 第二部分：修正結果
+
+執行日期：2026-10-28，分支 m4c-audit-fix（自 m4b-s1-update 的 5117eb3 分出）
+
+- 未通過的必修項目：0 項，因此沒有任何程式修正，也沒有 `fix(…): [A-ID]` commit。
+- 建議項目：使用者未指定，不處理。
+- 第 0.3 節的已知缺口：未處理。
+
+| ID | 修正後結果 | 證據 | commit |
+| --- | --- | --- | --- |
+| T1 | 通過 | `.venv\Scripts\python.exe -m pytest -m "not live"` → 50 passed, 3 deselected | 無（不需修正） |
+| T2 | 通過 | HTTP_PROXY、HTTPS_PROXY 設為 http://127.0.0.1:9 後重跑 → 50 passed, 3 deselected | 無（不需修正） |
+
 ## 程式導覽
 
 | 檔案 | 做什麼 | 主要函式的輸入與輸出 | 和哪些檔案互動 |
