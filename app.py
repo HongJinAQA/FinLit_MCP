@@ -1,9 +1,11 @@
-"""FinLit 理財助教（System 1）的 Streamlit 介面；只負責畫面。
+"""FinLit 理財助教的 Streamlit 介面；只負責畫面，所有回答都透過 shared/entry.py（架構書 v3 第 5.12 節）。
 
-側欄切換兩種模式：
-- 知識問答：問答邏輯都交給 system1.answer.answer()。
+側欄切換三種模式：
+- 知識問答：交給 entry.answer()；System 2 的回答在下方列出系統產生的引用。
 - 投資練習：帳戶、試算、成交與前進回合都交給 shared.sim.engine，畫面上的數字全部來自引擎；
-  教練回覆交給 system1.coach.coach_reply()。
+  教練回覆交給 entry.coach_reply()。
+- 查證：貼上貼文，交給 entry.verify_post()；System 2 逐句標註紅黃綠並可展開依據，System 1 只顯示文字。
+config 的 ui.dev_switch 為 true 時，側欄「開發用」可切換 S1／S2（預設為 config 的 system）。
 
 啟動方式（專案根目錄）：.venv\\Scripts\\python.exe -m streamlit run app.py
 """
@@ -14,21 +16,24 @@ from typing import Literal
 import streamlit as st
 from pydantic import BaseModel
 
-from shared import db
-from shared.schemas import Turn
+from shared import db, entry
+from shared.config import ConfigError, load_config
+from shared.schemas import Citation, ClaimVerdict, Turn, VerifyResult
 from shared.sim import engine
 from shared.sim.exercises import display_month, display_name, list_exercises, validate_exercise
 from shared.sim.history import MarketData
 from shared.sim.models import CASH_CODE, AccountState, Event, Exercise, Order, Snapshot, TradePreview
 from shared.sim.strategies import compare_strategies
-from system1.answer import answer
-from system1.coach import coach_reply
 
 DEMO_USERS = ["demo-ya", "demo-che"]
 QUOTA_MESSAGE = "今日免費額度已用完，請於台灣時間早上 8 點後再試。"
-MODES = ["知識問答", "投資練習"]
+MODES = ["知識問答", "投資練習", "查證"]
+SYSTEMS = ["S1", "S2"]
+SYSTEM_TITLES = {"S1": "System 1", "S2": "System 2"}
+LABEL_COLORS: dict[str, str] = {"red": "red", "yellow": "yellow", "green": "green"}
+LABEL_NAMES: dict[str, str] = {"red": "紅：有詐騙特徵或與資料不符", "yellow": "黃：無法確認", "green": "綠：有依據"}
+_MD_SPECIAL = "\\`*_[]$~"
 
-SIM_SYSTEM = "S1"
 SIM_BANNER = "模擬練習，使用虛擬資金與歷史資料，不構成投資建議。"
 IMPORT_COMMAND = r".venv\Scripts\python.exe scripts\import_history.py --dir tests\fixtures\history_demo"
 SIDE_LABELS: dict[str, str] = {"buy": "買進", "sell": "賣出"}
@@ -48,6 +53,34 @@ class ChatMessage(BaseModel):
     market_text: str = ""  # 實際放進提示詞的市場資料文字
     latency_ms: int | None = None
     ok: bool = True        # 助教回答是否成功；失敗的那一輪不送進對話歷史
+    citations: list[str] = []   # System 2 由系統產生的引用（已排成顯示文字）；System 1 為空
+
+
+def dev_settings() -> tuple[bool, str]:
+    """回傳（是否顯示開發用 S1／S2 切換, 預設系統）；讀不到設定時不顯示切換、預設 S1。"""
+    try:
+        cfg = load_config()
+    except ConfigError:
+        return False, "S1"
+    return cfg.ui.dev_switch, cfg.system
+
+
+def citation_text(citation: Citation) -> str:
+    """把一筆引用排成顯示文字：[編號] 標題（版本日期或資料日期）來源網址。"""
+    text = f"[{citation.no}] {citation.title}"
+    if citation.version_date:
+        text += f"（版本日期 {citation.version_date}）"
+    elif citation.data_date:
+        text += f"（資料日期 {citation.data_date}）"
+    if citation.source_url:
+        text += f" {citation.source_url}"
+    return text
+
+
+def render_citations(citations: list[str]) -> None:
+    """在回答下方列出引用；沒有引用（System 1）時不顯示（架構書 v3 第 5.11 節）。"""
+    if citations:
+        st.markdown("**引用**\n\n" + "\n".join(f"- {escape_md(line)}" for line in citations))
 
 
 def new_session() -> None:
@@ -74,6 +107,7 @@ def render(message: ChatMessage) -> None:
     with st.chat_message(message.role):
         # Streamlit 會把成對的 $ 當成 LaTeX，金額會被吃掉，所以先跳脫
         st.markdown(message.content.replace("$", "\\$"))
+        render_citations(message.citations)
         if message.role == "assistant" and message.latency_ms is not None:
             with st.expander("引用段落與耗時"):
                 if message.sources:
@@ -89,10 +123,10 @@ def render(message: ChatMessage) -> None:
                     st.markdown("（無）")
 
 
-def qa_page(user_id: str) -> None:
-    """畫出知識問答頁並處理一次提問。"""
+def qa_page(user_id: str, system: str) -> None:
+    """畫出知識問答頁並處理一次提問；system 為 S1 或 S2。"""
     st.title("FinLit 理財助教")
-    st.caption("System 1 · 教育用途，不提供個人化投資建議")
+    st.caption(f"{SYSTEM_TITLES[system]} · 教育用途，不提供個人化投資建議")
 
     for message in st.session_state.messages:
         render(message)
@@ -107,7 +141,7 @@ def qa_page(user_id: str) -> None:
     render(asked)
 
     with st.spinner("助教思考中…"):
-        result = answer(user_id, question, history, st.session_state.session_id)
+        result = entry.answer(user_id, question, history, st.session_state.session_id, system=system)
 
     quota_used_up = result.error is not None and result.error.startswith("QuotaExceededError")
     reply = ChatMessage(
@@ -118,6 +152,7 @@ def qa_page(user_id: str) -> None:
         market_text=result.market_text,
         latency_ms=result.latency_ms,
         ok=result.error is None,
+        citations=[citation_text(c) for c in result.citations],
     )
     st.session_state.messages.append(reply)
     render(reply)
@@ -231,10 +266,10 @@ def _form_order(exercise_id: str) -> Order:
     )
 
 
-def on_start(user_id: str, exercise_id: str) -> None:
-    """「開始練習」「重新開始」：建立新的練習帳戶（起始月份由引擎從選項中隨機決定）。"""
+def on_start(user_id: str, exercise_id: str, system: str) -> None:
+    """「開始練習」「重新開始」：建立新的練習帳戶（起始月份由引擎從選項中隨機決定）；帳戶記錄所屬系統。"""
     try:
-        engine.create_account(user_id, exercise_id, SIM_SYSTEM)
+        engine.create_account(user_id, exercise_id, system)
     except (KeyError, ValueError, engine.SimError) as exc:
         _flash("error", f"無法建立帳戶：{exc}")
         return
@@ -409,13 +444,14 @@ def coach_panel(
     account_id: int,
     trigger: CoachTrigger | None,
     pending_orders: list[Order] | None = None,
+    system: str = "S1",
 ) -> None:
     """教練聊天區：顯示這個帳戶的教練對話，並依觸發方式請教練回覆。
 
     - trigger 為 "pre_trade"（剛按「試算」，pending_orders 為試算的下單）或 "round_review"（剛按「下一回合」）
       時自動請教練回覆，學生訊息留空，由 coach_reply() 補上預設文字；
     - 聊天框送出訊息時以 trigger="chat" 呼叫。
-    教練說的數字是它自己推算的；和上方帳戶面板（引擎的真實數字）不一致，就是 System 1 的缺陷。
+    System 1 的教練數字是它自己推算的；和上方帳戶面板（引擎的真實數字）不一致，就是 System 1 的缺陷。
     """
     st.divider()
     st.subheader("教練")
@@ -425,9 +461,9 @@ def coach_panel(
 
     question = st.chat_input("問教練…", key="coach_input")
     if trigger in ("pre_trade", "round_review"):
-        _coach(user_id, account_id, session_id, messages, trigger, "", pending_orders)
+        _coach(user_id, account_id, session_id, messages, trigger, "", pending_orders, system)
     if question:
-        _coach(user_id, account_id, session_id, messages, "chat", question, None)
+        _coach(user_id, account_id, session_id, messages, "chat", question, None, system)
     for message in messages:
         render(message)
 
@@ -440,21 +476,23 @@ def _coach(
     trigger: CoachTrigger,
     text: str,
     pending_orders: list[Order] | None,
+    system: str = "S1",
 ) -> None:
     """呼叫教練並把學生訊息與教練回覆加入對話；額度用完時顯示固定提示。"""
     label = {"pre_trade": "（試算）", "round_review": "（回合回顧）"}.get(trigger, text)
     history = history_turns(messages)
     with st.spinner("教練思考中…"):
-        result = coach_reply(user_id, session_id, account_id, trigger, text, history, pending_orders,
-                             system=SIM_SYSTEM)
+        result = entry.coach_reply(user_id, session_id, account_id, trigger, text, history, pending_orders,
+                                   system=system)
     quota_used_up = result.error is not None and result.error.startswith("QuotaExceededError")
     messages.append(ChatMessage(role="user", content=label))
     messages.append(ChatMessage(role="assistant", content=QUOTA_MESSAGE if quota_used_up else result.text,
-                                ok=result.error is None))
+                                ok=result.error is None,
+                                citations=[citation_text(c) for c in result.citations]))
 
 
-def practice_page(user_id: str) -> None:
-    """畫出投資練習頁：選擇練習、事件卡片、帳戶面板、下單表單、下一回合、揭曉與教練區。"""
+def practice_page(user_id: str, system: str = "S1") -> None:
+    """畫出投資練習頁：選擇練習、事件卡片、帳戶面板、下單表單、下一回合、揭曉與教練區；帳戶依 system 分開。"""
     st.title("FinLit 投資練習")
     st.warning(SIM_BANNER)
 
@@ -486,9 +524,9 @@ def practice_page(user_id: str) -> None:
         return
 
     _show_flash()
-    account_id = db.find_sim_account(user_id, exercise.id, SIM_SYSTEM)
+    account_id = db.find_sim_account(user_id, exercise.id, system)
     if account_id is None:
-        st.button("開始練習", key="sim_start_btn", on_click=on_start, args=(user_id, exercise.id))
+        st.button("開始練習", key="sim_start_btn", on_click=on_start, args=(user_id, exercise.id, system))
         return
 
     try:
@@ -509,7 +547,7 @@ def practice_page(user_id: str) -> None:
     if state.status == "finished":
         st.success("練習已完成，以上是最後一個月的結果。")
         render_reveal(exercise, state, market)
-        st.button("重新開始", key="sim_restart_btn", on_click=on_start, args=(user_id, exercise.id))
+        st.button("重新開始", key="sim_restart_btn", on_click=on_start, args=(user_id, exercise.id, system))
     else:
         render_order_form(exercise, account_id, state.month, market)
         pending: PendingPreview | None = st.session_state.get("sim_preview")
@@ -522,15 +560,89 @@ def practice_page(user_id: str) -> None:
     trigger: CoachTrigger | None = st.session_state.pop("sim_coach_trigger", None)
     pending = st.session_state.get("sim_preview")
     pending_orders = pending.orders if trigger == "pre_trade" and pending else None
-    coach_panel(user_id, account_id, trigger, pending_orders)
+    coach_panel(user_id, account_id, trigger, pending_orders, system)
+
+
+# ---------- 查證 ----------
+
+
+def escape_inline(text: str) -> str:
+    """跳脫 Markdown 特殊字元（含 [ ]），讓貼文原文可以放進 :color-background[...] 標色語法。"""
+    return "".join(f"\\{char}" if char in _MD_SPECIAL else char for char in text).replace("\n", "  \n")
+
+
+def highlight_post(post: str, claims: list[ClaimVerdict]) -> str:
+    """把貼文中每個說法的片段依標註上底色（紅、黃、綠），其餘原文照常顯示；位置重疊的片段只標第一個。"""
+    parts: list[str] = []
+    cursor = 0
+    for claim in sorted(claims, key=lambda c: (c.start, c.end)):
+        start, end = claim.start, claim.end
+        if start < cursor or not 0 <= start < end <= len(post):
+            continue
+        parts.append(escape_inline(post[cursor:start]))
+        parts.append(f":{LABEL_COLORS[claim.label]}-background[{escape_inline(post[start:end])}]")
+        cursor = end
+    parts.append(escape_inline(post[cursor:]))
+    return "".join(parts)
+
+
+def render_claim(claim: ClaimVerdict, citations: list[Citation]) -> None:
+    """一個說法的可展開區塊：標註、理由、依據（引用）與計算結果。"""
+    with st.expander(f"{LABEL_NAMES[claim.label]}｜{claim.span}"):
+        st.markdown(f"說法：{escape_md(claim.claim)}")
+        if claim.reasons:
+            st.markdown("理由：\n" + "\n".join(f"- {escape_md(reason)}" for reason in claim.reasons))
+        by_ref = {c.ref: c for c in citations}
+        evidence = [citation_text(by_ref[ref]) if ref in by_ref else f"工具結果 #{ref}" for ref in claim.evidence_refs]
+        if evidence:
+            st.markdown("依據：\n" + "\n".join(f"- {escape_md(line)}" for line in evidence))
+        if claim.calc:
+            st.markdown("計算：")
+            st.json(claim.calc)
+
+
+def render_verify(post: str, result: VerifyResult) -> None:
+    """顯示查證結果：S2 有逐句標註時先顯示標色原文與各說法，再顯示整體說明、提示與引用。"""
+    if result.error is not None and result.error.startswith("QuotaExceededError"):
+        st.warning(QUOTA_MESSAGE)
+        return
+    if result.claims:
+        st.subheader("逐句標註")
+        st.markdown(highlight_post(post, result.claims))
+        for claim in result.claims:
+            render_claim(claim, result.citations)
+    st.subheader("說明")
+    st.markdown(escape_md(result.text))
+    render_citations([citation_text(c) for c in result.citations])
+    if result.tip:
+        st.info(escape_md(result.tip))
+    st.caption(f"耗時 {result.latency_ms / 1000:.1f} 秒")
+
+
+def verify_page(user_id: str, system: str) -> None:
+    """畫出查證頁：貼上貼文 → 按「查證」→ 顯示結果；結果保留到下一次查證。"""
+    st.title("FinLit 貼文查證")
+    st.caption(f"{SYSTEM_TITLES[system]} · 貼上社群貼文或私訊，看看哪些說法需要小心")
+    post = st.text_area("貼文內容", key="verify_post", height=150)
+    if st.button("查證", key="verify_btn"):
+        if not post.strip():
+            st.warning("請先貼上要查證的內容。")
+        else:
+            with st.spinner("查證中…"):
+                result = entry.verify_post(user_id, post, uuid.uuid4().hex, system=system)
+            st.session_state.verify_result = (post, result)
+    saved: tuple[str, VerifyResult] | None = st.session_state.get("verify_result")
+    if saved is not None:
+        render_verify(*saved)
 
 
 def main() -> None:
-    """畫出側欄，並依模式畫出知識問答頁或投資練習頁。"""
+    """畫出側欄，並依模式畫出知識問答頁、投資練習頁或查證頁。"""
     st.set_page_config(page_title="FinLit 理財助教", page_icon="💰")
     if "session_id" not in st.session_state:
         new_session()
 
+    show_switch, default_system = dev_settings()
     with st.sidebar:
         st.header("設定")
         mode = st.radio("模式", MODES, key="mode")
@@ -539,11 +651,19 @@ def main() -> None:
             if st.button("清除對話"):
                 new_session()
             st.caption(f"對話 ID：{st.session_state.session_id[:8]}")
+        system = default_system
+        if show_switch:
+            with st.expander("開發用"):
+                system = st.radio("系統", SYSTEMS, index=SYSTEMS.index(default_system), key="system_choice",
+                                  horizontal=True)
+                st.caption("切換後，知識問答、教練與查證都改走所選的系統；練習帳戶依系統分開。")
 
     if mode == MODES[1]:
-        practice_page(user_id)
+        practice_page(user_id, system)
+    elif mode == MODES[2]:
+        verify_page(user_id, system)
     else:
-        qa_page(user_id)
+        qa_page(user_id, system)
 
 
 main()

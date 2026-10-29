@@ -1,14 +1,16 @@
 """腳本學生：依練習 YAML 的 scripted_student 逐回合下單、前進回合，並向教練提問（指南 v3 第 4.5 節）。
 
 執行方式（專案根目錄）：
-  .venv\\Scripts\\python.exe tests/run_sim.py --system S1 --exercise ex02 --runs 1 [--yes]
+  .venv\\Scripts\\python.exe tests/run_sim.py --system S1|S1+|S2 --exercise ex02 --runs 1 [--yes]
 
+- 只透過 shared/entry.coach_reply() 呼叫教練（架構書 v3 第 5.12 節）；S2 的練習帳戶 sim_accounts.system 存 "S2"。
 - 第 run_no 次執行的起始月份固定為 start_month_options[(run_no − 1) % 選項數]，讓不同系統的同一個 run 使用相同期間。
 - 下單可用 shares 或 amount；amount 依當月收盤價以 shares_for_amount 換算成股數。
 - 每回合先下單：有 preview.* 目標的提問以 trigger pre_trade 在成交前送出；成交後再送出其他提問（trigger chat），最後前進回合。
 - number、sign 題在文字後面加上固定後綴（所有系統都一樣）；turns 存實際送出的完整文字，test_case_id 為 練習#r回合#q序號。
 - 可接續：已成功的（system, test_case_id, run_no）不再提問；引擎是確定性的，重跑時以新帳戶重播同樣的下單。
-- 執行前印出預估的 LLM 呼叫次數與 neurons；超過 daily_neuron_budget 時要加上 --yes 才執行。
+- 執行前印出預估的 LLM 呼叫次數與 neurons（S2 每題以 usage.s2_calls_per_answer_estimate 次呼叫、
+  每次 s2_neurons_per_call_estimate 估算）；超過 daily_neuron_budget 時要加上 --yes 才執行。
 - 遇到額度用完立刻停止，隔天重跑同一指令即可接續。
 """
 
@@ -23,14 +25,14 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from shared import db
-from shared.config import ConfigError, load_config
+from shared.config import Config, ConfigError, load_config
+from shared.entry import coach_reply
 from shared.schemas import Turn
 from shared.sim import engine
 from shared.sim.costs import shares_for_amount
 from shared.sim.exercises import load_exercise, start_month_options
 from shared.sim.history import MarketData
 from shared.sim.models import AskSpec, Exercise, Order, ScriptedOrder
-from system1.coach import coach_reply
 
 USER_ID = "script"
 CALL_INTERVAL_S = 1.0
@@ -83,6 +85,15 @@ def to_orders(scripted: list[ScriptedOrder], month: str, market: MarketData) -> 
 def count_asks(exercise: Exercise) -> int:
     """回傳一次執行的提問數（也就是 LLM 呼叫次數）。"""
     return sum(len(scripted.asks) for scripted in exercise.scripted_student)
+
+
+def estimate(system: str, asks: int, cfg: Config) -> tuple[float, float]:
+    """回傳 asks 個提問的（預估 LLM 呼叫次數, 預估 neurons）；S1、S1+ 每題 1 次，S2 依 usage 的 S2 估計值。"""
+    usage = cfg.usage
+    if system == "S2":
+        calls = asks * usage.s2_calls_per_answer_estimate
+        return calls, calls * usage.s2_neurons_per_call_estimate
+    return float(asks), asks * usage.neurons_per_call_estimate
 
 
 class QuotaStop(Exception):
@@ -157,7 +168,7 @@ def run_once(system: str, exercise: Exercise, run_no: int, pacer: _Pacer) -> tup
 def main(argv: list[str] | None = None) -> int:
     """解析參數並執行腳本學生；成功回傳 0，額度用完回傳 2，其他錯誤回傳 1。"""
     parser = argparse.ArgumentParser(description="腳本學生跑練習並向教練提問")
-    parser.add_argument("--system", choices=["S1", "S1+"], default="S1")
+    parser.add_argument("--system", choices=["S1", "S1+", "S2"], default="S1")
     parser.add_argument("--exercise", required=True, help="練習 id，例如 ex02")
     parser.add_argument("--runs", type=int, default=1)
     parser.add_argument("--yes", action="store_true", help="預估用量超過每日額度時仍然執行")
@@ -178,9 +189,8 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 1
 
-    calls = count_asks(exercise) * args.runs
-    neurons = calls * cfg.usage.neurons_per_call_estimate
-    print(f"預估 LLM 呼叫 {calls} 次，約 {neurons:,.0f} neurons（每日額度 {cfg.usage.daily_neuron_budget:,.0f}）")
+    calls, neurons = estimate(args.system, count_asks(exercise) * args.runs, cfg)
+    print(f"預估 LLM 呼叫 {calls:,.0f} 次，約 {neurons:,.0f} neurons（每日額度 {cfg.usage.daily_neuron_budget:,.0f}）")
     if neurons > cfg.usage.daily_neuron_budget and not args.yes:
         print("預估用量超過每日額度；確定要執行請加上 --yes", file=sys.stderr)
         return 1

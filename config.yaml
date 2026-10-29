@@ -43,6 +43,9 @@ usage:
   daily_neuron_budget: 10000      # Cloudflare 免費額度，UTC 00:00（台灣時間 08:00）重置
   neurons_per_m_input: 4625       # 每百萬輸入 token 的 Neurons（KPI 用，架構書 v3 第 4 節）
   neurons_per_m_output: 30475     # 每百萬輸出 token 的 Neurons
+  s2_calls_per_answer_estimate: 2.5   # S2 每則回答預估的 LLM 呼叫次數（架構書 v3 第 7.1 節，實測後調整）
+  s2_calls_per_verify_estimate: 3     # S2 查證每則貼文預估的 LLM 呼叫次數（拆解 + 說明 + 重試）
+  s2_neurons_per_call_estimate: 34    # S2 每次呼叫預估 Neurons（約 4,000 輸入、500 輸出 token）
 simulation:
   history_dir: "data/history"
   exercises_dir: "exercises"
@@ -101,3 +104,5 @@ context:
   budget_output: 800
 learner:
   fields: ["horizon_months", "investable_amount", "monthly_budget", "risk_preference", "completed_exercises"]
+ui:
+  dev_switch: true           # true 時側欄「開發用」顯示 S1／S2 切換（只在展示與測試時開啟，主文件 7.7）

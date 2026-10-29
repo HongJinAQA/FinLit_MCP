@@ -124,6 +124,16 @@ class UsageSettings(BaseModel):
     daily_neuron_budget: float
     neurons_per_m_input: float = 4625      # 每百萬輸入 token 的 Neurons（KPI 用）
     neurons_per_m_output: float = 30475    # 每百萬輸出 token 的 Neurons（KPI 用）
+    # 批次腳本的 S2 預估（架構書 v3 第 7.1 節；S2-4 實測後調整）
+    s2_calls_per_answer_estimate: float = 2.5   # 知識問答與教練每則回答的 LLM 呼叫次數
+    s2_calls_per_verify_estimate: float = 3     # 查證模式每則貼文的 LLM 呼叫次數
+    s2_neurons_per_call_estimate: float = 34    # 每次呼叫約 4,000 輸入、500 輸出 token
+
+
+class UISettings(BaseModel):
+    """介面設定；dev_switch 為 true 時側欄顯示「開發用」的 S1／S2 切換（主文件 7.7）。"""
+
+    dev_switch: bool = False
 
 
 class System2Settings(BaseModel):
@@ -221,6 +231,7 @@ class Config(BaseModel):
     guardrails: GuardrailSettings
     context: ContextSettings
     learner: LearnerSettings
+    ui: UISettings = UISettings()
     cf_account_id: str
     cf_api_token: SecretStr
 

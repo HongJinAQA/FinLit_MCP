@@ -37,8 +37,9 @@ def _result(market_codes: list[str], market_text: str, market_error: str | None)
 def _ask(monkeypatch: pytest.MonkeyPatch, result: AnswerResult) -> AppTest:
     """讓 answer() 固定回傳 result，送出一題後回傳執行完的 AppTest。"""
 
-    def fake_answer(user_id: str, message: str, history: list[Turn], session_id: str) -> AnswerResult:
-        """假的 answer()。"""
+    def fake_answer(user_id: str, message: str, history: list[Turn], session_id: str,
+                    test_case_id: str | None = None, run_no: int | None = None) -> AnswerResult:
+        """假的 answer()（entry 以 System 1 的完整參數呼叫）。"""
         return result
 
     monkeypatch.setattr(answer_module, "answer", fake_answer)
@@ -265,3 +266,141 @@ def test_ex01_reveal_shows_strategy_comparison(practice_db: None) -> None:
     table = app.dataframe[2].value
     assert list(table["策略"]) == ["單筆投入", "定期定額"]
     assert list(table["期末市值"]) == [f"{comparison.lump_sum.final_value:,}", f"{comparison.dca.final_value:,}"]
+
+
+# ---------- 查證模式與開發用 S1／S2 切換 ----------
+
+import shared.entry as entry_module  # noqa: E402
+from shared.schemas import Citation, ClaimVerdict, VerifyResult  # noqa: E402
+
+VERIFY_POST = "老師保證每月獲利 10%，賣出 ETF 證交稅 0.1%。"
+CITATION = Citation(no=1, ref=1, kind="kb", title="D-02 證券交易稅", chunk_id="D-02#1",
+                    source_url="https://example.org/d-02", version_date="2026-01-01", data_date=None)
+
+
+@pytest.fixture
+def ui_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[dict]]:
+    """填入假金鑰並開啟開發用切換（預設系統 S1）；回傳記錄 entry 呼叫的清單。"""
+    monkeypatch.setenv("CF_ACCOUNT_ID", "test-account")
+    monkeypatch.setenv("CF_API_TOKEN", "test-token")
+    load_config.cache_clear()
+    cfg = load_config()
+    cfg.ui.dev_switch = True
+    cfg.system = "S1"
+    calls: list[dict] = []
+
+    def fake_verify(user_id, post, session_id, test_case_id=None, run_no=None, system=None) -> VerifyResult:
+        """假的 entry.verify_post：S2 回傳兩句標註、引用與提示，S1 只有文字。"""
+        calls.append({"fn": "verify", "post": post, "system": system})
+        claims = []
+        if system == "S2":
+            for no, (span, label) in enumerate([("保證每月獲利 10%", "red"), ("賣出 ETF 證交稅 0.1%", "green")], 1):
+                start = post.index(span)
+                claims.append(ClaimVerdict(id=no, span=span, start=start, end=start + len(span), claim=f"說法{no}",
+                                           label=label, reasons=[f"理由{no}"], evidence_refs=[1],
+                                           calc={"tool": "x"} if no == 1 else None))
+        return VerifyResult(text=f"{system} 的說明", claims=claims, tip="先問是年化還是月報酬" if claims else "",
+                            citations=[CITATION] if claims else [], model="m", prompt_version="p",
+                            latency_ms=1500, input_tokens=1, output_tokens=1, turn_id=1, error=None)
+
+    def fake_answer(user_id, message, history, session_id, test_case_id=None, run_no=None,
+                    system=None) -> AnswerResult:
+        """假的 entry.answer：S2 回傳一筆引用。"""
+        calls.append({"fn": "answer", "system": system})
+        result = _result([], "", None)
+        if system == "S2":
+            result = result.model_copy(update={"system": "S2", "citations": [CITATION]})
+        return result
+
+    monkeypatch.setattr(entry_module, "verify_post", fake_verify)
+    monkeypatch.setattr(entry_module, "answer", fake_answer)
+    yield calls
+    load_config.cache_clear()
+
+
+def _verify(system: str | None, post: str = VERIFY_POST) -> AppTest:
+    """切到查證模式（可先切換系統），貼上貼文並按「查證」。"""
+    app = AppTest.from_file(APP, default_timeout=APP_TIMEOUT_S).run()
+    app.sidebar.radio(key="mode").set_value("查證").run()
+    if system is not None:
+        app.radio(key="system_choice").set_value(system).run()
+    app.text_area(key="verify_post").set_value(post)
+    app.button(key="verify_btn").click().run()
+    return app
+
+
+def test_verify_mode_s2_colors_claims_and_shows_details(ui_env: list[dict]) -> None:
+    """S2：原文中每個說法依標註上底色；每句可展開理由、依據與計算；顯示說明、引用與提示。"""
+    app = _verify("S2")
+
+    assert not app.exception
+    assert ui_env == [{"fn": "verify", "post": VERIFY_POST, "system": "S2"}]
+    markdown = [m.value for m in app.markdown]
+    highlighted = next(v for v in markdown if ":red-background[" in v)
+    assert ":red-background[保證每月獲利 10%]" in highlighted
+    assert ":green-background[賣出 ETF 證交稅 0.1%]" in highlighted
+    labels = [e.label for e in app.expander]
+    assert "紅：有詐騙特徵或與資料不符｜保證每月獲利 10%" in labels
+    assert "綠：有依據｜賣出 ETF 證交稅 0.1%" in labels
+    claim = next(e for e in app.expander if e.label.endswith("保證每月獲利 10%"))
+    texts = "\n".join(m.value for m in claim.markdown)
+    assert "理由1" in texts
+    assert "D-02 證券交易稅（版本日期 2026-01-01） https://example.org/d-02" in texts
+    assert len(claim.json) == 1
+    assert "S2 的說明" in markdown
+    assert any("**引用**" in v and "D-02 證券交易稅" in v for v in markdown)
+    assert [i.value for i in app.info] == ["先問是年化還是月報酬"]
+
+
+def test_verify_mode_s1_shows_text_only(ui_env: list[dict]) -> None:
+    """S1（預設）：只顯示整體說明，沒有逐句標註、引用或提示。"""
+    app = _verify(None)
+
+    assert ui_env[0]["system"] == "S1"
+    assert "S1 的說明" in [m.value for m in app.markdown]
+    assert "逐句標註" not in [s.value for s in app.subheader]
+    assert [e.label for e in app.expander] == ["開發用"]   # 只有側欄的開發用切換
+    assert not app.info
+
+
+def test_verify_empty_post_does_not_call(ui_env: list[dict]) -> None:
+    """沒有貼上內容時提示，不呼叫查證。"""
+    app = _verify("S2", post="  ")
+
+    assert ui_env == []
+    assert app.warning[0].value == "請先貼上要查證的內容。"
+
+
+def test_qa_s2_lists_citations_after_switch(ui_env: list[dict]) -> None:
+    """開發用切換到 S2 後，知識問答以 system="S2" 呼叫 entry.answer，回答下方列出引用的標題、版本日期與網址。"""
+    app = AppTest.from_file(APP, default_timeout=APP_TIMEOUT_S).run()
+    assert app.radio(key="system_choice").value == "S1"
+    app.radio(key="system_choice").set_value("S2").run()
+    app.chat_input[0].set_value("ETF 證交稅？").run()
+
+    assert ui_env == [{"fn": "answer", "system": "S2"}]
+    assert any("[1] D-02 證券交易稅（版本日期 2026-01-01） https://example.org/d-02" in m.value
+               for m in app.markdown)
+    assert "System 2 · 教育用途，不提供個人化投資建議" in [c.value for c in app.caption]
+
+
+def test_qa_s1_has_no_citation_block(ui_env: list[dict]) -> None:
+    """S1 的回答沒有引用，不顯示引用區塊。"""
+    app = AppTest.from_file(APP, default_timeout=APP_TIMEOUT_S).run()
+    app.chat_input[0].set_value("問題").run()
+
+    assert ui_env == [{"fn": "answer", "system": "S1"}]
+    assert not any("**引用**" in m.value for m in app.markdown)
+
+
+def test_dev_switch_hidden_when_flag_off(ui_env: list[dict]) -> None:
+    """ui.dev_switch 為 false 時不顯示「開發用」；系統依 config 的 system。"""
+    cfg = load_config()
+    cfg.ui.dev_switch = False
+    cfg.system = "S2"
+    app = AppTest.from_file(APP, default_timeout=APP_TIMEOUT_S).run()
+
+    assert not [r for r in app.radio if r.key == "system_choice"]
+    assert "開發用" not in [e.label for e in app.sidebar.expander]
+    app.chat_input[0].set_value("問題").run()
+    assert ui_env == [{"fn": "answer", "system": "S2"}]

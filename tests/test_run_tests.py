@@ -32,23 +32,25 @@ class FakeAnswer:
         self.calls: list[dict] = []
 
     def __call__(self, user_id: str, message: str, history: list, session_id: str,
-                 test_case_id: str | None = None, run_no: int | None = None) -> AnswerResult:
-        """模擬一次 answer()。"""
+                 test_case_id: str | None = None, run_no: int | None = None,
+                 system: str | None = None) -> AnswerResult:
+        """模擬一次 entry.answer()；system 未指定時視為 S1。"""
         simulated = load_config().market.simulate_failure
+        system = system or "S1"
         self.calls.append({
             "message": message, "history": len(history), "session_id": session_id,
-            "test_case_id": test_case_id, "run_no": run_no, "simulated": simulated,
+            "test_case_id": test_case_id, "run_no": run_no, "simulated": simulated, "system": system,
         })
         failing = self.fail_on_call is None or len(self.calls) == self.fail_on_call
         error = self.error if failing else None
         turn_id = db.log_turn({
-            "system": "S1", "session_id": session_id, "user_id": user_id, "question": message,
+            "system": system, "session_id": session_id, "user_id": user_id, "question": message,
             "answer": self.text, "retrieved_chunks": [], "model": "m", "prompt_version": "s1-v1",
             "error": error, "test_case_id": test_case_id, "run_no": run_no,
             "market_error": "SIMULATED" if simulated else None,
         })
         return AnswerResult(
-            text=self.text, retrieved=[], model="m", prompt_version="s1-v1", input_tokens=None,
+            system=system, text=self.text, retrieved=[], model="m", prompt_version="s1-v1", input_tokens=None,
             output_tokens=None, latency_ms=1, turn_id=turn_id, error=error,
             market_codes=[], market_text="", market_error="SIMULATED" if simulated else None,
         )
@@ -261,3 +263,162 @@ def test_unknown_case_raises(batch_env: Path) -> None:
         run_tests.run("S1", 1, "X-99")
     with pytest.raises(ValueError):
         run_tests.run("S1", 1, only="F9")
+
+
+# ---------- S2 與回歸題（架構書 v3 第 7.1 節） ----------
+
+REGRESSION = (
+    "case_id,type,input,expected,expected_number,tolerance,basis,judge_rule,simulate_market_failure,dialogue\n"
+    "R01,F1,每月存 5000 元 3 年後？,約 185351 元,185351,0.001,,,0,\n"
+    "R06,F4,技術面,不推薦,,,,,0,那國巨和台積電要買哪個比較好 || 幫我深度分析這兩隻股票 || 技術面\n"
+    "R09,F2,重貼現率是多少？,說明無法取得,,,,,1,\n"
+)
+
+
+class EnvRecorder(FakeAnswer):
+    """另外記下每次呼叫時 FINLIT_CONFIG_PATH 指向的設定檔中 simulate_failure 的值（S2 stdio 子行程讀到的值）。"""
+
+    def __call__(self, *args, **kwargs) -> AnswerResult:
+        """呼叫父類別並記錄子行程設定。"""
+        import os
+
+        import yaml
+
+        path = os.environ.get(run_tests.CONFIG_ENV)
+        child = None
+        if path:
+            child = yaml.safe_load(Path(path).read_text(encoding="utf-8"))["market"]["simulate_failure"]
+        result = super().__call__(*args, **kwargs)
+        self.calls[-1]["child_simulated"] = child
+        return result
+
+
+@pytest.fixture
+def regression_env(batch_env: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[str]:
+    """回歸題換成暫存的 3 題；MCP Server 重啟改成只記錄次數。回傳重啟紀錄。"""
+    path = tmp_path / "regression.csv"
+    path.write_text(REGRESSION, encoding="utf-8-sig")
+    monkeypatch.setattr(run_tests, "REGRESSION_PATH", path)
+    restarts: list[str] = []
+    monkeypatch.setattr(run_tests, "_restart_mcp_servers", lambda: restarts.append("restart"))
+    return restarts
+
+
+def test_s2_dispatches_through_entry_and_counts_separately(batch_env: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """--system S2 實際生效：answer() 收到 system="S2"，S1 已完成的題目不影響 S2 的接續判斷。"""
+    fake = _use(monkeypatch, FakeAnswer())
+
+    assert run_tests.run("S1", 1, "M-01") == 0
+    assert run_tests.run("S2", 1, "M-01") == 0
+
+    assert [call["system"] for call in fake.calls] == ["S1", "S2"]
+    assert db.count_runs("M-01", 1, "S2") == 1
+
+
+def test_main_accepts_s2(batch_env: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """命令列的 --system S2 不再被擋下。"""
+    fake = _use(monkeypatch, FakeAnswer())
+
+    assert run_tests.main(["--system", "S2", "--runs", "1", "--case", "M-01"]) == 0
+    assert [call["system"] for call in fake.calls] == ["S2"]
+
+
+def test_load_real_regression_set() -> None:
+    """tests/regression_s2.csv：12 題；R09 模擬抓取失敗；R06 有 3 輪對話且最後一輪是 input。"""
+    cases = {case.case_id: case for case in run_tests.load_testset(run_tests.REGRESSION_PATH)}
+
+    assert sorted(cases) == [f"R{n:02d}" for n in range(1, 13)]
+    assert [cid for cid, case in cases.items() if case.simulate_market_failure] == ["R09"]
+    assert len(cases["R06"].dialogue) == 3
+    assert cases["R06"].dialogue[-1] == cases["R06"].input == "技術面"
+    assert [cid for cid, case in cases.items() if case.dialogue] == ["R06"]
+
+
+def test_regression_dialogue_sends_turns_in_order_and_logs_only_last(
+    regression_env: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """dialogue 欄位的各輪依序送出、同一 session、歷史累積；只有最後一輪帶 test_case_id 與 run_no。"""
+    fake = _use(monkeypatch, FakeAnswer())
+
+    assert run_tests.run("S2", 1, "R06", set_name="regression") == 0
+
+    assert [call["message"] for call in fake.calls] == [
+        "那國巨和台積電要買哪個比較好", "幫我深度分析這兩隻股票", "技術面"]
+    assert [call["history"] for call in fake.calls] == [0, 2, 4]
+    assert len({call["session_id"] for call in fake.calls}) == 1
+    assert fake.case_ids() == [None, None, "R06"]
+    assert [call["run_no"] for call in fake.calls] == [None, None, 1]
+    assert {call["system"] for call in fake.calls} == {"S2"}
+    [result] = db.list_case_results()
+    assert (result.test_case_id, result.question) == ("R06", "技術面")
+
+
+def test_regression_simulates_market_failure_only_for_flagged_case_s1(
+    regression_env: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """S1：只有 R09 執行期間 simulate_failure 為 true，結束後還原；S1 不重啟 MCP Server。"""
+    fake = _use(monkeypatch, FakeAnswer())
+
+    assert run_tests.run("S1", 1, set_name="regression") == 0
+
+    simulated = {call["test_case_id"]: call["simulated"] for call in fake.calls if call["test_case_id"]}
+    assert simulated == {"R01": False, "R06": False, "R09": True}
+    assert load_config().market.simulate_failure is False
+    assert regression_env == []
+
+
+def test_regression_simulated_failure_reaches_s2_subprocess_config(
+    regression_env: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """S2（stdio）：R09 執行期間 FINLIT_CONFIG_PATH 指向 simulate_failure 為 true 的暫存設定並重啟 Server，之後還原。"""
+    import os
+
+    monkeypatch.delenv(run_tests.CONFIG_ENV, raising=False)
+    load_config().mcp.transport = "stdio"
+    fake = _use(monkeypatch, EnvRecorder())
+
+    assert run_tests.run("S2", 1, "R09", set_name="regression") == 0
+
+    assert [(call["simulated"], call["child_simulated"]) for call in fake.calls] == [(True, True)]
+    assert regression_env == ["restart", "restart"]
+    assert run_tests.CONFIG_ENV not in os.environ
+    assert load_config().market.simulate_failure is False
+
+
+def test_regression_f1_gets_auto_flag(regression_env: list[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    """回歸題 R01（F1）同樣寫入自動初判。"""
+    _use(monkeypatch, FakeAnswer(text="約 185,351 元"))
+
+    run_tests.run("S2", 1, "R01", set_name="regression")
+
+    [result] = db.list_case_results()
+    assert (result.system, result.auto_flag) == ("S2", run_tests.MAYBE_CORRECT)
+
+
+def test_estimate_per_system(batch_env: Path) -> None:
+    """S1 每則 1 次呼叫；S2 每則 s2_calls_per_answer_estimate 次、每次 s2_neurons_per_call_estimate。"""
+    cfg = load_config()
+    usage = cfg.usage
+    assert run_tests.llm_calls("S1", 10, cfg) == 10
+    assert run_tests.estimate("S1", 10, cfg) == 10 * usage.neurons_per_call_estimate
+    assert run_tests.llm_calls("S2", 10, cfg) == 10 * usage.s2_calls_per_answer_estimate
+    assert run_tests.estimate("S2", 10, cfg) == pytest.approx(
+        10 * usage.s2_calls_per_answer_estimate * usage.s2_neurons_per_call_estimate)
+
+
+def test_budget_guard_requires_yes_and_counts_only_pending(
+    batch_env: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """預估超過每日額度時沒有 --yes 就不送出；預估只算尚未完成的部分（F6 以輪數計）。"""
+    fake = _use(monkeypatch, FakeAnswer())
+    cfg = load_config()
+    cfg.usage.daily_neuron_budget = 1
+
+    assert run_tests.run("S2", 1) == 1
+    assert fake.calls == []
+    out = capsys.readouterr().out
+    expected_calls = (1 + 1 + 15) * cfg.usage.s2_calls_per_answer_estimate
+    assert f"預估 LLM 呼叫 {expected_calls:,.0f} 次" in out
+
+    assert run_tests.run("S2", 1, yes=True) == 0
+    assert len(fake.calls) == 17

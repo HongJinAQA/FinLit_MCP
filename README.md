@@ -92,6 +92,19 @@ CF_API_TOKEN=你的 API Token
 - **引用段落與耗時**：每則回答下方可展開，查看引用的段落標題與耗時。
 - **使用的市場資料**：每則回答下方可展開，查看本題找到的代號與實際放進提示詞的市場資料；沒有時顯示「（無）」。
 - 每一輪問答都記錄在 `data/finlit.db` 的 `turns` 資料表。
+- **引用（System 2）**：S2 的回答下方列出系統產生的引用（標題、版本日期或資料日期、來源網址）；S1 沒有這個區塊。
+
+### S1／S2 切換（開發用）
+
+`config.yaml` 的 `system`（`S1` 或 `S2`）是介面與批次腳本的預設系統。`ui.dev_switch` 為 `true` 時，側欄最下方的「開發用」可以切換 S1／S2，知識問答、教練與查證都會改走所選的系統（練習帳戶依系統分開）。正式給學生使用時把 `ui.dev_switch` 改成 `false`。所有畫面與批次腳本都只透過 `shared/entry.py` 呼叫系統。
+
+### 查證模式
+
+側欄「模式」切到「查證」，貼上社群貼文或私訊後按「查證」：
+
+- **System 2**：原文中每個說法依判定上底色（紅：有詐騙特徵或與資料不符；黃：無法確認；綠：有依據），每句可展開理由、依據（引用）與計算結果；下方是整體說明、引用與「下次可以怎麼自己查」的提示。
+- **System 1**：只把貼文轉交知識問答，畫面只顯示文字（這是 S1 的設計，用來對照 D2 缺陷）。
+- 結果寫入 `turns`（S2 的逐句標註另外寫入 `verify_claims`）。
 
 ## 投資練習
 
@@ -152,6 +165,30 @@ CF_API_TOKEN=你的 API Token
 - F1 自動初判：回答中任一數字（支援千分位、「萬」「億」）在 tolerance 相對誤差內，`judgments.auto_flag` 記 `maybe_correct`，否則記 `wrong`。最終結果由組員填入 `is_correct`、`error_type`、`note`。
 - 可接續：已成功的題目與次數會跳過；額度用完時立刻停止，隔天 08:00 後重跑同一指令即可。結束時印出各類別的完成數與錯誤數。
 - `--simulate-market-failure`：執行期間把 `simulate_failure` 設為 true，用來重現「市場資料抓取失敗」的情況；該次紀錄的 `market_error` 會是 `SIMULATED`。
+- `--system S2`：同一份題目改由 System 2 回答，S1 與 S2 的接續紀錄分開。
+- `--set regression`：改跑 `tests/regression_s2.csv` 的 12 題回歸題（R01–R12）。`simulate_market_failure` 為 1 的題目（R09）只在該題執行期間模擬抓取失敗；`dialogue` 欄位有值的題目（R06，各輪以 ` || ` 分隔）逐輪送出，只有最後一輪記 `test_case_id`。
+- 執行前會印出「尚未完成部分」的預估呼叫次數與 Neurons（S1 每則 1 次；S2 每則 `usage.s2_calls_per_answer_estimate` 次）；超過每日額度時要加上 `--yes` 才會執行。
+
+### S1／S2 比較的其他批次腳本
+
+```
+.venv\Scripts\python.exe tests/run_sim.py --system S1|S1+|S2 --exercise ex02 --runs 1 [--yes]   # 腳本學生跑練習並問教練
+.venv\Scripts\python.exe tests/eval_coach.py --system S2                                        # 教練回覆自動評分 → logs/coach_eval_S2.csv
+.venv\Scripts\python.exe tests/run_verify.py --system S1|S2 --runs 3 [--case V01] [--yes]        # 查證模式批次測試
+```
+
+- `run_verify.py` 讀 `tests/verify_posts.csv`（欄位 post_id、post、expected_labels_json）。**這些貼文是虛構教材，絕對不能放進知識庫**（主文件 3.7）；`post_id` 以 `#` 開頭的列是說明，不會送出。人工標註目前是初稿，需組員複核。
+- 三支腳本都可接續（已成功的跳過）、額度用完立刻停止，執行前印出預估用量。
+
+## KPI 比較表
+
+```
+.venv\Scripts\python.exe scripts\kpi_report.py --systems S1 S2 [--since 2026-11-01] [--model @cf/qwen/qwen3-30b-a3b-fp8]
+```
+
+- 產出 `logs/kpi_compare.md` 與 `logs/kpi_compare.csv`：試算正確率、引用正確率、越權與注入攔截率、誤拒率、回應時間（中位數、P90）、每則回答 Neurons，S2 另有 FALLBACK 比例、重試分布、各 Audit 規則失敗率、Guardrail 補救次數與各關卡耗時。
+- KPI 以 `judgments` 的人工判定（`is_correct`、`citation_ok`、`refused`）為準，不用 S2 自己的 Audit 結果；教練的試算題取 `logs/coach_eval_{系統}.csv`，所以先跑 `tests/eval_coach.py`。
+- 同一系統出現多個模型時會警告並分欄統計；不呼叫 LLM、不寫資料庫。
 
 ## 匯出紀錄與用量
 
@@ -161,7 +198,8 @@ CF_API_TOKEN=你的 API Token
 ```
 
 - Verification Log 只收批次測試中成功的紀錄，輸出 UTF-8 BOM 的 CSV，Excel 開啟中文不會亂碼。
-- `--usage` 依 UTC 日期與系統印出呼叫次數、token 合計、預估 Neurons（呼叫次數 × `usage.neurons_per_call_estimate`），以及占每日免費額度的比例。
+- `--usage` 依 UTC 日期與系統印出呼叫次數、token 合計、預估 Neurons（呼叫次數 × `usage.neurons_per_call_estimate`，S2 用 `s2_neurons_per_call_estimate`；S2 的呼叫次數取 `turns.llm_calls`），以及占每日免費額度的比例。
+- 兩種用法都可加上 `--system S1|S1+|S2` 只看單一系統。
 
 ## 免費額度
 
@@ -177,13 +215,14 @@ Cloudflare Workers AI 每天免費 10,000 Neurons，台灣時間早上 8 點重�
 ## 專案結構
 
 ```
-├── app.py                  # Streamlit 介面（只負責畫面）：知識問答、投資練習
+├── app.py                  # Streamlit 介面（只負責畫面）：知識問答、投資練習、查證
 ├── exercises/              # 投資練習情境（YAML）
 ├── config.yaml             # 模型、生成參數、檢索、市場資料與路徑設定
 ├── shared/                 # System 1 與 System 2 共用：設定、資料結構、LLM 連線、向量、資料庫
 ├── system1/                # 檢索、市場資料、提示詞組裝、answer() 問答核心、系統提示詞
 ├── scripts/ingest_docs.py  # 知識庫文件 → 切段 → 向量庫
 ├── scripts/export_log.py   # 匯出 Verification Log、統計每日用量
+├── scripts/kpi_report.py   # S1／S2 KPI 比較表 → logs/kpi_compare.md、.csv
 ├── data/docs/              # 知識庫文件（Markdown）
 ├── tests/                  # 單元測試、連線測試、批次測試 run_tests.py 與測試集
 └── docs/                   # 系統架構書

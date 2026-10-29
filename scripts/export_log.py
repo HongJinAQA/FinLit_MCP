@@ -3,10 +3,13 @@
 執行方式（專案根目錄）：
   .venv\\Scripts\\python.exe scripts/export_log.py           # 產出 logs/verification_log_v1.csv
   .venv\\Scripts\\python.exe scripts/export_log.py --usage   # 依 UTC 日期與系統印出呼叫次數、token 與預估 Neurons
+  加上 --system S1|S1+|S2 只匯出或統計該系統。
 
 Verification Log 只收批次測試中成功的紀錄（test_case_id 有值、error 為 NULL），
 判定欄位取 judgments 最新一筆；輸出 UTF-8 BOM 的 CSV，Excel 開啟中文才不會亂碼。
-用量統計把 turns 的每一筆都算成一次呼叫（含失敗），預估 Neurons = 呼叫次數 × neurons_per_call_estimate。
+用量統計把 turns 的每一筆算成 llm_calls 次呼叫（S2 有記錄；沒有時算 1 次，含失敗），
+預估 Neurons = 呼叫次數 × neurons_per_call_estimate（S2 用 s2_neurons_per_call_estimate）。
+標準答案與依據同時查 config 的測試集與 tests/regression_s2.csv。
 """
 
 import argparse
@@ -25,6 +28,7 @@ from shared.config import PROJECT_ROOT, ConfigError, UsageSettings, load_config
 from shared.testset import EvalCase, load_testset
 
 LOG_FILE = "verification_log_v1.csv"
+REGRESSION_PATH = PROJECT_ROOT / "tests" / "regression_s2.csv"
 LOG_COLUMNS = [
     "編號", "日期", "版本", "輸入", "輸出", "錯誤類型", "是否正確",
     "標準答案與依據", "可能原因", "模型", "提示詞版本", "耗時",
@@ -74,12 +78,15 @@ def build_log_rows(results: list[db.CaseResult], cases: list[EvalCase]) -> list[
     ]
 
 
-def export_log(path: Path) -> int:
-    """匯出 Verification Log 到 path（UTF-8 BOM），回傳寫入筆數。"""
+def export_log(path: Path, system: str | None = None) -> int:
+    """匯出 Verification Log 到 path（UTF-8 BOM），回傳寫入筆數；system 有值時只匯出該系統。"""
     cfg = load_config()
     testset = PROJECT_ROOT / cfg.paths.testset
     cases = load_testset(testset) if testset.exists() else []
-    rows = build_log_rows(db.list_case_results(), cases)
+    if REGRESSION_PATH.exists():
+        cases += load_testset(REGRESSION_PATH)
+    results = [r for r in db.list_case_results() if system is None or r.system == system]
+    rows = build_log_rows(results, cases)
 
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", encoding="utf-8-sig", newline="") as file:
@@ -99,13 +106,15 @@ def usage_rows(turns: list[db.TurnRow], settings: UsageSettings) -> list[UsageRo
     groups: dict[tuple[str, str], list[int]] = {}  # (日期, 系統) → [呼叫次數, input, output]
     for turn in turns:
         totals = groups.setdefault((_utc_date(turn.created_at), turn.system), [0, 0, 0])
-        totals[0] += 1
+        totals[0] += turn.llm_calls or 1
         totals[1] += turn.input_tokens or 0
         totals[2] += turn.output_tokens or 0
     return [
         UsageRow(
             date=date, system=system, calls=calls, input_tokens=input_tokens,
-            output_tokens=output_tokens, neurons=calls * settings.neurons_per_call_estimate,
+            output_tokens=output_tokens,
+            neurons=calls * (settings.s2_neurons_per_call_estimate if system == "S2"
+                             else settings.neurons_per_call_estimate),
         )
         for (date, system), (calls, input_tokens, output_tokens) in sorted(groups.items())
     ]
@@ -128,15 +137,17 @@ def main() -> int:
     """命令列入口。"""
     parser = argparse.ArgumentParser(description="匯出 Verification Log 或統計每日用量")
     parser.add_argument("--usage", action="store_true", help="依 UTC 日期與系統印出用量統計")
+    parser.add_argument("--system", choices=["S1", "S1+", "S2"], help="只匯出或統計這個系統")
     args = parser.parse_args()
 
     try:
         cfg = load_config()
         if args.usage:
-            print_usage(usage_rows(db.list_turns(), cfg.usage), cfg.usage)
+            turns = [t for t in db.list_turns() if args.system is None or t.system == args.system]
+            print_usage(usage_rows(turns, cfg.usage), cfg.usage)
             return 0
         path = PROJECT_ROOT / cfg.paths.logs / LOG_FILE
-        count = export_log(path)
+        count = export_log(path, args.system)
     except (ConfigError, OSError, ValueError) as exc:
         print(f"執行失敗：{exc}", file=sys.stderr)
         return 1
