@@ -1,0 +1,6 @@
+code,name,type,market,tradable
+ETF1,測試ETF,etf,TWSE,1
+STK1,測試股票,stock,TWSE,1
+BOND1,測試債券ETF,bond_etf,TPEx,1
+IDX1,測試指數,index,NONE,0
+CASH,現金,cash,NONE,1

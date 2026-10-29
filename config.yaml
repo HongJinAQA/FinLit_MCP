@@ -41,3 +41,18 @@ market:
 usage:
   neurons_per_call_estimate: 24   # 每次呼叫預估消耗的 Neurons，依實測調整
   daily_neuron_budget: 10000      # Cloudflare 免費額度，UTC 00:00（台灣時間 08:00）重置
+simulation:
+  history_dir: "data/history"
+  exercises_dir: "exercises"
+  fee_rate: 0.001425         # D-01 手續費率上限 0.1425%
+  fee_discount: 1.0          # 手續費折扣，1.0 代表不打折
+  fee_min: 20                # D-01 每筆最低手續費（元）
+  tax_rate_stock: 0.003      # D-02 股票證交稅 0.3%
+  tax_rate_etf: 0.001        # D-02 ETF 證交稅 0.1%
+  nhi_rate: 0.0211           # D-03 二代健保補充保費率，只有 apply_nhi 的練習使用
+  nhi_threshold: 20000       # D-03 單筆股利達此金額才扣補充保費（元）
+  annualize_min_months: 12   # 期間少於 12 個月不計算年化報酬
+coach:
+  prompt_file: "system1/prompts/coach_v1.md"
+  prompt_version: "coach-s1-v1"
+  history_max_turns: 10      # 送進教練提示詞的最近對話輪數

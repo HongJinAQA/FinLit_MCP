@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 from pydantic import BaseModel
 
 from shared.config import PROJECT_ROOT, load_config
+from shared.sim.models import DividendRow, Instrument, PriceRow
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS turns (
@@ -47,6 +48,16 @@ CREATE TABLE IF NOT EXISTS judgments (
 );
 
 CREATE INDEX IF NOT EXISTS idx_turns_case ON turns (system, test_case_id, run_no);
+
+CREATE TABLE IF NOT EXISTS hist_instruments (
+  code TEXT PRIMARY KEY, name TEXT, type TEXT, market TEXT, tradable INTEGER
+);
+CREATE TABLE IF NOT EXISTS hist_prices (
+  month TEXT, code TEXT, close REAL, source TEXT, PRIMARY KEY (month, code)
+);
+CREATE TABLE IF NOT EXISTS hist_dividends (
+  month TEXT, code TEXT, cash_dividend REAL, PRIMARY KEY (month, code)
+);
 """
 
 # 舊版資料庫沒有的欄位：欄位名稱 → 型別；_connect() 發現缺少時以 ALTER TABLE 補上
@@ -229,3 +240,43 @@ def get_turn(turn_id: int) -> TurnRow | None:
     if row is None:
         return None
     return _to_row(row)
+
+
+def replace_history(
+    instruments: list[Instrument], prices: list[PriceRow], dividends: list[DividendRow]
+) -> None:
+    """清空 hist_instruments、hist_prices、hist_dividends 後重新寫入；同一個交易內完成。"""
+    with closing(_connect()) as conn, conn:
+        conn.execute("DELETE FROM hist_instruments")
+        conn.execute("DELETE FROM hist_prices")
+        conn.execute("DELETE FROM hist_dividends")
+        conn.executemany(
+            "INSERT INTO hist_instruments (code, name, type, market, tradable) VALUES (?, ?, ?, ?, ?)",
+            [(i.code, i.name, i.type, i.market, int(i.tradable)) for i in instruments],
+        )
+        conn.executemany(
+            "INSERT INTO hist_prices (month, code, close, source) VALUES (?, ?, ?, ?)",
+            [(p.month, p.code, p.close, p.source) for p in prices],
+        )
+        conn.executemany(
+            "INSERT INTO hist_dividends (month, code, cash_dividend) VALUES (?, ?, ?)",
+            [(d.month, d.code, d.cash_dividend) for d in dividends],
+        )
+
+
+def load_history() -> tuple[list[Instrument], list[PriceRow], list[DividendRow]]:
+    """讀出 hist_* 三張表的全部資料，依代號與月份排序。"""
+    with closing(_connect()) as conn:
+        instruments = [
+            Instrument(**{**dict(row), "tradable": bool(row["tradable"])})
+            for row in conn.execute("SELECT * FROM hist_instruments ORDER BY code")
+        ]
+        prices = [
+            PriceRow(**dict(row))
+            for row in conn.execute("SELECT * FROM hist_prices ORDER BY code, month")
+        ]
+        dividends = [
+            DividendRow(**dict(row))
+            for row in conn.execute("SELECT * FROM hist_dividends ORDER BY code, month")
+        ]
+    return instruments, prices, dividends

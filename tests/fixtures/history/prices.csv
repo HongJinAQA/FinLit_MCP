@@ -1,0 +1,17 @@
+month,code,close,source
+2024-01,ETF1,100,fixture
+2024-02,ETF1,90,fixture
+2024-03,ETF1,110,fixture
+2024-04,ETF1,105,fixture
+2024-01,STK1,50,fixture
+2024-02,STK1,60,fixture
+2024-03,STK1,45,fixture
+2024-04,STK1,55,fixture
+2024-01,BOND1,95,fixture
+2024-02,BOND1,95,fixture
+2024-03,BOND1,95,fixture
+2024-04,BOND1,95,fixture
+2024-01,IDX1,1000,fixture
+2024-02,IDX1,950,fixture
+2024-03,IDX1,1050,fixture
+2024-04,IDX1,1020,fixture

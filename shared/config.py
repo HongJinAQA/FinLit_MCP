@@ -75,6 +75,29 @@ class MarketSettings(BaseModel):
     simulate_failure: bool
 
 
+class SimulationSettings(BaseModel):
+    """模擬引擎與練習設定；費率數字以知識庫文件為準（註解標示文件 ID）。"""
+
+    history_dir: str
+    exercises_dir: str
+    fee_rate: float
+    fee_discount: float
+    fee_min: int
+    tax_rate_stock: float
+    tax_rate_etf: float
+    nhi_rate: float
+    nhi_threshold: int
+    annualize_min_months: int
+
+
+class CoachSettings(BaseModel):
+    """System 1 教練提示詞設定。"""
+
+    prompt_file: str
+    prompt_version: str
+    history_max_turns: int
+
+
 class PathSettings(BaseModel):
     """資料檔路徑（相對於專案根目錄）。"""
 
@@ -102,6 +125,8 @@ class Config(BaseModel):
     history: HistorySettings
     system1: System1Settings
     market: MarketSettings
+    simulation: SimulationSettings
+    coach: CoachSettings
     paths: PathSettings
     usage: UsageSettings
     timezone: str
