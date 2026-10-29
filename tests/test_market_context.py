@@ -130,6 +130,56 @@ def test_name_only_does_not_fetch(fake_get: FakeGet) -> None:
     assert fake_get.urls == []
 
 
+def _use_variant(monkeypatch: pytest.MonkeyPatch, variant: str, **market_updates: object) -> None:
+    """讓 market_context 讀到指定的 baseline.variant（s1 或 s1plus），可同時覆寫 market 設定。"""
+    cfg = load_config()
+    patched = cfg.model_copy(
+        update={
+            "baseline": cfg.baseline.model_copy(update={"variant": variant}),
+            "market": cfg.market.model_copy(update=market_updates),
+        }
+    )
+    monkeypatch.setattr(market_context, "load_config", lambda: patched)
+
+
+def test_s1plus_matches_security_name(fake_get: FakeGet, monkeypatch: pytest.MonkeyPatch) -> None:
+    """S1+：「元大台灣50 的殖利率是多少？」以名稱比對找到 0050。"""
+    _use_variant(monkeypatch, "s1plus")
+
+    result = build_market_context("元大台灣50 的殖利率是多少？")
+
+    assert result.error is None
+    assert result.codes == ["0050"]
+    assert result.text.startswith("0050 元大台灣50：")
+
+
+def test_s1_does_not_match_security_name(fake_get: FakeGet, monkeypatch: pytest.MonkeyPatch) -> None:
+    """S1：同一個問題找不到代號，維持原行為（不發出請求）。"""
+    _use_variant(monkeypatch, "s1")
+
+    result = build_market_context("元大台灣50 的殖利率是多少？")
+
+    assert (result.codes, result.text, result.error) == ([], "", None)
+    assert fake_get.urls == []
+
+
+def test_s1plus_name_rules_and_max_codes(fake_get: FakeGet, monkeypatch: pytest.MonkeyPatch) -> None:
+    """S1+：代號在前、名稱依出現順序在後並去除重複；不足 3 個字的名稱不比對；合計受 max_codes 限制。"""
+    _use_variant(monkeypatch, "s1plus", max_codes=2)
+
+    both = build_market_context("2330 和 國泰永續高股息、富邦台50、台積電 比較")
+    short = build_market_context("台積 的本益比？")
+
+    assert both.codes == ["2330", "00878"]
+    assert short.codes == []
+    assert short.error is None
+
+
+def test_find_codes_by_name_orders_by_position() -> None:
+    """名稱比對依名稱在問題中的位置排序。"""
+    assert market_context.find_codes_by_name("富邦台50 跟 元大台灣50", DAILY) == ["006208", "0050"]
+
+
 def test_code_attached_to_chinese_is_detected(fake_get: FakeGet) -> None:
     """代號緊接中文（例如「0050的」）也能偵測。"""
     assert build_market_context("0050的殖利率是多少？").codes == ["0050"]

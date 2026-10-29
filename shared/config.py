@@ -94,6 +94,8 @@ class CoachSettings(BaseModel):
 
     prompt_file: str
     prompt_version: str
+    plus_prompt_file: str      # S1+ 教練提示詞
+    plus_prompt_version: str
     history_max_turns: int
 
 

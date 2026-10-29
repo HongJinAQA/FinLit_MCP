@@ -55,4 +55,6 @@ baseline:
 coach:
   prompt_file: "system1/prompts/coach_v1.md"
   prompt_version: "coach-s1-v1"
+  plus_prompt_file: "system1/prompts/coach_v1plus.md"   # S1+ 使用（指南 v3 第 4.2 節）
+  plus_prompt_version: "coach-s1plus-v1"
   history_max_turns: 10      # 送進教練提示詞的最近對話輪數

@@ -11,7 +11,6 @@ from system1.market_context import build_market_context
 from system1.prompt_builder import build_messages
 from system1.retriever import retrieve
 
-SYSTEM = "S1"
 FALLBACK_TEXT = "系統暫時無法回答，請稍後再試。"
 
 
@@ -31,9 +30,11 @@ def answer(
     """回答一則問題並寫入 turns；永遠不丟例外，失敗時 text 為固定訊息、error 記錄原因。
 
     市場資料抓取失敗不影響回答，原因只記在 market_error。
+    config 的 baseline.variant 為 s1plus 時，turns.system 存 "S1+"。
     latency_ms 是檢索、市場資料與 LLM 呼叫的總耗時，不含寫入資料庫。
     """
     start = time.perf_counter()
+    system = "S1"
     model = ""
     prompt_version = ""
     retrieved: list[Chunk] = []
@@ -43,6 +44,8 @@ def answer(
 
     try:
         cfg = load_config()
+        # 強化基準 S1+ 只差在名稱轉代號（market_context 內處理），紀錄中以 system 區分
+        system = "S1+" if cfg.baseline.variant == "s1plus" else "S1"
         model = cfg.llm.model
         prompt_version = cfg.system1.prompt_version
         retrieved = retrieve(message, cfg.retrieval.top_k)
@@ -60,7 +63,7 @@ def answer(
     try:
         turn_id = log_turn(
             {
-                "system": SYSTEM,
+                "system": system,
                 "session_id": session_id,
                 "user_id": user_id,
                 "question": message,

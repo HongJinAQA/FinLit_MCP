@@ -48,7 +48,7 @@ def _columns(path: Path) -> list[str]:
 
 
 def test_init_db_upgrades_old_database_and_keeps_rows(db_path: Path) -> None:
-    """舊版資料庫執行 init_db() 後補上兩個新欄位，舊資料仍在，舊列的 market_codes 讀成空清單。"""
+    """舊版資料庫執行 init_db() 後補上新欄位，舊資料仍在，舊列的 market_codes 讀成空清單、教練欄位為 None。"""
     with closing(sqlite3.connect(db_path)) as conn:
         conn.executescript(OLD_TURNS)
     assert "market_codes" not in _columns(db_path)
@@ -57,12 +57,15 @@ def test_init_db_upgrades_old_database_and_keeps_rows(db_path: Path) -> None:
     db.init_db()  # 可重複執行
 
     columns = _columns(db_path)
-    assert columns[-2:] == ["market_codes", "market_error"]
+    assert columns[-7:] == list(db.ADDED_TURN_COLUMNS) == [
+        "market_codes", "market_error", "mode", "account_id", "round_no", "trigger", "eval_target"
+    ]
     assert db.count_turns() == 1
     old = db.get_turn(1)
     assert old is not None
     assert (old.question, old.answer) == ("舊問題", "舊回答")
     assert (old.market_codes, old.market_error) == ([], None)
+    assert (old.mode, old.account_id, old.round_no, old.trigger, old.eval_target) == (None, None, None, None, None)
 
 
 def test_log_turn_writes_market_fields(db_path: Path) -> None:
@@ -123,3 +126,87 @@ def test_list_turns_returns_all_rows_in_order(db_path: Path) -> None:
     ids = [_log("a"), _log("b", "F1-01", error="LLMError: x")]
 
     assert [row.id for row in db.list_turns()] == ids
+
+
+def test_new_database_has_same_columns_as_upgraded(db_path: Path, tmp_path: Path) -> None:
+    """新建的資料庫與升級後的舊資料庫有相同的 turns 欄位。"""
+    db.init_db()
+    fresh = _columns(db_path)
+
+    old_path = tmp_path / "old.db"
+    with closing(sqlite3.connect(old_path)) as conn:
+        conn.executescript(OLD_TURNS)
+    cfg = db.load_config()
+    old_cfg = cfg.model_copy(update={"paths": cfg.paths.model_copy(update={"db": str(old_path)})})
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(db, "load_config", lambda: old_cfg)
+        db.init_db()
+    assert _columns(old_path) == fresh
+
+
+def test_log_turn_defaults_to_qa_and_writes_coach_fields(db_path: Path) -> None:
+    """沒有指定 mode 時為 qa（知識問答）；教練的 account_id、round_no、trigger、eval_target 原樣寫入讀回。"""
+    qa_id = _log("知識問答")
+    coach_id = db.log_turn(
+        {
+            "system": "S1", "session_id": "c", "user_id": "demo-ya", "question": "現金多少？",
+            "answer": "答", "retrieved_chunks": [], "model": "m", "prompt_version": "coach-s1-v1",
+            "mode": "coach", "account_id": 7, "round_no": 3, "trigger": "pre_trade",
+            "eval_target": "snapshot.cash",
+        }
+    )
+
+    qa = db.get_turn(qa_id)
+    assert qa is not None
+    assert (qa.mode, qa.account_id, qa.round_no, qa.trigger, qa.eval_target) == ("qa", None, None, None, None)
+    row = db.get_turn(coach_id)
+    assert row is not None
+    assert (row.mode, row.account_id, row.round_no, row.trigger, row.eval_target) == (
+        "coach", 7, 3, "pre_trade", "snapshot.cash"
+    )
+
+
+def test_list_eval_turns_only_successful_with_target(db_path: Path) -> None:
+    """list_eval_turns() 只列出該系統 eval_target 有值且成功的紀錄，依 id 排序。"""
+    base = {
+        "session_id": "e", "user_id": "script", "question": "q", "answer": "a",
+        "retrieved_chunks": [], "model": "m", "prompt_version": "coach-s1-v1", "mode": "coach",
+    }
+    first = db.log_turn({**base, "system": "S1", "eval_target": "snapshot.cash"})
+    db.log_turn({**base, "system": "S1"})
+    db.log_turn({**base, "system": "S1", "eval_target": "x", "error": "QuotaExceededError: 額度"})
+    db.log_turn({**base, "system": "S2", "eval_target": "snapshot.cash"})
+    second = db.log_turn({**base, "system": "S1", "eval_target": "snapshot.value"})
+
+    rows = db.list_eval_turns("S1")
+
+    assert [row.id for row in rows] == [first, second]
+    assert [row.eval_target for row in rows] == ["snapshot.cash", "snapshot.value"]
+
+
+def test_old_check_constraint_rejects_s1plus(db_path: Path) -> None:
+    """舊版資料庫的 CHECK 只允許 S1、S2，升級時不重建：S1+ 寫入失敗；新資料庫可以寫入 S1+。"""
+    with closing(sqlite3.connect(db_path)) as conn:
+        conn.executescript(OLD_TURNS)
+    record = {
+        "system": "S1+", "session_id": "p", "user_id": "u", "question": "q", "answer": "a",
+        "retrieved_chunks": [], "model": "m", "prompt_version": "coach-s1plus-v1", "mode": "coach",
+    }
+
+    assert db.turns_accepts_s1plus() is False
+    with pytest.raises(sqlite3.IntegrityError):
+        db.log_turn(record)
+    assert db.count_turns() == 1
+
+
+def test_new_database_accepts_s1plus(db_path: Path) -> None:
+    """新建的資料庫 turns.system 可以是 S1+。"""
+    assert db.turns_accepts_s1plus() is True
+    turn_id = db.log_turn(
+        {
+            "system": "S1+", "session_id": "p", "user_id": "u", "question": "q", "answer": "a",
+            "retrieved_chunks": [], "model": "m", "prompt_version": "coach-s1plus-v1", "mode": "coach",
+        }
+    )
+    assert db.get_turn(turn_id).system == "S1+"
+    assert db.list_eval_turns("S1+") == []

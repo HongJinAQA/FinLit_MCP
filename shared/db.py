@@ -28,7 +28,7 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS turns (
   id                INTEGER PRIMARY KEY AUTOINCREMENT,
   created_at        TEXT    NOT NULL,                 -- ISO 8601，台北時區
-  system            TEXT    NOT NULL CHECK (system IN ('S1', 'S2')),
+  system            TEXT    NOT NULL CHECK (system IN ('S1', 'S1+', 'S2')),  -- S1+ 是強化基準
   session_id        TEXT    NOT NULL,
   user_id           TEXT    NOT NULL,
   turn_index        INTEGER NOT NULL,                 -- 同一 session 內從 1 開始
@@ -44,7 +44,12 @@ CREATE TABLE IF NOT EXISTS turns (
   test_case_id      TEXT,                             -- 批次測試才填，例如 F1-03
   run_no            INTEGER,                          -- 第幾次執行，1 至 3
   market_codes      TEXT,                             -- JSON 陣列，本題實際找到資料的代號
-  market_error      TEXT                              -- 市場資料抓取失敗原因；NULL 代表沒有錯誤
+  market_error      TEXT,                             -- 市場資料抓取失敗原因；NULL 代表沒有錯誤
+  mode              TEXT,                             -- qa 或 coach
+  account_id        INTEGER,                          -- 練習帳戶，問答時為 NULL
+  round_no          INTEGER,                          -- 回合，問答時為 NULL
+  trigger           TEXT,                             -- chat、pre_trade、round_review
+  eval_target       TEXT                              -- 腳本學生提問的評分路徑，一般使用時為 NULL
 );
 
 CREATE TABLE IF NOT EXISTS judgments (
@@ -95,14 +100,23 @@ CREATE TABLE IF NOT EXISTS sim_snapshots (
 """
 
 # 舊版資料庫沒有的欄位：欄位名稱 → 型別；_connect() 發現缺少時以 ALTER TABLE 補上
-ADDED_TURN_COLUMNS = {"market_codes": "TEXT", "market_error": "TEXT"}
+ADDED_TURN_COLUMNS = {
+    "market_codes": "TEXT",
+    "market_error": "TEXT",
+    "mode": "TEXT",
+    "account_id": "INTEGER",
+    "round_no": "INTEGER",
+    "trigger": "TEXT",
+    "eval_target": "TEXT",
+}
+
 ADDED_SIM_ACCOUNT_COLUMNS = {"start_month": "TEXT"}
 
 
 class TurnRecord(BaseModel):
     """寫入 turns 的一輪紀錄；created_at 與 turn_index 由 log_turn() 自動產生。"""
 
-    system: Literal["S1", "S2"]
+    system: Literal["S1", "S1+", "S2"]
     session_id: str
     user_id: str
     question: str
@@ -118,6 +132,11 @@ class TurnRecord(BaseModel):
     run_no: int | None = None
     market_codes: list[str] = []
     market_error: str | None = None
+    mode: Literal["qa", "coach"] | None = "qa"   # 舊版資料庫的列為 None
+    account_id: int | None = None
+    round_no: int | None = None
+    trigger: Literal["chat", "pre_trade", "round_review"] | None = None
+    eval_target: str | None = None
 
 
 class TurnRow(TurnRecord):
@@ -143,13 +162,30 @@ def _db_path() -> Path:
 
 
 def _upgrade(conn: sqlite3.Connection) -> None:
-    """替舊版資料庫補上缺少的欄位；只新增欄位，不刪除或重建資料表。"""
+    """替舊版資料庫補上缺少的欄位；只新增欄位，不刪除或重建資料表。
+
+    注意：SQLite 無法以 ALTER TABLE 修改 CHECK。M10 之前建立的資料庫，turns.system 的 CHECK
+    只允許 'S1'、'S2'，這裡刻意不處理（不得重建資料表）；在這種資料庫寫入 system 為 'S1+' 的紀錄會發生
+    sqlite3.IntegrityError，coach_reply() 會把它記在 result.error。可用 turns_accepts_s1plus() 檢查。
+    """
     for table, columns in (("turns", ADDED_TURN_COLUMNS), ("sim_accounts", ADDED_SIM_ACCOUNT_COLUMNS)):
         existing = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
         for name, column_type in columns.items():
             if name not in existing:
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {column_type}")
     conn.commit()
+
+
+def _check_allows_s1plus(conn: sqlite3.Connection) -> bool:
+    """從 sqlite_master 的建表語法判斷 turns.system 的 CHECK 是否允許 'S1+'。"""
+    row = conn.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'turns'").fetchone()
+    return row is not None and "'S1+'" in row["sql"]
+
+
+def turns_accepts_s1plus() -> bool:
+    """回傳目前的資料庫能否寫入 system 為 'S1+' 的 turns；舊版資料庫（CHECK 只有 S1、S2）為 False。"""
+    with closing(_connect()) as conn:
+        return _check_allows_s1plus(conn)
 
 
 def _connect() -> sqlite3.Connection:
@@ -198,8 +234,9 @@ def log_turn(record: dict) -> int:
             INSERT INTO turns (
               created_at, system, session_id, user_id, turn_index, question, answer,
               retrieved_chunks, model, prompt_version, input_tokens, output_tokens,
-              latency_ms, error, test_case_id, run_no, market_codes, market_error
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              latency_ms, error, test_case_id, run_no, market_codes, market_error,
+              mode, account_id, round_no, trigger, eval_target
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 created_at, turn.system, turn.session_id, turn.user_id, turn_index,
@@ -208,6 +245,7 @@ def log_turn(record: dict) -> int:
                 turn.model, turn.prompt_version, turn.input_tokens, turn.output_tokens,
                 turn.latency_ms, turn.error, turn.test_case_id, turn.run_no,
                 json.dumps(turn.market_codes, ensure_ascii=False), turn.market_error,
+                turn.mode, turn.account_id, turn.round_no, turn.trigger, turn.eval_target,
             ),
         )
         return int(cursor.lastrowid)
@@ -225,6 +263,17 @@ def count_runs(case_id: str, run_no: int, system: str) -> int:
             (system, case_id, run_no),
         ).fetchone()
     return int(count)
+
+
+def list_eval_turns(system: str) -> list[TurnRow]:
+    """列出某系統有評分路徑（eval_target 有值）且成功（error 為 NULL）的 turns，依 id 排序；評分程式用。"""
+    with closing(_connect()) as conn:
+        rows = conn.execute(
+            "SELECT * FROM turns WHERE system = ? AND eval_target IS NOT NULL AND error IS NULL"
+            " ORDER BY id",
+            (system,),
+        ).fetchall()
+    return [_to_row(row) for row in rows]
 
 
 def log_judgment(turn_id: int, auto_flag: str | None = None) -> int:
