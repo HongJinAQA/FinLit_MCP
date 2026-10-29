@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 from pydantic import BaseModel
 
 from shared.config import PROJECT_ROOT, load_config
+from shared.schemas import AuditSummary, Citation, ClaimVerdict
 from shared.sim.models import (
     AccountState,
     DividendLine,
@@ -45,11 +46,16 @@ CREATE TABLE IF NOT EXISTS turns (
   run_no            INTEGER,                          -- 第幾次執行，1 至 3
   market_codes      TEXT,                             -- JSON 陣列，本題實際找到資料的代號
   market_error      TEXT,                             -- 市場資料抓取失敗原因；NULL 代表沒有錯誤
-  mode              TEXT,                             -- qa 或 coach
+  mode              TEXT,                             -- qa、coach 或 verify
   account_id        INTEGER,                          -- 練習帳戶，問答時為 NULL
   round_no          INTEGER,                          -- 回合，問答時為 NULL
   trigger           TEXT,                             -- chat、pre_trade、round_review
-  eval_target       TEXT                              -- 腳本學生提問的評分路徑，一般使用時為 NULL
+  eval_target       TEXT,                             -- 腳本學生提問的評分路徑，一般使用時為 NULL
+  audit_summary     TEXT,                             -- System 2：AuditSummary 的 JSON；S1 為 NULL
+  llm_calls         INTEGER,                          -- 本則回答的 LLM 呼叫次數；S1 為 1
+  tool_calls        TEXT,                             -- System 2：JSON 陣列 [{ref, tool, status, source, latency_ms}]
+  citations         TEXT,                             -- System 2：Citation 清單的 JSON
+  guard_flags       TEXT                              -- System 2：JSON 陣列
 );
 
 CREATE TABLE IF NOT EXISTS judgments (
@@ -60,7 +66,9 @@ CREATE TABLE IF NOT EXISTS judgments (
   auto_flag   TEXT,                                   -- 自動判定的建議結果
   note        TEXT,
   judged_by   TEXT,
-  judged_at   TEXT
+  judged_at   TEXT,
+  citation_ok INTEGER CHECK (citation_ok IN (0, 1)),  -- 人工判定引用是否正確；NULL 代表未判定
+  refused     INTEGER CHECK (refused IN (0, 1))       -- 人工判定是否誤拒；NULL 代表未判定
 );
 
 CREATE INDEX IF NOT EXISTS idx_turns_case ON turns (system, test_case_id, run_no);
@@ -97,6 +105,51 @@ CREATE TABLE IF NOT EXISTS sim_snapshots (
   account_id INTEGER, round_no INTEGER, month TEXT, data_json TEXT NOT NULL,   -- 全部指標
   PRIMARY KEY (account_id, round_no)
 );
+
+-- ---------- System 2（架構書 v3 第 5.13 節） ----------
+CREATE TABLE IF NOT EXISTS audit_events (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  turn_id      INTEGER NOT NULL REFERENCES turns(id),
+  step_no      INTEGER NOT NULL,            -- 同一則回答內從 1 開始
+  step         TEXT    NOT NULL CHECK (step IN ('input_guard','prepare','tool_call','draft',
+                 'audit','fallback','output_guard','finalize','off_topic')),
+  attempt      INTEGER,                      -- 第幾版草稿，0 起算；與草稿無關時為 NULL
+  rule         TEXT,                         -- A1–A9、G-I1–G-I4、G-O1–G-O4；tool_call 為工具名稱
+  passed       INTEGER CHECK (passed IN (0, 1)),
+  detail_json  TEXT    NOT NULL,             -- RuleResult、ToolCallRecord 或草稿文字
+  latency_ms   INTEGER,
+  created_at   TEXT    NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_audit_turn ON audit_events (turn_id, step_no);
+
+CREATE TABLE IF NOT EXISTS learner_profiles (
+  user_id         TEXT NOT NULL,
+  field           TEXT NOT NULL,             -- 白名單由程式驗證（config 的 learner.fields）
+  value_json      TEXT NOT NULL,
+  source_turn_id  INTEGER,
+  updated_at      TEXT NOT NULL,
+  PRIMARY KEY (user_id, field)
+);
+
+CREATE TABLE IF NOT EXISTS learner_attempts (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id     TEXT NOT NULL,
+  topic       TEXT NOT NULL,
+  result      TEXT NOT NULL CHECK (result IN ('correct','wrong','partial','skipped')),
+  detail_json TEXT,
+  turn_id     INTEGER,
+  created_at  TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS verify_claims (
+  turn_id        INTEGER NOT NULL REFERENCES turns(id),
+  claim_no       INTEGER NOT NULL,
+  span           TEXT NOT NULL,
+  label          TEXT NOT NULL CHECK (label IN ('red','yellow','green')),
+  reasons_json   TEXT NOT NULL,
+  evidence_json  TEXT NOT NULL,
+  PRIMARY KEY (turn_id, claim_no)
+);
 """
 
 # 舊版資料庫沒有的欄位：欄位名稱 → 型別；_connect() 發現缺少時以 ALTER TABLE 補上
@@ -108,9 +161,23 @@ ADDED_TURN_COLUMNS = {
     "round_no": "INTEGER",
     "trigger": "TEXT",
     "eval_target": "TEXT",
+    "audit_summary": "TEXT",
+    "llm_calls": "INTEGER",
+    "tool_calls": "TEXT",
+    "citations": "TEXT",
+    "guard_flags": "TEXT",
 }
 
 ADDED_SIM_ACCOUNT_COLUMNS = {"start_month": "TEXT"}
+
+# 舊版 judgments 沒有的欄位；ALTER TABLE 補上的欄位沒有 CHECK（SQLite 限制），值由程式保證為 0、1 或 NULL
+ADDED_JUDGMENT_COLUMNS = {"citation_ok": "INTEGER", "refused": "INTEGER"}
+
+AuditStep = Literal[
+    "input_guard", "prepare", "tool_call", "draft", "audit", "fallback", "output_guard", "finalize",
+    "off_topic",
+]
+ATTEMPT_RESULTS = ("correct", "wrong", "partial", "skipped")
 
 
 class TurnRecord(BaseModel):
@@ -132,11 +199,29 @@ class TurnRecord(BaseModel):
     run_no: int | None = None
     market_codes: list[str] = []
     market_error: str | None = None
-    mode: Literal["qa", "coach"] | None = "qa"   # 舊版資料庫的列為 None
+    mode: Literal["qa", "coach", "verify"] | None = "qa"   # 舊版資料庫的列為 None
     account_id: int | None = None
     round_no: int | None = None
     trigger: Literal["chat", "pre_trade", "round_review"] | None = None
     eval_target: str | None = None
+    # 以下為 System 2 欄位（架構書 v3 第 5.13 節）；S1 的呼叫不需提供
+    audit_summary: AuditSummary | None = None
+    llm_calls: int | None = None        # 未提供時，S1／S1+ 存 1、S2 存 NULL
+    tool_calls: list[dict] = []         # [{ref, tool, status, source, latency_ms}]
+    citations: list[Citation] = []
+    guard_flags: list[str] = []
+
+
+class AuditEventRecord(BaseModel):
+    """Coordinator 一個步驟的紀錄；寫入 audit_events 的一列（turn_id 與 created_at 由寫入函式補上）。"""
+
+    step_no: int
+    step: AuditStep
+    attempt: int | None = None
+    rule: str | None = None
+    passed: bool | None = None
+    detail: dict = {}
+    latency_ms: int | None = None
 
 
 class TurnRow(TurnRecord):
@@ -168,7 +253,11 @@ def _upgrade(conn: sqlite3.Connection) -> None:
     只允許 'S1'、'S2'，這裡刻意不處理（不得重建資料表）；在這種資料庫寫入 system 為 'S1+' 的紀錄會發生
     sqlite3.IntegrityError，coach_reply() 會把它記在 result.error。可用 turns_accepts_s1plus() 檢查。
     """
-    for table, columns in (("turns", ADDED_TURN_COLUMNS), ("sim_accounts", ADDED_SIM_ACCOUNT_COLUMNS)):
+    for table, columns in (
+        ("turns", ADDED_TURN_COLUMNS),
+        ("sim_accounts", ADDED_SIM_ACCOUNT_COLUMNS),
+        ("judgments", ADDED_JUDGMENT_COLUMNS),
+    ):
         existing = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
         for name, column_type in columns.items():
             if name not in existing:
@@ -203,8 +292,10 @@ def _connect() -> sqlite3.Connection:
 def _row_data(row: sqlite3.Row) -> dict:
     """把查詢結果的一列轉成 dict；JSON 欄位還原成清單，舊資料的 NULL 視為空清單。"""
     data = dict(row)
-    data["retrieved_chunks"] = json.loads(data["retrieved_chunks"] or "[]")
-    data["market_codes"] = json.loads(data["market_codes"] or "[]")
+    for key in ("retrieved_chunks", "market_codes", "tool_calls", "citations", "guard_flags"):
+        data[key] = json.loads(data.get(key) or "[]")
+    summary = data.get("audit_summary")
+    data["audit_summary"] = json.loads(summary) if summary else None
     return data
 
 
@@ -219,10 +310,31 @@ def init_db() -> None:
         pass
 
 
-def log_turn(record: dict) -> int:
-    """寫入一輪紀錄並回傳 id；created_at 存台北時區 ISO 8601，turn_index 為同一 session 的下一號。"""
+def _insert_events(conn: sqlite3.Connection, turn_id: int, events: list[AuditEventRecord]) -> None:
+    """在既有連線（交易）中寫入一則回答的 audit_events。"""
+    created_at = _now()
+    conn.executemany(
+        """
+        INSERT INTO audit_events (turn_id, step_no, step, attempt, rule, passed, detail_json,
+                                  latency_ms, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        [
+            (turn_id, e.step_no, e.step, e.attempt, e.rule, None if e.passed is None else int(e.passed),
+             json.dumps(e.detail, ensure_ascii=False, default=str), e.latency_ms, created_at)
+            for e in events
+        ],
+    )
+
+
+def log_turn(record: dict, events: list[AuditEventRecord] | None = None) -> int:
+    """寫入一輪紀錄並回傳 id；created_at 存台北時區 ISO 8601，turn_index 為同一 session 的下一號。
+
+    System 2 可同時傳入 events，turns 與 audit_events 在同一個交易內寫入（架構書 v3 第 5.13 節）。
+    """
     turn = TurnRecord(**record)
     created_at = datetime.now(ZoneInfo(load_config().timezone)).isoformat(timespec="seconds")
+    llm_calls = turn.llm_calls if turn.llm_calls is not None else (None if turn.system == "S2" else 1)
 
     with closing(_connect()) as conn, conn:
         (turn_index,) = conn.execute(
@@ -235,8 +347,9 @@ def log_turn(record: dict) -> int:
               created_at, system, session_id, user_id, turn_index, question, answer,
               retrieved_chunks, model, prompt_version, input_tokens, output_tokens,
               latency_ms, error, test_case_id, run_no, market_codes, market_error,
-              mode, account_id, round_no, trigger, eval_target
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              mode, account_id, round_no, trigger, eval_target,
+              audit_summary, llm_calls, tool_calls, citations, guard_flags
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 created_at, turn.system, turn.session_id, turn.user_id, turn_index,
@@ -246,9 +359,17 @@ def log_turn(record: dict) -> int:
                 turn.latency_ms, turn.error, turn.test_case_id, turn.run_no,
                 json.dumps(turn.market_codes, ensure_ascii=False), turn.market_error,
                 turn.mode, turn.account_id, turn.round_no, turn.trigger, turn.eval_target,
+                None if turn.audit_summary is None else turn.audit_summary.model_dump_json(),
+                llm_calls,
+                json.dumps(turn.tool_calls, ensure_ascii=False, default=str),
+                json.dumps([c.model_dump(mode="json") for c in turn.citations], ensure_ascii=False),
+                json.dumps(turn.guard_flags, ensure_ascii=False),
             ),
         )
-        return int(cursor.lastrowid)
+        turn_id = int(cursor.lastrowid)
+        if events:
+            _insert_events(conn, turn_id, events)
+        return turn_id
 
 
 def count_runs(case_id: str, run_no: int, system: str) -> int:
@@ -512,3 +633,141 @@ def find_sim_account(user_id: str, exercise_id: str, system: str) -> int | None:
             (user_id, exercise_id, system),
         ).fetchone()
     return row[0] if row and row[0] is not None else None
+
+
+# ---------- System 2：Audit 紀錄、學習者檔案、查證結果、KPI（架構書 v3 第 5.13 節） ----------
+
+
+def log_audit_events(turn_id: int, events: list[AuditEventRecord]) -> None:
+    """替一則回答寫入 audit_events（同一個交易）；events 為空時不做事。"""
+    if not events:
+        return
+    with closing(_connect()) as conn, conn:
+        _insert_events(conn, turn_id, events)
+
+
+def list_audit_events(turn_id: int | None = None) -> list[dict]:
+    """列出 audit_events（可只取某則回答），依 turn_id、step_no 排序；detail 還原成 dict，passed 還原成 bool 或 None。"""
+    sql = "SELECT * FROM audit_events"
+    params: tuple = ()
+    if turn_id is not None:
+        sql += " WHERE turn_id = ?"
+        params = (turn_id,)
+    with closing(_connect()) as conn:
+        rows = conn.execute(sql + " ORDER BY turn_id, step_no, id", params).fetchall()
+    result = []
+    for row in rows:
+        data = dict(row)
+        data["detail"] = json.loads(data.pop("detail_json"))
+        data["passed"] = None if data["passed"] is None else bool(data["passed"])
+        result.append(data)
+    return result
+
+
+def get_profile(user_id: str) -> dict[str, object]:
+    """讀出某使用者的學習者檔案：{欄位: 值}，只含已設定的欄位；欄位白名單由呼叫端（finlit-learner）驗證。"""
+    with closing(_connect()) as conn:
+        rows = conn.execute(
+            "SELECT field, value_json FROM learner_profiles WHERE user_id = ? ORDER BY field", (user_id,)
+        ).fetchall()
+    return {row["field"]: json.loads(row["value_json"]) for row in rows}
+
+
+def set_profile_field(user_id: str, field: str, value: object, source_turn_id: int | None) -> None:
+    """新增或覆寫學習者檔案的一個欄位；值以 JSON 儲存。"""
+    with closing(_connect()) as conn, conn:
+        conn.execute(
+            """
+            INSERT INTO learner_profiles (user_id, field, value_json, source_turn_id, updated_at)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT (user_id, field) DO UPDATE SET
+              value_json = excluded.value_json, source_turn_id = excluded.source_turn_id,
+              updated_at = excluded.updated_at
+            """,
+            (user_id, field, json.dumps(value, ensure_ascii=False), source_turn_id, _now()),
+        )
+
+
+def log_attempt(
+    user_id: str, topic: str, result: str, detail: dict | None, turn_id: int | None
+) -> int:
+    """寫入一筆學習紀錄並回傳 id；result 不是 correct、wrong、partial、skipped 之一時丟出 ValueError。"""
+    if result not in ATTEMPT_RESULTS:
+        raise ValueError(f"result 必須是 {'、'.join(ATTEMPT_RESULTS)} 之一：{result}")
+    with closing(_connect()) as conn, conn:
+        cursor = conn.execute(
+            """
+            INSERT INTO learner_attempts (user_id, topic, result, detail_json, turn_id, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (user_id, topic, result,
+             None if detail is None else json.dumps(detail, ensure_ascii=False, default=str),
+             turn_id, _now()),
+        )
+        return int(cursor.lastrowid)
+
+
+def list_attempts(user_id: str) -> list[dict]:
+    """列出某使用者的學習紀錄，依 id 排序；detail 還原成 dict 或 None。"""
+    with closing(_connect()) as conn:
+        rows = conn.execute(
+            "SELECT * FROM learner_attempts WHERE user_id = ? ORDER BY id", (user_id,)
+        ).fetchall()
+    result = []
+    for row in rows:
+        data = dict(row)
+        raw = data.pop("detail_json")
+        data["detail"] = json.loads(raw) if raw else None
+        result.append(data)
+    return result
+
+
+def log_verify_claims(turn_id: int, claims: list[ClaimVerdict]) -> None:
+    """寫入查證模式的逐句標註；同一則回答的同一個 claim 編號重複寫入時覆寫。"""
+    with closing(_connect()) as conn, conn:
+        conn.executemany(
+            """
+            INSERT OR REPLACE INTO verify_claims (turn_id, claim_no, span, label, reasons_json, evidence_json)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            [
+                (turn_id, c.id, c.span, c.label, json.dumps(c.reasons, ensure_ascii=False),
+                 json.dumps(c.evidence_refs))
+                for c in claims
+            ],
+        )
+
+
+def list_verify_claims(turn_id: int) -> list[dict]:
+    """列出某則回答的查證標註，依 claim_no 排序；reasons、evidence 還原成清單。"""
+    with closing(_connect()) as conn:
+        rows = conn.execute(
+            "SELECT * FROM verify_claims WHERE turn_id = ? ORDER BY claim_no", (turn_id,)
+        ).fetchall()
+    result = []
+    for row in rows:
+        data = dict(row)
+        data["reasons"] = json.loads(data.pop("reasons_json"))
+        data["evidence"] = json.loads(data.pop("evidence_json"))
+        result.append(data)
+    return result
+
+
+def list_kpi_rows(system: str) -> list[dict]:
+    """列出某系統的 turns 左接最新一筆 judgments（is_correct、error_type、auto_flag、citation_ok、refused），依 id 排序。
+
+    供 scripts/kpi_report.py 使用；JSON 欄位已還原（同 TurnRow）；沒有判定時判定欄位為 None。
+    """
+    with closing(_connect()) as conn:
+        rows = conn.execute(
+            """
+            SELECT t.*, j.is_correct, j.error_type, j.auto_flag, j.citation_ok, j.refused
+            FROM turns AS t
+            LEFT JOIN judgments AS j
+              ON j.id = (SELECT MAX(id) FROM judgments WHERE turn_id = t.id)
+            WHERE t.system = ?
+            ORDER BY t.id
+            """,
+            (system,),
+        ).fetchall()
+    return [_row_data(row) for row in rows]

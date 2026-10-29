@@ -1,0 +1,7 @@
+[
+  {"Date": "1151022", "Code": "0050", "Name": "元大台灣50", "TradeVolume": "132441805", "TradeValue": "14246779496", "OpeningPrice": "108.95", "HighestPrice": "109.15", "LowestPrice": "106.75", "ClosingPrice": "106.90", "Change": "-1.2500", "Transaction": "251808"},
+  {"Date": "1151022", "Code": "2330", "Name": "台積電", "TradeVolume": "29796590", "TradeValue": "71536783195", "OpeningPrice": "2435.00", "HighestPrice": "2435.00", "LowestPrice": "2385.00", "ClosingPrice": "2385.00", "Change": "-35.0000", "Transaction": "291228"},
+  {"Date": "1151022", "Code": "00878", "Name": "國泰永續高股息", "TradeVolume": "20903445", "TradeValue": "740205256", "OpeningPrice": "35.55", "HighestPrice": "35.57", "LowestPrice": "35.24", "ClosingPrice": "35.27", "Change": "-0.1200", "Transaction": "19826"},
+  {"Date": "1151022", "Code": "006208", "Name": "富邦台50", "TradeVolume": "2513643", "TradeValue": "619987621", "OpeningPrice": "248.95", "HighestPrice": "249.90", "LowestPrice": "244.70", "ClosingPrice": "244.85", "Change": "-2.7500", "Transaction": "16305"},
+  {"Date": "1151022", "Code": "2317", "Name": "鴻海", "TradeVolume": "35210477", "TradeValue": "8085693325", "OpeningPrice": "231.00", "HighestPrice": "232.50", "LowestPrice": "228.00", "ClosingPrice": "229.50", "Change": "+0.5000", "Transaction": "40211"}
+]

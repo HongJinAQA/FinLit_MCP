@@ -12,6 +12,7 @@ from pydantic import BaseModel, SecretStr
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 CONFIG_PATH = PROJECT_ROOT / "config.yaml"
+CONFIG_ENV = "FINLIT_CONFIG_PATH"   # 有值時 load_config() 改讀這個檔案（整合測試用）
 ENV_PATH = PROJECT_ROOT / ".env"
 REQUIRED_ENV = ("CF_ACCOUNT_ID", "CF_API_TOKEN")
 
@@ -62,7 +63,7 @@ class System1Settings(BaseModel):
 
 
 class MarketSettings(BaseModel):
-    """證交所與央行市場資料設定；只有 system1/market_context.py 使用。"""
+    """證交所與央行市場資料設定；System 1 的 system1/market_context.py 與 System 2 的 servers/finlit_market.py 使用。"""
 
     enabled: bool
     twse_base_url: str
@@ -121,6 +122,79 @@ class UsageSettings(BaseModel):
 
     neurons_per_call_estimate: float
     daily_neuron_budget: float
+    neurons_per_m_input: float = 4625      # 每百萬輸入 token 的 Neurons（KPI 用）
+    neurons_per_m_output: float = 30475    # 每百萬輸出 token 的 Neurons（KPI 用）
+
+
+class System2Settings(BaseModel):
+    """System 2 的提示詞與 Coordinator 上限（架構書 v3 第 4 節）。"""
+
+    prompt_version: str
+    tutor_prompt_file: str
+    coach_prompt_file: str
+    extractor_prompt_file: str
+    judge_prompt_file: str
+    max_tool_rounds: int
+    max_retries: int
+    max_llm_calls: int
+    history_max_turns: int
+    summary_max_items: int
+
+
+class MCPSettings(BaseModel):
+    """MCP Client 設定：stdio 啟動子行程，inprocess 直接呼叫普通函式。"""
+
+    transport: Literal["stdio", "inprocess"]
+    start_timeout_s: float
+    call_timeout_s: float
+
+
+class KnowledgeSettings(BaseModel):
+    """finlit-knowledge 的相關性門檻與 check_claim 的重疊門檻。"""
+
+    relevance_max_distance: float
+    claim_overlap_min: float
+
+
+class Market2Settings(BaseModel):
+    """finlit-market 的額外設定；端點與快取沿用 market 區段。"""
+
+    offline_fixture_dir: str = ""   # 非空時讀這個資料夾的 JSON，status 為 snapshot
+
+
+class AuditSettings(BaseModel):
+    """Audit A1–A9 的開關與數字比對容許誤差。"""
+
+    enabled_rules: list[str]
+    a9_enabled: bool
+    rel_tol: float
+    money_abs_tol: float
+    a8_protected: list[str]
+    a8_require_question: bool
+
+
+class GuardrailSettings(BaseModel):
+    """輸入與輸出 Guardrail 設定。"""
+
+    input_llm_fallback: bool
+    window_user_turns: int
+
+
+class ContextSettings(BaseModel):
+    """Context 預算（以 token 估計）。"""
+
+    max_tokens: int
+    budget_rules: int
+    budget_tools_schema: int
+    budget_answer_sheet: int
+    budget_history: int
+    budget_output: int
+
+
+class LearnerSettings(BaseModel):
+    """學習者檔案的欄位白名單。"""
+
+    fields: list[str]
 
 
 class Config(BaseModel):
@@ -138,6 +212,15 @@ class Config(BaseModel):
     paths: PathSettings
     usage: UsageSettings
     timezone: str
+    system: Literal["S1", "S2"] = "S1"
+    system2: System2Settings
+    mcp: MCPSettings
+    knowledge: KnowledgeSettings
+    market2: Market2Settings = Market2Settings()
+    audit: AuditSettings
+    guardrails: GuardrailSettings
+    context: ContextSettings
+    learner: LearnerSettings
     cf_account_id: str
     cf_api_token: SecretStr
 
@@ -156,9 +239,21 @@ def _substitute_env(text: str) -> str:
     return _ENV_REF.sub(replace, text)
 
 
+def config_path() -> Path:
+    """回傳要讀取的設定檔路徑：環境變數 FINLIT_CONFIG_PATH 有值時用它（相對路徑以專案根目錄為準），否則為 config.yaml。"""
+    override = os.environ.get(CONFIG_ENV, "").strip()
+    if not override:
+        return CONFIG_PATH
+    path = Path(override)
+    return path if path.is_absolute() else PROJECT_ROOT / path
+
+
 @lru_cache(maxsize=1)
 def load_config() -> Config:
-    """讀取 config.yaml 與 .env 並快取；缺少金鑰時丟出 ConfigError，寫明缺哪一個。"""
+    """讀取設定檔與 .env 並快取；缺少金鑰時丟出 ConfigError，寫明缺哪一個。
+
+    設定檔預設為 config.yaml；環境變數 FINLIT_CONFIG_PATH 有值時改讀該檔案（見 config_path()）。
+    """
     load_dotenv(ENV_PATH)
 
     missing = [name for name in REQUIRED_ENV if not os.environ.get(name, "").strip()]
@@ -167,7 +262,10 @@ def load_config() -> Config:
             f"缺少金鑰：{'、'.join(missing)}。請在專案根目錄的 .env 填入（可參考 .env.example）"
         )
 
-    raw = yaml.safe_load(_substitute_env(CONFIG_PATH.read_text(encoding="utf-8")))
+    path = config_path()
+    if not path.is_file():
+        raise ConfigError(f"找不到設定檔：{path}")
+    raw = yaml.safe_load(_substitute_env(path.read_text(encoding="utf-8")))
     return Config(
         **raw,
         cf_account_id=os.environ["CF_ACCOUNT_ID"].strip(),
