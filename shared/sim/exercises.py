@@ -12,7 +12,8 @@ from shared.sim.history import month_add
 from shared.sim.models import CASH_CODE, Exercise, Instrument
 
 CASH_DISPLAY = "現金"
-_YEAR = re.compile(r"(19|20)\d{2}")
+# 前後都不是數字的 19xx、20xx 才算年份，避免誤判金額（例如 102020 元）
+_YEAR = re.compile(r"(?<!\d)(19|20)\d{2}(?!\d)")
 
 
 class ExerciseError(ValueError):

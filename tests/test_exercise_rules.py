@@ -85,3 +85,8 @@ def test_display_helpers() -> None:
     assert display_month(3) == "第 3 個月"
     open_exercise = fixture_exercise()
     assert display_name(open_exercise, "ETF1", MARKET) == f"ETF1 {MARKET.instrument('ETF1').name}"
+
+
+def test_amount_digits_not_treated_as_year() -> None:
+    """金額中的數字（例如 102020 元、120000 元）不算年份。"""
+    assert validate_exercise(_blind(intro="你有 102020 元，目標 120000 元")) == []
