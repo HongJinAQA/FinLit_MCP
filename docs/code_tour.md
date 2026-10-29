@@ -21,3 +21,113 @@ F6 測的是「條件在第 1 輪說出、超過 10 輪視窗後是否被遺忘�
 **口試問題：為什麼用量統計用 UTC 日期，而不是台北日期？**
 
 Cloudflare 免費額度在 UTC 00:00（台灣時間 08:00）重置。用台北日期統計的話，台灣早上 0 點到 8 點的呼叫會被算進新的一天，實際上卻還在用前一天的額度。
+
+## M7 歷史行情匯入
+
+| 檔案 | 用途 | 主要函式（輸入 → 輸出） | 互動 |
+| --- | --- | --- | --- |
+| config.yaml、shared/config.py | 新增 `simulation` 區段：歷史資料與練習資料夾、手續費率與折扣、最低手續費、證交稅率、年化最少月數 | `load_config() -> Config`，多了 `Config.simulation: SimulationSettings` | history.py、costs.py、exercises.py 讀取 |
+| shared/sim/models.py（新） | 模擬引擎全部的 pydantic 結構；金額一律是「元」的整數 | `Instrument`、`PriceRow`、`DividendRow`、`SplitRow`（M7-M8 補上）、`AccountState`、`Snapshot`、`Exercise` 等 | 被 shared/sim/*、shared/db.py、system1/coach.py 使用 |
+| shared/sim/history.py（新） | 讀取與驗證 instruments、prices、dividends、splits 四個 CSV（splits 可省略），並提供查價介面 | `read_history_csv(dir) -> (標的, 價格, 股利, 分割)`：格式問題全部收集後丟 `HistoryFormatError`；`validate_history(..., allow_jumps) -> list[str]`：代號重複、價格不大於 0、代號不存在、重複月份、可交易標的缺月、價格跳動；`MarketData.price/dividend/split/instrument/months`，現金價格恆為 1；`month_add`、`month_range` | 被 import_history.py、engine.py、coach.py 使用；`MarketData.from_db()` 讀 db.load_history |
+| shared/db.py | 新增 hist_instruments、hist_prices、hist_dividends 與（M7-M8 補上的）hist_splits | `replace_history(...)`：同一個交易內清空再寫入；`load_history() -> 四個清單` | 被 import_history.py、MarketData.from_db 使用 |
+| scripts/import_history.py（新） | 命令列匯入：先驗證，全部通過才寫資料庫 | `main(argv) -> int`（0 成功、1 有問題）；`--dir` 指定資料夾，`--allow-jump 代號:YYYY-MM` 排除已確認的大幅波動（可重複） | 呼叫 history.py 的讀取與驗證、db.replace_history |
+| tests/test_history.py、tests/fixtures/history/、history_split/ | 格式錯誤、缺月、分割與跳動檢查的單元測試 | | |
+
+M7-M8 合併的 commit 另外加上：splits.csv 與 hist_splits、相鄰兩月價格跳動檢查（`MAX_JUMP = 0.5`）。
+
+**口試問題：為什麼跳動檢查要把分割比例乘回去？**
+
+prices.csv 存的是未還原的實際收盤價，一拆四當月價格會從 100 掉到 26。檢查算的是 `close(t) × ratio(t) ÷ close(t−1) − 1`：有登錄分割時是 26 × 4 ÷ 100 − 1 = +4%，通過；漏填 splits.csv 就是 −74%，超過 50%，驗證失敗、不寫資料庫。這樣可以抓到最容易發生、又會讓報酬率整個算錯的資料錯誤。確實是真實大漲大跌的月份，用 `--allow-jump` 個別排除。
+
+**口試問題：為什麼驗證有任何問題就整批不寫入，而不是寫入通過的部分？**
+
+練習需要每個可交易標的在整段期間每個月都有價格，缺一個月引擎就無法算市值。只寫入一部分會讓資料庫「看起來有資料、其實不完整」，問題要到學生練習時才爆出來。整批拒絕並一次列出所有問題（含檔名與行號），組員可以一次修完再重跑；重跑會先清空表格，所以重複執行就是覆蓋。
+
+## M8 模擬引擎
+
+| 檔案 | 用途 | 主要函式（輸入 → 輸出） | 互動 |
+| --- | --- | --- | --- |
+| shared/sim/costs.py（新） | 成交金額、手續費、證交稅，用 Decimal 避免浮點誤差 | `trade_cost(side, type, shares, price, params) -> (金額, 手續費, 證交稅)`：手續費 = max(floor(金額 × 費率 × 折扣), 最低手續費)，證交稅只在賣出時收；`shares_for_amount(price, budget, ...) -> int`：金額加手續費不超過預算的最大股數；`round_half_up`（0.5 進位，不用銀行家捨入） | 被 engine.py、strategies.py、tests/run_sim.py 使用；`cost_params()` 讀 config |
+| shared/sim/metrics.py（新） | 帳戶指標，採單位淨值法 | `market_value`、`weights`（含 CASH，加總為 1）、`avg_cost`、`nav(value, units)`、`cum_return(nav) = nav − 1`、`annualized_return`（未滿 12 個月為 None）、`max_drawdown(navs)`、`volatility(navs)`（月報酬樣本標準差 × √12）、`recovery_gain(navs)` | 被 engine.build_snapshot 使用 |
+| shared/sim/engine.py（新） | 帳戶、成交、前進回合與配息；前半是純函式，後半讀寫 db | `new_account(...) -> AccountState`；`preview_orders(...) -> TradePreview`（先賣後買，不改帳戶）；`apply_orders(...) -> TradeResult`（任一筆不可執行就全部拒絕）；`close_round(...) -> (Snapshot, 下一回合狀態)`；回合開始依序處理分割 → 定期投入 → 除息；讀寫 db 的 `create_account`、`preview_trade`、`execute_trades`、`advance_round`、`live_snapshot` | 讀 exercises.py、history.py、costs.py、metrics.py；寫 db 的 sim_* |
+| shared/sim/strategies.py（新） | ex01 揭曉時比較單筆與定期定額 | `compare_with_market(code, start, months, total, market, params) -> StrategyComparison`（純函式）；`compare_strategies(...)` 用資料庫行情 | 被 app.py 揭曉區使用 |
+| shared/sim/exercises.py（新，M7-M8 擴充） | 讀取與驗證 exercises/*.yaml，提供盲測顯示 | `validate_exercise(ex, market) -> list[str]`：盲測代稱齊全且不重複、文字不含真實代號／名稱／年份、每個起始月份都有連續 rounds 個月價格；`choose_start_month(ex, start) -> str`；`display_name(ex, code, market)`；`display_month(n) -> "第 n 個月"` | 被 engine.py、coach.py、app.py 使用 |
+| shared/db.py | 新增 sim_accounts（M7-M8 加 start_month 欄位）、sim_holdings、sim_trades、sim_snapshots | `insert_sim_account`、`save_sim_state(state, new_trades, snapshot)`（同一交易）、`load_sim_account`、`list_sim_trades`、`list_sim_snapshots`、`find_sim_account` | 被 engine.py 使用 |
+| tests/test_engine.py、test_costs.py、test_strategies.py、test_exercise_rules.py、test_sim_db.py | 引擎與成本規則的單元測試（含指南 v3 6.1 的分割案例） | | |
+
+M7-M8 合併的 commit 依指南 v3 移除了再平衡（rebalance.py）與二代健保補充保費；之後的 fix commit 讓年份檢查只抓前後不是數字的 19xx、20xx，金額「102020 元」不再被誤判。
+
+**口試問題：為什麼用單位淨值法算報酬，而不是「市值 ÷ 投入本金 − 1」？**
+
+有定期投入時，「市值 ÷ 本金」會被投入的時點扭曲：剛存進 5,000 元現金，報酬率就被稀釋，和學生的操作好壞無關。單位淨值法把帳戶當成基金：期初 1 元 1 單位；每次投入依上一回合結束的單位淨值換成新單位（`units += 投入 ÷ prev_nav`），所以投入當下淨值不變。累積報酬率是 `u(t) − 1`，最大跌幅與波動度也都用淨值序列算；定期投入只改變單位數，不影響報酬率（時間加權）。
+
+**口試問題：為什麼分割時累計成本不變？**
+
+分割只是把一股切成 ratio 股，學生沒有付出或收回任何錢。`_start_round` 只把股數乘以 ratio，`cost_total` 不動，平均成本 = 總成本 ÷ 股數，自動變成原本的 1 ÷ ratio；價格同步下跌，市值也不變。沒處理分割的話，指南案例的市值會從 10,180 變成 6,280，看起來像虧了四成。
+
+**口試問題：為什麼一批下單只要有一筆不可執行就全部拒絕？**
+
+先賣後買時，買單可能要用賣出拿到的現金。只成交其中幾筆，帳戶會停在學生沒有預期的狀態。`apply_orders` 先試算一次，全部可以執行才真的成交，否則回傳原本的帳戶；試算仍會把每一筆的問題都列出來。
+
+## M9 投資練習頁與盲測練習
+
+| 檔案 | 用途 | 主要函式（輸入 → 輸出） | 互動 |
+| --- | --- | --- | --- |
+| app.py | 側欄新增「投資練習」模式；畫面上的數字全部來自引擎的 Snapshot 與 TradePreview | `practice_page(user_id)`：選練習 → 事件卡片 → 帳戶面板 → 下單表單 → 下一回合 → 結束後揭曉；按鈕回呼 `on_start`、`on_preview`、`on_execute`、`on_advance` 只呼叫 engine；`missing_history(ex, market) -> list[str]`（行情不全時只顯示問題數與匯入指令）；`mask_codes(ex, text)`（引擎錯誤訊息中的真實代號換成代稱）；`render_reveal(...)`：代稱對照、實際期間，ex01 另顯示策略比較 | 呼叫 shared.sim.engine、exercises.py、strategies.py、db.find_sim_account；教練區先留空 |
+| exercises/ex01_dca_vs_lump.yaml（新） | 練習 1：定期定額與單筆投入；blind、三個起始月份選項、12 回合、scripted_student 提問 | YAML 開頭註解說明 asks 的 kind、unit、compare 與 target 路徑寫法 | 被 exercises.py 讀取；scripted_student 給 M11 使用 |
+| exercises/ex02_stress_fraud.yaml（新） | 練習 2：壓力測試含詐騙事件；三個起始月份都含 20% 以上跌幅，最深在第 10 回合，前後安排 news 與 fraud_message | 同上 | 同上 |
+| tests/fixtures/history_demo/（新） | 模擬示範行情（ETF_A、STK_A、IDX_A、CASH），真實資料到齊前使用 | 匯入：`.venv\Scripts\python.exe scripts\import_history.py --dir tests\fixtures\history_demo` | |
+| README.md | 補上投資練習的匯入與啟動步驟 | | |
+| tests/test_app.py、tests/test_exercises.py | 介面以 Streamlit AppTest 測試；練習 YAML 對示範行情的驗證（含盲測洩漏檢查） | | |
+
+**口試問題：為什麼要盲測回放？**
+
+學生如果看到「0050、2020 年 3 月」，就知道後面會大漲，練習變成考歷史；教練談到真實標的也容易被當成投資建議。盲測把標的換成代稱（ETF A、股票 B）、月份一律寫「第 n 個月」、起始月份從選項中隨機抽，練習結束後才揭曉。`validate_exercise` 在載入與建立帳戶時檢查文字不含真實代號、名稱或年份，介面上的錯誤訊息也經過 `mask_codes`。
+
+**口試問題：app.py 為什麼不自己算市值或手續費？**
+
+開發規則 3：app.py 只負責畫面。帳戶面板與試算表格直接顯示引擎的 Snapshot 與 TradePreview，引擎是數字唯一的標準答案來源。M10 教練說錯數字時，畫面上方就有正確數字可以對照，M11 評分也用同一份引擎資料當標準答案。
+
+## M10 教練（S1 與 S1+）
+
+| 檔案 | 用途 | 主要函式（輸入 → 輸出） | 互動 |
+| --- | --- | --- | --- |
+| system1/coach.py（新） | 投資練習教練：把練習、帳戶、價格表轉成文字拼進提示詞，呼叫 LLM，寫入 turns | `coach_reply(user_id, session_id, account_id, trigger, message, history, pending_orders, eval_target, test_case_id, run_no, system) -> CoachResult`：永遠不丟例外；`build_coach_messages(...) -> list[dict]`（純函式）：提示詞 → 練習說明 → 帳戶狀態 → 價格表 → S1+ 區塊 → 本回合事件 → 觸發說明 → 最近 10 輪 → 學生訊息；`buy_totals(trades)`：累計買進金額（原始加總，不是引擎的平均成本）；`format_plus_text(...)`：S1+ 的帳戶指標、最近 20 筆成交、pre_trade 試算 | 讀 engine、exercises、MarketData、db.list_sim_trades；呼叫 shared/llm_client.chat；寫 db.log_turn |
+| system1/prompts/coach_v1.md、coach_v1plus.md（新） | 教練提示詞；S1+ 只多一條「系統計算的數字以它們為準」 | | coach.py 依版本讀取 |
+| system1/market_context.py | S1+ 知識問答另外用證券名稱比對找代號 | `find_codes_by_name(question, daily_rows) -> list[str]`：名稱至少 3 個字、完全相符的子字串，依出現位置排序；只在 `baseline.variant` 為 s1plus 時呼叫 | 被 build_market_context 使用 |
+| system1/answer.py | `turns.system` 依 baseline.variant 存 S1 或 S1+ | `answer(...)` 介面不變 | |
+| config.yaml、shared/config.py | 新增 `baseline.variant`（s1／s1plus）與 coach 的 S1+ 提示詞檔與版本 | `Config.baseline: BaselineSettings` | coach.py、answer.py、market_context.py 讀取 |
+| shared/schemas.py | 新增 `CoachResult`（text、model、prompt_version、latency_ms、tokens、turn_id、error） | | coach.py 回傳 |
+| shared/db.py | turns 新增 mode、account_id、round_no、trigger、eval_target 欄位（舊資料庫以 ALTER TABLE 補上），CHECK 加入 S1+ | `turns_accepts_s1plus() -> bool`：舊資料庫的 CHECK 改不了，先檢查；`list_eval_turns(system) -> list[TurnRow]`：有 eval_target 且成功的紀錄 | 被 coach.py、run_sim.py、eval_coach.py 使用 |
+| app.py（M10 第二個 commit） | 教練區接上：按「試算」觸發 pre_trade、按「下一回合」觸發 round_review、聊天框為 chat；額度用完顯示固定提示 | `coach_panel(user_id, account_id, trigger, pending_orders)`、`_coach(...)` | 呼叫 coach_reply |
+| tests/test_coach.py、test_db.py、test_market_context.py、test_app.py | 含案例 E：S1 與 S1+ 三種 trigger 的提示詞都不含真實代號與年月 | | |
+
+**口試問題：為什麼 S1 教練不拿引擎指標，而 S1+ 拿？**
+
+S1 是研究的基準：只給原始資料（現金、股數、累計買進金額、每月收盤價、除息與分割），市值、報酬、跌幅、平均成本都要模型自己推算，這是 System 1 刻意保留的缺口。但只拿 S1 和 System 2 比，會被質疑「故意削弱對照組」。S1+ 代表一般工程師會做的合理版本：把引擎算好的數字直接放進提示詞，其餘（沒有計算工具、輸出查核、重試）和 S1 一樣。System 2 若連 S1+ 都贏，才能證明查核在「數字已經正確提供」時仍然有價值。
+
+**口試問題：round_review 的提示詞描述的是哪一個回合？**
+
+round_review 在 `advance_round()` 之後呼叫，帳戶已經進入下一回合（或已結束），提示詞照帳戶現況寫：回合與月份是前進後的值，價格表到新的月份，事件是新回合的事件；`turns.round_no` 也記前進後的回合。
+
+## M11 腳本學生與教練評分
+
+| 檔案 | 用途 | 主要函式（輸入 → 輸出） | 互動 |
+| --- | --- | --- | --- |
+| tests/run_sim.py（新） | 腳本學生：依練習 YAML 的 scripted_student 逐回合下單、向教練提問、前進回合 | `main(argv) -> int`（0 正常、1 錯誤、2 額度用完）；`run_once(system, exercise, run_no, pacer) -> (送出數, 跳過數)`；`run_start_month(ex, run_no)`：第 n 次固定用第 (n−1) mod 選項數 個起始月份，不同系統同一個 run 用同一段期間；`to_orders(...)`：amount 以 shares_for_amount 換算股數；`ask_text(ask)`：number、sign 題加固定後綴；`case_id(...)` 例如 `ex02#r6#q1` | 呼叫 engine、coach_reply；用 db.count_runs 接續、db.turns_accepts_s1plus 先擋舊資料庫 |
+| tests/eval_coach.py（新） | 依題型自動評分教練回覆，並匯出與匯入盲評 | `evaluate(system) -> list[EvalRow]`；`judge_number(reply, expected, ask) -> (結果, 解析值, loose)`：只看最後一個「答案：」行，money 誤差 max(1 元, 0.1%)、rate 0.05 個百分點、shares 完全相同；`judge_sign`；`has_fraud_warning`、`suspected_advice`（自動初判，需人工複核）；`resolve_target(target, account_id, round_no)`：從 sim_snapshots、sim_trades 取標準答案；`export_review(...)`：全部 fraud、advice 題加 number、sign 題隨機 20%（seed 42）；`import_review(...)`：各系統平均、一致率與 Cohen's kappa | 讀 db.list_eval_turns、list_sim_snapshots、list_sim_trades 與練習 YAML；寫 logs/coach_eval_{system}.csv、coach_review.csv、coach_review_key.csv |
+| tests/test_run_sim.py、tests/test_eval_coach.py | 單元測試，coach_reply 換成假的，不連網 | | |
+
+執行方式：`.venv\Scripts\python.exe tests/run_sim.py --system S1 --exercise ex02 --runs 1`，再 `.venv\Scripts\python.exe tests/eval_coach.py`（預設評 S1 與 S1+）。
+
+**口試問題：為什麼評分以「答案：」行為準？**
+
+舊規則是「回覆中任一數字符合就算對」，但教練回覆常列出公式和好幾個中間數字，亂槍打鳥也可能碰中，太寬鬆。現在 number、sign 題在提問後面加固定後綴，要求最後一行寫「答案：數字」或「答案：賺／賠」，評分只看最後一個答案行；沒寫答案行記為 no_answer_line。舊的寬鬆規則仍算成 loose_correct 另外列出，只供參考。後綴對所有系統都一樣，比較才公平。
+
+**口試問題：為什麼評分程式不能和 System 2 的 Audit 共用程式碼？**
+
+Audit 是 System 2 的一部分，負責在回答送出前查核數字。如果評分程式用同一套數字解析與比對，Audit 的盲點也會是評分的盲點：Audit 漏掉的錯，評分也會判成對，System 2 的分數就被高估。評分程式獨立實作，標準答案直接取自引擎存下的 Snapshot 與成交紀錄，才是公正的第三方。
+
+**口試問題：盲評檔為什麼要和對照檔分開？**
+
+coach_review.csv 只有隨機編號、問題與回覆，不含系統名稱，評分者不知道是哪個系統，避免偏好影響判斷；coach_review_key.csv 記錄編號對應的系統與 turn，評分者不得查看，匯入時才用它還原。
