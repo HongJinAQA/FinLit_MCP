@@ -3,6 +3,7 @@
 import os
 import re
 from functools import lru_cache
+from typing import Literal
 from pathlib import Path
 
 import yaml
@@ -85,8 +86,6 @@ class SimulationSettings(BaseModel):
     fee_min: int
     tax_rate_stock: float
     tax_rate_etf: float
-    nhi_rate: float
-    nhi_threshold: int
     annualize_min_months: int
 
 
@@ -96,6 +95,12 @@ class CoachSettings(BaseModel):
     prompt_file: str
     prompt_version: str
     history_max_turns: int
+
+
+class BaselineSettings(BaseModel):
+    """對照組設定：s1 為 System 1，s1plus 為強化基準 System 1+（指南 v3 第 4.2 節）。"""
+
+    variant: Literal["s1", "s1plus"]
 
 
 class PathSettings(BaseModel):
@@ -127,6 +132,7 @@ class Config(BaseModel):
     market: MarketSettings
     simulation: SimulationSettings
     coach: CoachSettings
+    baseline: BaselineSettings
     paths: PathSettings
     usage: UsageSettings
     timezone: str

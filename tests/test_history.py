@@ -51,13 +51,13 @@ def _edit(path: Path, old: str, new: str) -> None:
 
 
 def _history_is_empty() -> bool:
-    """hist_* 三張表都沒有資料時回傳 True。"""
-    return db.load_history() == ([], [], [])
+    """hist_* 四張表都沒有資料時回傳 True。"""
+    return db.load_history() == ([], [], [], [])
 
 
 def test_fixtures_pass_validation() -> None:
     """假資料可以讀取，且沒有任何驗證問題。"""
-    instruments, prices, dividends = read_history_csv(FIXTURES)
+    instruments, prices, dividends, _ = read_history_csv(FIXTURES)
     assert [i.code for i in instruments] == ["ETF1", "STK1", "BOND1", "IDX1", "CASH"]
     assert len(prices) == 16
     assert validate_history(instruments, prices, dividends) == []
@@ -66,10 +66,10 @@ def test_fixtures_pass_validation() -> None:
 def test_import_fixtures_round_trip(db_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """匯入假資料成功，load_history() 讀回相同內容；重複匯入是覆蓋而不是累加。"""
     assert import_history.main(["--dir", str(FIXTURES)]) == 0
-    assert "標的 5 筆、價格 16 筆、股利 1 筆" in capsys.readouterr().out
+    assert "標的 5 筆、價格 16 筆、股利 1 筆、分割 0 筆" in capsys.readouterr().out
     assert import_history.main(["--dir", str(FIXTURES)]) == 0
 
-    instruments, prices, dividends = db.load_history()
+    instruments, prices, dividends, _ = db.load_history()
     expected = read_history_csv(FIXTURES)
     assert sorted(instruments, key=lambda i: i.code) == sorted(expected[0], key=lambda i: i.code)
     assert sorted(prices, key=lambda p: (p.code, p.month)) == sorted(
@@ -150,13 +150,13 @@ def test_reads_utf8_bom(broken_dir: Path) -> None:
     """Excel 存出的 UTF-8 BOM 檔案也能讀取。"""
     path = broken_dir / "instruments.csv"
     path.write_bytes(b"\xef\xbb\xbf" + path.read_bytes())
-    instruments, _, _ = read_history_csv(broken_dir)
+    instruments, _, _, _ = read_history_csv(broken_dir)
     assert instruments[0].code == "ETF1"
 
 
 def test_validate_reports_every_missing_month_and_duplicates() -> None:
     """缺好幾個月時每個月都列出；重複的 (month, code) 也列出；不可交易的指數與 cash 不要求價格。"""
-    instruments, prices, dividends = read_history_csv(FIXTURES)
+    instruments, prices, dividends, _ = read_history_csv(FIXTURES)
     kept = [p for p in prices if not (p.code in ("STK1", "IDX1") and p.month in ("2024-02", "2024-03"))]
     kept.append(PriceRow(month="2024-01", code="ETF1", close=100, source="dup"))
     problems = validate_history(instruments, kept, dividends)
@@ -199,3 +199,45 @@ def test_month_add() -> None:
     assert month_add("2024-03", 24) == "2026-03"
     with pytest.raises(ValueError):
         month_add("2024-1", 1)
+
+
+SPLIT_FIXTURES = FIXTURES.parent / "history_split"
+
+
+def test_case_d_split_import_succeeds(db_path: Path) -> None:
+    """案例 D：2024-02 一拆四，26 × 4 ÷ 100 − 1 = +4%，跳動檢查通過並寫入 hist_splits。"""
+    assert import_history.main(["--dir", str(SPLIT_FIXTURES)]) == 0
+    splits = db.load_history()[3]
+    assert [(s.month, s.code, s.ratio) for s in splits] == [("2024-02", "ETF1", 4)]
+    assert MarketData.from_db().split("ETF1", "2024-02") == 4
+    assert MarketData.from_db().split("ETF1", "2024-03") == 1
+
+
+def test_case_d_without_split_row_fails(
+    db_path: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """刪除分割紀錄後，2024-02 變動 −74% 被視為疑似未登錄的分割，驗證失敗且不寫入。"""
+    target = tmp_path / "no_split"
+    shutil.copytree(SPLIT_FIXTURES, target)
+    (target / "splits.csv").write_text("month,code,ratio,note\n", encoding="utf-8")
+    assert import_history.main(["--dir", str(target)]) == 1
+    err = capsys.readouterr().err
+    assert "疑似未登錄的分割或資料錯誤：ETF1、2024-02、變動 -74%" in err
+    assert _history_is_empty()
+
+
+def test_allow_jump_skips_confirmed_change(db_path: Path, tmp_path: Path) -> None:
+    """--allow-jump 代號:YYYY-MM 可排除已確認無誤的大幅波動。"""
+    target = tmp_path / "no_split"
+    shutil.copytree(SPLIT_FIXTURES, target)
+    (target / "splits.csv").unlink()
+    assert import_history.main(["--dir", str(target), "--allow-jump", "ETF1:2024-02"]) == 0
+
+
+def test_bad_split_ratio_fails(db_path: Path, tmp_path: Path) -> None:
+    """ratio 必須是大於等於 2 的整數。"""
+    target = tmp_path / "bad_ratio"
+    shutil.copytree(SPLIT_FIXTURES, target)
+    _edit(target / "splits.csv", "ETF1,4,", "ETF1,1.5,")
+    assert import_history.main(["--dir", str(target)]) == 1
+    assert _history_is_empty()

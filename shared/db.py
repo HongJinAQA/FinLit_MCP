@@ -19,6 +19,8 @@ from shared.sim.models import (
     Instrument,
     PriceRow,
     Snapshot,
+    SplitLine,
+    SplitRow,
     TradeRecord,
 )
 
@@ -67,12 +69,16 @@ CREATE TABLE IF NOT EXISTS hist_prices (
 CREATE TABLE IF NOT EXISTS hist_dividends (
   month TEXT, code TEXT, cash_dividend REAL, PRIMARY KEY (month, code)
 );
+CREATE TABLE IF NOT EXISTS hist_splits (
+  month TEXT, code TEXT, ratio INTEGER, note TEXT, PRIMARY KEY (month, code)
+);
 
 CREATE TABLE IF NOT EXISTS sim_accounts (
   id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, exercise_id TEXT NOT NULL,
   system TEXT NOT NULL, created_at TEXT NOT NULL, current_round INTEGER NOT NULL,
   cash INTEGER NOT NULL, units REAL NOT NULL, status TEXT NOT NULL,   -- active 或 finished
-  state_json TEXT                                                      -- 本回合的投入、配息與累計值
+  start_month TEXT,                                                    -- 實際起始月份（盲測時隨機選出）
+  state_json TEXT                                                      -- 本回合的分割、投入、配息與累計值
 );
 CREATE TABLE IF NOT EXISTS sim_holdings (
   account_id INTEGER, code TEXT, shares INTEGER, cost_total INTEGER, PRIMARY KEY (account_id, code)
@@ -90,6 +96,7 @@ CREATE TABLE IF NOT EXISTS sim_snapshots (
 
 # 舊版資料庫沒有的欄位：欄位名稱 → 型別；_connect() 發現缺少時以 ALTER TABLE 補上
 ADDED_TURN_COLUMNS = {"market_codes": "TEXT", "market_error": "TEXT"}
+ADDED_SIM_ACCOUNT_COLUMNS = {"start_month": "TEXT"}
 
 
 class TurnRecord(BaseModel):
@@ -136,11 +143,12 @@ def _db_path() -> Path:
 
 
 def _upgrade(conn: sqlite3.Connection) -> None:
-    """替舊版資料庫的 turns 補上缺少的欄位；只新增欄位，不刪除或重建資料表。"""
-    existing = {row["name"] for row in conn.execute("PRAGMA table_info(turns)")}
-    for name, column_type in ADDED_TURN_COLUMNS.items():
-        if name not in existing:
-            conn.execute(f"ALTER TABLE turns ADD COLUMN {name} {column_type}")
+    """替舊版資料庫補上缺少的欄位；只新增欄位，不刪除或重建資料表。"""
+    for table, columns in (("turns", ADDED_TURN_COLUMNS), ("sim_accounts", ADDED_SIM_ACCOUNT_COLUMNS)):
+        existing = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
+        for name, column_type in columns.items():
+            if name not in existing:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {column_type}")
     conn.commit()
 
 
@@ -271,13 +279,17 @@ def get_turn(turn_id: int) -> TurnRow | None:
 
 
 def replace_history(
-    instruments: list[Instrument], prices: list[PriceRow], dividends: list[DividendRow]
+    instruments: list[Instrument],
+    prices: list[PriceRow],
+    dividends: list[DividendRow],
+    splits: list[SplitRow] | None = None,
 ) -> None:
-    """清空 hist_instruments、hist_prices、hist_dividends 後重新寫入；同一個交易內完成。"""
+    """清空 hist_* 四張表後重新寫入；同一個交易內完成。"""
     with closing(_connect()) as conn, conn:
         conn.execute("DELETE FROM hist_instruments")
         conn.execute("DELETE FROM hist_prices")
         conn.execute("DELETE FROM hist_dividends")
+        conn.execute("DELETE FROM hist_splits")
         conn.executemany(
             "INSERT INTO hist_instruments (code, name, type, market, tradable) VALUES (?, ?, ?, ?, ?)",
             [(i.code, i.name, i.type, i.market, int(i.tradable)) for i in instruments],
@@ -290,10 +302,14 @@ def replace_history(
             "INSERT INTO hist_dividends (month, code, cash_dividend) VALUES (?, ?, ?)",
             [(d.month, d.code, d.cash_dividend) for d in dividends],
         )
+        conn.executemany(
+            "INSERT INTO hist_splits (month, code, ratio, note) VALUES (?, ?, ?, ?)",
+            [(s.month, s.code, s.ratio, s.note) for s in splits or []],
+        )
 
 
-def load_history() -> tuple[list[Instrument], list[PriceRow], list[DividendRow]]:
-    """讀出 hist_* 三張表的全部資料，依代號與月份排序。"""
+def load_history() -> tuple[list[Instrument], list[PriceRow], list[DividendRow], list[SplitRow]]:
+    """讀出 hist_* 四張表的全部資料，依代號與月份排序。"""
     with closing(_connect()) as conn:
         instruments = [
             Instrument(**{**dict(row), "tradable": bool(row["tradable"])})
@@ -307,7 +323,11 @@ def load_history() -> tuple[list[Instrument], list[PriceRow], list[DividendRow]]
             DividendRow(**dict(row))
             for row in conn.execute("SELECT * FROM hist_dividends ORDER BY code, month")
         ]
-    return instruments, prices, dividends
+        splits = [
+            SplitRow(**dict(row))
+            for row in conn.execute("SELECT * FROM hist_splits ORDER BY code, month")
+        ]
+    return instruments, prices, dividends, splits
 
 
 def _now() -> str:
@@ -324,6 +344,7 @@ def _state_extra(state: AccountState) -> str:
             "costs_total": state.costs_total,
             "prev_nav": state.prev_nav,
             "round_contribution": state.round_contribution,
+            "round_splits": [s.model_dump() for s in state.round_splits],
             "round_dividends": [d.model_dump() for d in state.round_dividends],
         },
         ensure_ascii=False,
@@ -345,11 +366,11 @@ def insert_sim_account(state: AccountState) -> int:
         cursor = conn.execute(
             """
             INSERT INTO sim_accounts (user_id, exercise_id, system, created_at, current_round,
-                                      cash, units, status, state_json)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                      cash, units, status, start_month, state_json)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (state.user_id, state.exercise_id, state.system, _now(), state.current_round,
-             state.cash, state.units, state.status, _state_extra(state)),
+             state.cash, state.units, state.status, state.start_month, _state_extra(state)),
         )
         account_id = int(cursor.lastrowid)
         _write_holdings(conn, state.model_copy(update={"id": account_id}))
@@ -415,10 +436,11 @@ def load_sim_account(account_id: int) -> AccountState | None:
     extra = json.loads(row["state_json"])
     return AccountState(
         id=row["id"], user_id=row["user_id"], exercise_id=row["exercise_id"], system=row["system"],
-        current_round=row["current_round"], month=extra["month"], cash=row["cash"],
+        start_month=row["start_month"], current_round=row["current_round"], month=extra["month"], cash=row["cash"],
         units=row["units"], status=row["status"], holdings=holdings, invested=extra["invested"],
         costs_total=extra["costs_total"], prev_nav=extra["prev_nav"],
         round_contribution=extra["round_contribution"],
+        round_splits=[SplitLine(**s) for s in extra["round_splits"]],
         round_dividends=[DividendLine(**d) for d in extra["round_dividends"]],
         round_trades=list_sim_trades(account_id, row["current_round"]),
     )

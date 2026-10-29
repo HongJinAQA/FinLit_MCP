@@ -8,8 +8,8 @@
 from typing import Protocol
 
 from shared import db
-from shared.sim.costs import cost_params, nhi_premium, round_half_up, trade_cost
-from shared.sim.exercises import load_exercise
+from shared.sim.costs import cost_params, round_half_up, trade_cost
+from shared.sim.exercises import ExerciseError, choose_start_month, load_exercise, validate_exercise
 from shared.sim.history import MarketData, month_add
 from shared.sim.metrics import (
     annualized_return,
@@ -35,6 +35,8 @@ from shared.sim.models import (
     Instrument,
     Order,
     Snapshot,
+    SplitLine,
+    SystemName,
     TradeLine,
     TradePreview,
     TradeRecord,
@@ -55,6 +57,9 @@ class Market(Protocol):
     def dividend(self, code: str, month: str) -> float:
         """回傳某標的某月的每股現金股利，沒有除息時為 0。"""
 
+    def split(self, code: str, month: str) -> int:
+        """回傳某標的某月的分割比例，沒有分割時為 1。"""
+
     def instrument(self, code: str) -> Instrument:
         """回傳標的資料。"""
 
@@ -62,9 +67,9 @@ class Market(Protocol):
 # ---------- 純函式 ----------
 
 
-def round_month(exercise: Exercise, round_no: int) -> str:
-    """回傳回合對應的月份；回合 1 是練習的起始月份。"""
-    return month_add(exercise.start_month, round_no - 1)
+def round_month(state: AccountState, round_no: int) -> str:
+    """回傳回合對應的真實月份；回合 1 是帳戶的實際起始月份。"""
+    return month_add(state.start_month, round_no - 1)
 
 
 def current_prices(state: AccountState, market: Market) -> dict[str, float]:
@@ -73,11 +78,24 @@ def current_prices(state: AccountState, market: Market) -> dict[str, float]:
 
 
 def _start_round(state: AccountState, exercise: Exercise, market: Market, params: CostParams) -> AccountState:
-    """回合開始的處理：先定期投入（依單位淨值增加單位數），再處理本月除息。"""
+    """回合開始的處理（指南 v3 第 4.4 節）：分割 → 定期投入（依單位淨值增加單位數）→ 除息。
+
+    分割時股數乘以 ratio，累計成本不變，平均成本因此自動變為原本的 1 ÷ ratio。
+    """
     state = state.model_copy(deep=True)
     state.round_contribution = 0
+    state.round_splits = []
     state.round_dividends = []
     state.round_trades = []
+
+    for code, holding in sorted(state.holdings.items()):
+        ratio = market.split(code, state.month)
+        if ratio > 1 and holding.shares > 0:
+            before = holding.shares
+            holding.shares *= ratio
+            state.round_splits.append(
+                SplitLine(code=code, ratio=ratio, shares_before=before, shares_after=holding.shares)
+            )
 
     contribution = exercise.monthly_contribution
     if contribution > 0:
@@ -90,15 +108,10 @@ def _start_round(state: AccountState, exercise: Exercise, market: Market, params
         per_share = market.dividend(code, state.month)
         if per_share <= 0 or holding.shares <= 0:
             continue
-        gross = round_half_up(holding.shares * per_share)
-        nhi = nhi_premium(gross, params) if exercise.apply_nhi else 0
-        state.cash += gross - nhi
-        state.costs_total += nhi
+        amount = round_half_up(holding.shares * per_share)
+        state.cash += amount
         state.round_dividends.append(
-            DividendLine(
-                code=code, shares=holding.shares, cash_dividend=per_share,
-                gross=gross, nhi=nhi, net=gross - nhi,
-            )
+            DividendLine(code=code, shares=holding.shares, cash_dividend=per_share, amount=amount)
         )
     return state
 
@@ -108,15 +121,21 @@ def new_account(
     exercise: Exercise,
     market: Market,
     params: CostParams,
-    system: str = "S1",
+    system: SystemName = "S1",
+    start_month: str | None = None,
 ) -> AccountState:
-    """建立回合 1 的帳戶：單位數 = 初始現金 ÷ 1.0，並完成回合 1 的開始處理。"""
+    """建立回合 1 的帳戶：單位數 = 初始現金 ÷ 1.0，並完成回合 1 的開始處理。
+
+    start_month 為 None 時從練習的起始月份選項中隨機選一個（非盲測練習只有一個選項）。
+    """
+    start = choose_start_month(exercise, start_month)
     state = AccountState(
         user_id=user_id,
         exercise_id=exercise.id,
         system=system,
+        start_month=start,
         current_round=1,
-        month=exercise.start_month,
+        month=start,
         cash=exercise.initial_cash,
         units=exercise.initial_cash / 1.0,
         invested=exercise.initial_cash,
@@ -280,6 +299,7 @@ def build_snapshot(
         recovery_gain=recovery_gain(navs),
         costs_total=state.costs_total,
         trades=list(state.round_trades),
+        splits=list(state.round_splits),
         dividends=list(state.round_dividends),
         contribution=state.round_contribution,
         events=round_events(exercise, state.current_round),
@@ -303,7 +323,7 @@ def close_round(
         next_state.status = "finished"
         return snapshot, next_state
     next_state.current_round += 1
-    next_state.month = round_month(exercise, next_state.current_round)
+    next_state.month = round_month(next_state, next_state.current_round)
     return snapshot, _start_round(next_state, exercise, market, params)
 
 
@@ -328,10 +348,19 @@ def _prior_navs(account_id: int) -> list[float]:
     return [1.0, *[s.nav for s in db.list_sim_snapshots(account_id)]]
 
 
-def create_account(user_id: str, exercise_id: str, system: str = "S1") -> AccountState:
-    """建立一個練習帳戶並寫入資料庫，回傳回合 1 的狀態。"""
+def create_account(
+    user_id: str, exercise_id: str, system: SystemName = "S1", start_month: str | None = None
+) -> AccountState:
+    """建立一個練習帳戶並寫入資料庫，回傳回合 1 的狀態。
+
+    建立前以歷史行情驗證練習（每個起始月份都有連續 rounds 個月的價格、盲測文字不洩漏真實資訊），
+    有問題時丟出 ExerciseError。
+    """
     exercise, market, params = _context(exercise_id)
-    state = new_account(user_id, exercise, market, params, system)
+    problems = validate_exercise(exercise, market)
+    if problems:
+        raise ExerciseError(exercise.id, problems)
+    state = new_account(user_id, exercise, market, params, system, start_month)
     state.id = db.insert_sim_account(state)
     return state
 

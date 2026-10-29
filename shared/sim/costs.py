@@ -1,4 +1,4 @@
-"""交易成本：成交金額、手續費、證交稅與二代健保補充保費；以 Decimal 計算避免浮點誤差。"""
+"""交易成本：成交金額、手續費與證交稅；以 Decimal 計算避免浮點誤差。"""
 
 from decimal import ROUND_FLOOR, ROUND_HALF_UP, Decimal
 
@@ -30,8 +30,6 @@ def cost_params() -> CostParams:
         fee_min=sim.fee_min,
         tax_rate_stock=sim.tax_rate_stock,
         tax_rate_etf=sim.tax_rate_etf,
-        nhi_rate=sim.nhi_rate,
-        nhi_threshold=sim.nhi_threshold,
         annualize_min_months=sim.annualize_min_months,
     )
 
@@ -71,8 +69,18 @@ def trade_cost(
     return amount, trade_fee(amount, params), trade_tax(side, instrument_type, amount, params)
 
 
-def nhi_premium(gross_dividend: int, params: CostParams) -> int:
-    """二代健保補充保費：單筆股利達門檻時為 round(股利 × 費率)，否則為 0。"""
-    if gross_dividend < params.nhi_threshold:
-        return 0
-    return round_half_up(_dec(gross_dividend) * _dec(params.nhi_rate))
+def shares_for_amount(
+    price: float, budget: int, fee_rate: float, fee_discount: float, fee_min: int
+) -> int:
+    """回傳「成交金額加手續費不超過 budget」的最大股數；買不起任何一股時回傳 0。"""
+    params = CostParams(
+        fee_rate=fee_rate, fee_discount=fee_discount, fee_min=fee_min,
+        tax_rate_stock=0.0, tax_rate_etf=0.0, annualize_min_months=12,
+    )
+    shares = floor_int(_dec(budget) / _dec(price))
+    while shares > 0:
+        amount = trade_amount(shares, price)
+        if amount + trade_fee(amount, params) <= budget:
+            return shares
+        shares -= 1
+    return 0

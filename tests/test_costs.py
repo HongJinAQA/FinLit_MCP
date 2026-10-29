@@ -1,6 +1,6 @@
-"""shared/sim/costs.py 的測試：手續費、證交稅、補充保費與捨入規則。"""
+"""shared/sim/costs.py 的測試：手續費、證交稅、可買股數與捨入規則。"""
 
-from shared.sim.costs import nhi_premium, round_half_up, trade_cost
+from shared.sim.costs import round_half_up, shares_for_amount, trade_cost
 from tests.sim_helpers import PARAMS
 
 
@@ -31,8 +31,9 @@ def test_amount_rounds_half_up() -> None:
     assert round_half_up(2.5) == 3
 
 
-def test_nhi_threshold() -> None:
-    """單筆股利達 20,000 元才扣補充保費：25,000 元扣 527.5 元四捨五入為 528 元。"""
-    assert nhi_premium(19_999, PARAMS) == 0
-    assert nhi_premium(20_000, PARAMS) == 422
-    assert nhi_premium(25_000, PARAMS) == 528
+def test_shares_for_amount() -> None:
+    """成交金額加手續費不超過預算的最大股數：30,000 元、價格 100 元可買 299 股（29,900 + 42）。"""
+    assert shares_for_amount(100, 30_000, 0.001425, 1.0, 20) == 299
+    assert shares_for_amount(100, 10_020, 0.001425, 1.0, 20) == 100
+    assert shares_for_amount(100, 10_019, 0.001425, 1.0, 20) == 99
+    assert shares_for_amount(100, 119, 0.001425, 1.0, 20) == 0

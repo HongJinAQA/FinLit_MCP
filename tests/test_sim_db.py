@@ -6,7 +6,6 @@ from pathlib import Path
 import pytest
 
 import shared.sim.engine as engine
-import shared.sim.rebalance as rebalance
 from shared import db
 from shared.config import load_config
 from shared.sim.history import read_history_csv
@@ -27,7 +26,6 @@ def sim_db(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
     monkeypatch.setattr(db, "load_config", lambda: cfg)
     db.replace_history(*read_history_csv(FIXTURE_DIR))
     monkeypatch.setattr(engine, "load_exercise", lambda exercise_id: fixture_exercise())
-    monkeypatch.setattr(rebalance, "load_exercise", lambda exercise_id: fixture_exercise())
     yield
     load_config.cache_clear()
 
@@ -77,12 +75,3 @@ def test_preview_and_find_account(sim_db: None) -> None:
     assert engine.get_account(account.id).cash == 100_000
     assert db.find_sim_account("u1", "fx01", "S1") == account.id
     assert db.find_sim_account("u2", "fx01", "S1") is None
-
-
-def test_preview_rebalance_from_database(sim_db: None) -> None:
-    """preview_rebalance 讀出帳戶後試算，不改變帳戶。"""
-    account = engine.create_account("u1", "fx01")
-    engine.execute_trades(account.id, [Order(code="ETF1", side="buy", shares=500)])
-    plan = rebalance.preview_rebalance(account.id, {"ETF1": 0.2, "STK1": 0.3})
-    assert {t.code for t in plan.trades} == {"ETF1", "STK1"}
-    assert engine.get_account(account.id).holdings["ETF1"].shares == 500

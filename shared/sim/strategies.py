@@ -1,10 +1,10 @@
 """定期定額與單筆投入的比較。
 
-規格沒有規定配息的處理；這裡把期間內的現金股利當作現金加入期末市值（不扣補充保費），
-兩種策略採用同一規則。
+規格沒有規定配息的處理；這裡把期間內的現金股利當作現金加入期末市值，兩種策略採用同一規則。
+股票分割與引擎相同：分割當月先把持股乘以 ratio，再計算股利與買進。
 """
 
-from shared.sim.costs import cost_params, floor_int, round_half_up, trade_cost
+from shared.sim.costs import cost_params, floor_int, round_half_up, shares_for_amount, trade_cost
 from shared.sim.engine import Market
 from shared.sim.history import MarketData, month_add
 from shared.sim.metrics import max_drawdown
@@ -13,13 +13,11 @@ from shared.sim.models import CostParams, StrategyComparison, StrategyResult
 
 def _max_affordable(budget: int, code: str, price: float, market: Market, params: CostParams) -> tuple[int, int]:
     """回傳「成交金額加手續費不超過預算」的最大股數，以及實際花費。"""
-    shares = floor_int(budget / price)
-    while shares > 0:
-        amount, fee, _ = trade_cost("buy", market.instrument(code).type, shares, price, params)
-        if amount + fee <= budget:
-            return shares, amount + fee
-        shares -= 1
-    return 0, 0
+    shares = shares_for_amount(price, budget, params.fee_rate, params.fee_discount, params.fee_min)
+    if shares == 0:
+        return 0, 0
+    amount, fee, _ = trade_cost("buy", market.instrument(code).type, shares, price, params)
+    return shares, amount + fee
 
 
 def _run(
@@ -41,6 +39,7 @@ def _run(
     values: list[float] = []
     for month, budget in zip(months, budgets):
         price = market.price(code, month)
+        shares *= market.split(code, month)
         dividends += round_half_up(shares * market.dividend(code, month))
         available = budget + carry
         bought, cost = _max_affordable(available, code, price, market, params)

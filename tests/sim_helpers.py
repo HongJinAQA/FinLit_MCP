@@ -9,7 +9,7 @@ FIXTURE_DIR = Path(__file__).parent / "fixtures" / "history"
 
 PARAMS = CostParams(
     fee_rate=0.001425, fee_discount=1.0, fee_min=20, tax_rate_stock=0.003, tax_rate_etf=0.001,
-    nhi_rate=0.0211, nhi_threshold=20000, annualize_min_months=12,
+    annualize_min_months=12,
 )
 
 

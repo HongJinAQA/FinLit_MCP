@@ -49,9 +49,9 @@ simulation:
   fee_min: 20                # D-01 每筆最低手續費（元）
   tax_rate_stock: 0.003      # D-02 股票證交稅 0.3%
   tax_rate_etf: 0.001        # D-02 ETF 證交稅 0.1%
-  nhi_rate: 0.0211           # D-03 二代健保補充保費率，只有 apply_nhi 的練習使用
-  nhi_threshold: 20000       # D-03 單筆股利達此金額才扣補充保費（元）
   annualize_min_months: 12   # 期間少於 12 個月不計算年化報酬
+baseline:
+  variant: "s1"              # s1 或 s1plus；批次腳本可用 --system S1 / S1+ 覆寫
 coach:
   prompt_file: "system1/prompts/coach_v1.md"
   prompt_version: "coach-s1-v1"

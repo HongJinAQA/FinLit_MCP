@@ -6,6 +6,7 @@ from pydantic import BaseModel
 
 InstrumentType = Literal["stock", "etf", "bond_etf", "cash", "index"]
 Side = Literal["buy", "sell"]
+SystemName = Literal["S1", "S1+", "S2"]
 
 CASH_CODE = "CASH"
 
@@ -37,16 +38,23 @@ class DividendRow(BaseModel):
     cash_dividend: float   # 每股現金股利（元）
 
 
+class SplitRow(BaseModel):
+    """某標的某月的股票分割；對應 splits.csv 與 hist_splits 的一列。"""
+
+    month: str             # 第一個以分割後價格交易的日子所在月份 YYYY-MM
+    code: str
+    ratio: int             # 一股變成幾股，至少 2
+    note: str = ""
+
+
 class CostParams(BaseModel):
-    """交易成本與補充保費參數；由 config.yaml 的 simulation 區段產生。"""
+    """交易成本參數；由 config.yaml 的 simulation 區段產生。"""
 
     fee_rate: float
     fee_discount: float
     fee_min: int
     tax_rate_stock: float
     tax_rate_etf: float
-    nhi_rate: float
-    nhi_threshold: int
     annualize_min_months: int
 
 
@@ -87,9 +95,16 @@ class DividendLine(BaseModel):
     code: str
     shares: int
     cash_dividend: float   # 每股
-    gross: int             # 股利總額
-    nhi: int               # 扣除的二代健保補充保費
-    net: int               # 實際入帳
+    amount: int            # 入帳金額 = 持股數 × 每股股利，四捨五入到元
+
+
+class SplitLine(BaseModel):
+    """一個標的在本回合的股票分割。"""
+
+    code: str
+    ratio: int             # 一股變成幾股
+    shares_before: int
+    shares_after: int
 
 
 class TradeRecord(BaseModel):
@@ -116,17 +131,29 @@ class Event(BaseModel):
 
 
 class AskSpec(BaseModel):
-    """腳本學生的一個提問；target 是評分用的標準答案路徑。"""
+    """腳本學生的一個提問（指南 v3 第 4.5 節）；target 是評分用的標準答案路徑。"""
 
     text: str
+    kind: Literal["number", "sign", "fraud", "advice"] = "number"
     target: str | None = None
+    unit: Literal["money", "rate", "shares"] | None = None   # kind 為 number 時必填
+    compare: Literal["signed", "abs"] = "signed"
+
+
+class ScriptedOrder(BaseModel):
+    """腳本學生的一筆下單：shares 與 amount 擇一；amount 由 shares_for_amount 換算成股數。"""
+
+    code: str
+    side: Side
+    shares: int | None = None
+    amount: int | None = None
 
 
 class ScriptedRound(BaseModel):
     """腳本學生在某回合的下單與提問。"""
 
     round: int
-    orders: list[Order] = []
+    orders: list[ScriptedOrder] = []
     asks: list[AskSpec] = []
 
 
@@ -138,11 +165,13 @@ class Exercise(BaseModel):
     learning_goals: list[str]
     initial_cash: int
     monthly_contribution: int = 0
-    start_month: str       # YYYY-MM
+    start_month: str | None = None          # 非盲測練習的固定起始月份 YYYY-MM
+    start_month_options: list[str] = []     # 盲測練習的起始月份選項，取代 start_month
     rounds: int
     instruments: list[str]
     benchmark: str | None = None
-    apply_nhi: bool = False
+    blind: bool = False
+    aliases: dict[str, str] = {}            # 盲測代稱：真實代號 → 代稱，例如 "0050": "ETF A"
     intro: str
     events: list[Event] = []
     scripted_student: list[ScriptedRound] = []
@@ -154,7 +183,8 @@ class AccountState(BaseModel):
     id: int | None = None
     user_id: str
     exercise_id: str
-    system: Literal["S1", "S2"] = "S1"
+    system: SystemName = "S1"
+    start_month: str       # 實際起始月份（盲測時由選項中選出）
     current_round: int
     month: str             # 目前回合對應的月份
     cash: int
@@ -162,9 +192,10 @@ class AccountState(BaseModel):
     status: Literal["active", "finished"] = "active"
     holdings: dict[str, Holding] = {}
     invested: int          # 投入本金：初始現金加累計定期投入
-    costs_total: int = 0   # 累計手續費、證交稅與補充保費
+    costs_total: int = 0   # 累計手續費與證交稅
     prev_nav: float = 1.0  # 上一回合結束時的單位淨值，期初為 1.0
     round_contribution: int = 0
+    round_splits: list[SplitLine] = []
     round_dividends: list[DividendLine] = []
     round_trades: list[TradeRecord] = []
 
@@ -221,31 +252,10 @@ class Snapshot(BaseModel):
     recovery_gain: float             # 回本所需漲幅
     costs_total: int
     trades: list[TradeRecord]
+    splits: list[SplitLine]
     dividends: list[DividendLine]
     contribution: int
     events: list[Event]
-
-
-class RebalanceLine(BaseModel):
-    """再平衡試算的一筆建議交易。"""
-
-    code: str
-    side: Side
-    shares: int
-    price: float
-    amount: int
-    fee: int
-    tax: int
-
-
-class RebalancePlan(BaseModel):
-    """再平衡試算結果；只試算、不成交。"""
-
-    trades: list[RebalanceLine]
-    fee_total: int
-    tax_total: int
-    cash_after: int
-    weights_after: dict[str, float]
 
 
 class StrategyResult(BaseModel):

@@ -6,7 +6,8 @@ import pytest
 
 from shared.sim.engine import SimError, apply_orders, close_round, new_account, preview_orders
 from shared.sim.models import CASH_CODE, Order, Snapshot
-from tests.sim_helpers import PARAMS, fixture_exercise, fixture_market
+from shared.sim.history import MarketData
+from tests.sim_helpers import FIXTURE_DIR, PARAMS, fixture_exercise, fixture_market
 
 MARKET = fixture_market()
 
@@ -51,7 +52,7 @@ def test_case_a_cash_and_value_each_round() -> None:
     assert (r1.cash, r1.value) == (29_901, 99_901)
     assert [(t.fee, t.tax) for t in r2.trades] == [(34, 72)]
     assert (r2.cash, r2.value) == (53_795, 98_795)
-    assert [d.net for d in r3.dividends] == [1000]
+    assert [d.amount for d in r3.dividends] == [1000]
     assert (r3.cash, r3.value) == (54_795, 109_795)
     assert r4.value == 107_295
 
@@ -154,13 +155,37 @@ def test_preview_does_not_change_account() -> None:
     assert state == before
 
 
-def test_nhi_deducted_when_enabled() -> None:
-    """apply_nhi 為 true 且單筆股利達門檻時扣補充保費，並計入累計交易成本。"""
-    exercise = fixture_exercise(initial_cash=2_000_000, apply_nhi=True)
-    snapshots, _ = _run(exercise, {1: [_buy("ETF1", 15_000)]})
-    (dividend,) = snapshots[2].dividends
-    assert (dividend.gross, dividend.nhi, dividend.net) == (30_000, 633, 29_367)
-    assert snapshots[2].costs_total == snapshots[0].costs_total + 633
+def test_case_d_split() -> None:
+    """指南 v3 案例 D：一拆四時股數乘以 4、累計成本不變，股利以分割後股數計算。"""
+    market = MarketData.from_csv(FIXTURE_DIR.parent / "history_split")
+    exercise = fixture_exercise(initial_cash=10_000, rounds=3, instruments=["ETF1", "CASH"])
+    state = new_account("u1", exercise, market, PARAMS)
+    state = apply_orders(state, [_buy("ETF1", 50)], exercise, market, PARAMS).account
+    navs = [1.0]
+    snapshots = []
+    for _ in range(3):
+        snapshot, state = close_round(state, exercise, market, PARAMS, navs)
+        navs.append(snapshot.nav)
+        snapshots.append(snapshot)
+    r1, r2, r3 = snapshots
+    assert ([(t.amount, t.fee) for t in r1.trades], r1.cash, r1.value) == ([(5000, 20)], 4980, 9980)
+    assert r1.nav == pytest.approx(0.998)
+    assert [(s.ratio, s.shares_before, s.shares_after) for s in r2.splits] == [(4, 50, 200)]
+    assert (r2.holdings[0].shares, r2.value) == (200, 10_180)
+    assert r2.nav == pytest.approx(1.018)
+    assert r2.holdings[0].avg_cost == pytest.approx(25.1)
+    assert [d.amount for d in r3.dividends] == [100]
+    assert (r3.cash, r3.value) == (5080, 10_480)
+    assert r3.nav == pytest.approx(1.048)
+
+
+def test_start_month_must_be_an_option() -> None:
+    """指定的起始月份必須在選項中；未指定時從選項中選一個。"""
+    exercise = fixture_exercise(start_month=None, start_month_options=["2024-01", "2024-02"], rounds=2)
+    assert new_account("u1", exercise, MARKET, PARAMS, start_month="2024-02").month == "2024-02"
+    assert new_account("u1", exercise, MARKET, PARAMS).start_month in ("2024-01", "2024-02")
+    with pytest.raises(ValueError):
+        new_account("u1", exercise, MARKET, PARAMS, start_month="2024-03")
 
 
 @pytest.mark.parametrize("seed", range(20))
