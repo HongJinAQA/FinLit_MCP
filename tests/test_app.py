@@ -12,9 +12,10 @@ from streamlit.testing.v1 import AppTest
 
 import shared.sim.engine as engine
 import system1.answer as answer_module
+import system1.coach as coach_module
 from shared import db
 from shared.config import load_config
-from shared.schemas import AnswerResult, Turn
+from shared.schemas import AnswerResult, CoachResult, Turn
 from shared.sim.exercises import start_month_options
 from shared.sim.history import read_history_csv
 from shared.sim.models import Order
@@ -79,6 +80,17 @@ REAL_WORDS = ("ETF_A", "STK_A", "台股大盤型 ETF 模擬", "上市個股模�
 YEAR = re.compile(r"(?<!\d)(19|20)\d{2}(?!\d)")   # 獨立的年份，不含 102020 這類金額
 
 
+COACH_CALLS: list[tuple[str, str, int]] = []
+
+
+def _fake_coach(user_id, session_id, account_id, trigger, message, history, pending_orders=None,
+                eval_target=None, test_case_id=None, run_no=None, system=None) -> CoachResult:
+    """假的教練：記下觸發方式，回傳固定文字，不呼叫 LLM。"""
+    COACH_CALLS.append((trigger, message, len(pending_orders or [])))
+    return CoachResult(text=f"教練回覆（{trigger}）", model="fake", prompt_version="fake", latency_ms=1,
+                       input_tokens=None, output_tokens=None, turn_id=None, error=None)
+
+
 @pytest.fixture
 def practice_db(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
     """填入假金鑰、把資料庫換成暫存檔；起始月份固定為練習的第一個選項，讓結果可重現。"""
@@ -92,6 +104,8 @@ def practice_db(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[Non
         engine, "choose_start_month",
         lambda exercise, start_month=None: start_month or start_month_options(exercise)[0],
     )
+    monkeypatch.setattr(coach_module, "coach_reply", _fake_coach)
+    COACH_CALLS.clear()
     yield
     load_config.cache_clear()
 
@@ -167,7 +181,8 @@ def test_walk_ex02_through_ui(practice_db: None) -> None:
     summary = f"手續費合計 {expected.fee_total:,} 元｜證交稅合計 0 元｜下單後現金 {expected.cash_after:,} 元"
     assert summary in _texts(app)
     assert engine.get_account(account_id).cash == start.cash
-    assert app.info[-1].value == "教練功能將在 M10 接上"
+    assert COACH_CALLS[-1] == ("pre_trade", "", 1)
+    assert "教練回覆（pre_trade）" in _texts(app)
 
     # 確認下單才成交
     app.button(key="sim_execute_btn").click().run()
@@ -191,6 +206,12 @@ def test_walk_ex02_through_ui(practice_db: None) -> None:
     assert any(text.startswith("**市場新聞**｜財經新聞") for text in cards[9])
     assert any(text.startswith("**可疑訊息**｜LINE 投資群組") and "保證月報酬 10%" in text for text in cards[11])
     assert not any(text.startswith("**") for text in cards[10])
+    assert COACH_CALLS[-1] == ("round_review", "", 0)
+
+    # 教練聊天框以 trigger chat 呼叫
+    app.chat_input(key="coach_input").set_value("我現在賺還是賠？").run()
+    assert COACH_CALLS[-1] == ("chat", "我現在賺還是賠？", 0)
+    assert "教練回覆（chat）" in _texts(app)
 
     # 最後一個月結束 → 揭曉
     app.button(key="sim_next_btn").click().run()

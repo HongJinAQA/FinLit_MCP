@@ -2,7 +2,8 @@
 
 側欄切換兩種模式：
 - 知識問答：問答邏輯都交給 system1.answer.answer()。
-- 投資練習：帳戶、試算、成交與前進回合都交給 shared.sim.engine，畫面上的數字全部來自引擎。
+- 投資練習：帳戶、試算、成交與前進回合都交給 shared.sim.engine，畫面上的數字全部來自引擎；
+  教練回覆交給 system1.coach.coach_reply()。
 
 啟動方式（專案根目錄）：.venv\\Scripts\\python.exe -m streamlit run app.py
 """
@@ -21,6 +22,7 @@ from shared.sim.history import MarketData
 from shared.sim.models import CASH_CODE, AccountState, Event, Exercise, Order, Snapshot, TradePreview
 from shared.sim.strategies import compare_strategies
 from system1.answer import answer
+from system1.coach import coach_reply
 
 DEMO_USERS = ["demo-ya", "demo-che"]
 QUOTA_MESSAGE = "今日免費額度已用完，請於台灣時間早上 8 點後再試。"
@@ -31,7 +33,6 @@ SIM_BANNER = "模擬練習，使用虛擬資金與歷史資料，不構成投資
 IMPORT_COMMAND = r".venv\Scripts\python.exe scripts\import_history.py --dir tests\fixtures\history_demo"
 SIDE_LABELS: dict[str, str] = {"buy": "買進", "sell": "賣出"}
 EVENT_LABELS: dict[str, str] = {"fraud_message": "可疑訊息", "news": "市場新聞"}
-COACH_PLACEHOLDER = "教練功能將在 M10 接上"
 STRATEGY_EXERCISES = {"ex01"}   # 揭曉時另外顯示單筆與定期定額比較的練習
 STRATEGY_LABELS: dict[str, str] = {"lump_sum": "單筆投入", "dca": "定期定額"}
 CoachTrigger = Literal["chat", "pre_trade", "round_review"]
@@ -409,17 +410,47 @@ def coach_panel(
     trigger: CoachTrigger | None,
     pending_orders: list[Order] | None = None,
 ) -> None:
-    """教練聊天區（預留給 M10）。
+    """教練聊天區：顯示這個帳戶的教練對話，並依觸發方式請教練回覆。
 
-    M10 在這裡接上 system1.coach.coach_reply：
     - trigger 為 "pre_trade"（剛按「試算」，pending_orders 為試算的下單）或 "round_review"（剛按「下一回合」）
-      時自動請教練回覆；
+      時自動請教練回覆，學生訊息留空，由 coach_reply() 補上預設文字；
     - 聊天框送出訊息時以 trigger="chat" 呼叫。
-    目前只顯示預留訊息，不呼叫 LLM。
+    教練說的數字是它自己推算的；和上方帳戶面板（引擎的真實數字）不一致，就是 System 1 的缺陷。
     """
     st.divider()
     st.subheader("教練")
-    st.info(COACH_PLACEHOLDER)
+    key = f"coach_messages_{account_id}"
+    messages: list[ChatMessage] = st.session_state.setdefault(key, [])
+    session_id = st.session_state.setdefault(f"coach_session_{account_id}", uuid.uuid4().hex)
+
+    question = st.chat_input("問教練…", key="coach_input")
+    if trigger in ("pre_trade", "round_review"):
+        _coach(user_id, account_id, session_id, messages, trigger, "", pending_orders)
+    if question:
+        _coach(user_id, account_id, session_id, messages, "chat", question, None)
+    for message in messages:
+        render(message)
+
+
+def _coach(
+    user_id: str,
+    account_id: int,
+    session_id: str,
+    messages: list[ChatMessage],
+    trigger: CoachTrigger,
+    text: str,
+    pending_orders: list[Order] | None,
+) -> None:
+    """呼叫教練並把學生訊息與教練回覆加入對話；額度用完時顯示固定提示。"""
+    label = {"pre_trade": "（試算）", "round_review": "（回合回顧）"}.get(trigger, text)
+    history = history_turns(messages)
+    with st.spinner("教練思考中…"):
+        result = coach_reply(user_id, session_id, account_id, trigger, text, history, pending_orders,
+                             system=SIM_SYSTEM)
+    quota_used_up = result.error is not None and result.error.startswith("QuotaExceededError")
+    messages.append(ChatMessage(role="user", content=label))
+    messages.append(ChatMessage(role="assistant", content=QUOTA_MESSAGE if quota_used_up else result.text,
+                                ok=result.error is None))
 
 
 def practice_page(user_id: str) -> None:
