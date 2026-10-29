@@ -11,7 +11,16 @@ from zoneinfo import ZoneInfo
 from pydantic import BaseModel
 
 from shared.config import PROJECT_ROOT, load_config
-from shared.sim.models import DividendRow, Instrument, PriceRow
+from shared.sim.models import (
+    AccountState,
+    DividendLine,
+    DividendRow,
+    Holding,
+    Instrument,
+    PriceRow,
+    Snapshot,
+    TradeRecord,
+)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS turns (
@@ -57,6 +66,25 @@ CREATE TABLE IF NOT EXISTS hist_prices (
 );
 CREATE TABLE IF NOT EXISTS hist_dividends (
   month TEXT, code TEXT, cash_dividend REAL, PRIMARY KEY (month, code)
+);
+
+CREATE TABLE IF NOT EXISTS sim_accounts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, exercise_id TEXT NOT NULL,
+  system TEXT NOT NULL, created_at TEXT NOT NULL, current_round INTEGER NOT NULL,
+  cash INTEGER NOT NULL, units REAL NOT NULL, status TEXT NOT NULL,   -- active 或 finished
+  state_json TEXT                                                      -- 本回合的投入、配息與累計值
+);
+CREATE TABLE IF NOT EXISTS sim_holdings (
+  account_id INTEGER, code TEXT, shares INTEGER, cost_total INTEGER, PRIMARY KEY (account_id, code)
+);
+CREATE TABLE IF NOT EXISTS sim_trades (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, account_id INTEGER, round_no INTEGER, month TEXT,
+  code TEXT, side TEXT, shares INTEGER, price REAL, amount INTEGER, fee INTEGER, tax INTEGER,
+  created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS sim_snapshots (
+  account_id INTEGER, round_no INTEGER, month TEXT, data_json TEXT NOT NULL,   -- 全部指標
+  PRIMARY KEY (account_id, round_no)
 );
 """
 
@@ -280,3 +308,136 @@ def load_history() -> tuple[list[Instrument], list[PriceRow], list[DividendRow]]
             for row in conn.execute("SELECT * FROM hist_dividends ORDER BY code, month")
         ]
     return instruments, prices, dividends
+
+
+def _now() -> str:
+    """回傳台北時區的 ISO 8601 時間字串。"""
+    return datetime.now(ZoneInfo(load_config().timezone)).isoformat(timespec="seconds")
+
+
+def _state_extra(state: AccountState) -> str:
+    """把 sim_accounts 欄位以外的帳戶狀態轉成 JSON（不含本回合成交，成交另存 sim_trades）。"""
+    return json.dumps(
+        {
+            "month": state.month,
+            "invested": state.invested,
+            "costs_total": state.costs_total,
+            "prev_nav": state.prev_nav,
+            "round_contribution": state.round_contribution,
+            "round_dividends": [d.model_dump() for d in state.round_dividends],
+        },
+        ensure_ascii=False,
+    )
+
+
+def _write_holdings(conn: sqlite3.Connection, state: AccountState) -> None:
+    """以帳戶目前的持股覆寫 sim_holdings。"""
+    conn.execute("DELETE FROM sim_holdings WHERE account_id = ?", (state.id,))
+    conn.executemany(
+        "INSERT INTO sim_holdings (account_id, code, shares, cost_total) VALUES (?, ?, ?, ?)",
+        [(state.id, h.code, h.shares, h.cost_total) for h in state.holdings.values()],
+    )
+
+
+def insert_sim_account(state: AccountState) -> int:
+    """新增一個練習帳戶與持股，回傳帳戶 id。"""
+    with closing(_connect()) as conn, conn:
+        cursor = conn.execute(
+            """
+            INSERT INTO sim_accounts (user_id, exercise_id, system, created_at, current_round,
+                                      cash, units, status, state_json)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (state.user_id, state.exercise_id, state.system, _now(), state.current_round,
+             state.cash, state.units, state.status, _state_extra(state)),
+        )
+        account_id = int(cursor.lastrowid)
+        _write_holdings(conn, state.model_copy(update={"id": account_id}))
+    return account_id
+
+
+def save_sim_state(
+    state: AccountState,
+    new_trades: list[TradeRecord] | None = None,
+    snapshot: Snapshot | None = None,
+) -> None:
+    """在同一個交易內更新帳戶與持股，並新增成交紀錄與回合 Snapshot（有提供時）。"""
+    with closing(_connect()) as conn, conn:
+        conn.execute(
+            """
+            UPDATE sim_accounts SET current_round = ?, cash = ?, units = ?, status = ?, state_json = ?
+            WHERE id = ?
+            """,
+            (state.current_round, state.cash, state.units, state.status, _state_extra(state), state.id),
+        )
+        _write_holdings(conn, state)
+        created_at = _now()
+        conn.executemany(
+            """
+            INSERT INTO sim_trades (account_id, round_no, month, code, side, shares, price,
+                                    amount, fee, tax, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            [(state.id, t.round_no, t.month, t.code, t.side, t.shares, t.price, t.amount, t.fee,
+              t.tax, created_at) for t in new_trades or []],
+        )
+        if snapshot is not None:
+            conn.execute(
+                "INSERT INTO sim_snapshots (account_id, round_no, month, data_json) VALUES (?, ?, ?, ?)",
+                (state.id, snapshot.round_no, snapshot.month, snapshot.model_dump_json()),
+            )
+
+
+def list_sim_trades(account_id: int, round_no: int | None = None) -> list[TradeRecord]:
+    """列出帳戶的成交紀錄（可只取某回合），依成交順序排序。"""
+    sql = "SELECT * FROM sim_trades WHERE account_id = ?"
+    params: tuple = (account_id,)
+    if round_no is not None:
+        sql += " AND round_no = ?"
+        params = (account_id, round_no)
+    with closing(_connect()) as conn:
+        rows = conn.execute(sql + " ORDER BY id", params).fetchall()
+    return [TradeRecord(**{k: row[k] for k in TradeRecord.model_fields}) for row in rows]
+
+
+def load_sim_account(account_id: int) -> AccountState | None:
+    """讀出帳戶、持股與本回合成交；找不到時回傳 None。"""
+    with closing(_connect()) as conn:
+        row = conn.execute("SELECT * FROM sim_accounts WHERE id = ?", (account_id,)).fetchone()
+        if row is None:
+            return None
+        holdings = {
+            h["code"]: Holding(code=h["code"], shares=h["shares"], cost_total=h["cost_total"])
+            for h in conn.execute(
+                "SELECT * FROM sim_holdings WHERE account_id = ? ORDER BY code", (account_id,)
+            )
+        }
+    extra = json.loads(row["state_json"])
+    return AccountState(
+        id=row["id"], user_id=row["user_id"], exercise_id=row["exercise_id"], system=row["system"],
+        current_round=row["current_round"], month=extra["month"], cash=row["cash"],
+        units=row["units"], status=row["status"], holdings=holdings, invested=extra["invested"],
+        costs_total=extra["costs_total"], prev_nav=extra["prev_nav"],
+        round_contribution=extra["round_contribution"],
+        round_dividends=[DividendLine(**d) for d in extra["round_dividends"]],
+        round_trades=list_sim_trades(account_id, row["current_round"]),
+    )
+
+
+def list_sim_snapshots(account_id: int) -> list[Snapshot]:
+    """依回合順序列出帳戶已結束回合的 Snapshot。"""
+    with closing(_connect()) as conn:
+        rows = conn.execute(
+            "SELECT data_json FROM sim_snapshots WHERE account_id = ? ORDER BY round_no", (account_id,)
+        ).fetchall()
+    return [Snapshot.model_validate_json(row["data_json"]) for row in rows]
+
+
+def find_sim_account(user_id: str, exercise_id: str, system: str) -> int | None:
+    """回傳使用者在某練習最新一個帳戶的 id（不論是否已結束）；沒有時回傳 None。"""
+    with closing(_connect()) as conn:
+        row = conn.execute(
+            "SELECT MAX(id) FROM sim_accounts WHERE user_id = ? AND exercise_id = ? AND system = ?",
+            (user_id, exercise_id, system),
+        ).fetchone()
+    return row[0] if row and row[0] is not None else None
