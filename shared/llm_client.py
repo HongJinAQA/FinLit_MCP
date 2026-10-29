@@ -1,13 +1,15 @@
 """Cloudflare Workers AI 連線：錯誤分類、重試，以及移除思考內容。"""
 
+import json
 import re
 import time
 from collections.abc import Callable
 from functools import lru_cache
-from typing import TypeVar
+from typing import Literal, TypeVar
 
 import openai
 from openai import OpenAI
+from pydantic import BaseModel
 
 from shared.config import load_config
 from shared.schemas import LLMResult
@@ -115,3 +117,135 @@ def chat(messages: list[dict]) -> LLMResult:
         output_tokens=usage.completion_tokens if usage else None,
         latency_ms=latency_ms,
     )
+
+
+class ToolCall(BaseModel):
+    """模型要求的一次工具呼叫。"""
+
+    id: str
+    name: str
+    arguments: dict            # JSON 解析失敗時為 {}，原文保留在 raw_arguments
+    raw_arguments: str
+
+
+class LLMToolResult(LLMResult):
+    """chat_with_tools() 的結果：文字加上模型要求的工具呼叫。"""
+
+    tool_calls: list[ToolCall] = []
+
+
+# 模型不支援原生 tool_calls 時，改用文字輸出 <tool_call>{"name": ..., "arguments": {...}}</tool_call>
+_TEXT_TOOL_CALL = re.compile(r"<tool_call>\s*(\{.*?\})\s*</tool_call>", re.DOTALL)
+
+
+def _parse_arguments(raw: str) -> dict:
+    """解析工具參數的 JSON；不是物件或解析失敗時回傳空 dict。"""
+    try:
+        value = json.loads(raw or "{}")
+    except json.JSONDecodeError:
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def parse_text_tool_calls(text: str) -> tuple[str, list[ToolCall]]:
+    """從文字中取出 <tool_call>…</tool_call> 區塊，回傳（移除區塊後的文字, 工具呼叫）。
+
+    Cloudflare 端點若沒有回傳原生 tool_calls，Qwen3 常會把工具請求寫在文字中；這是退回用的解析。
+    """
+    calls: list[ToolCall] = []
+    for index, match in enumerate(_TEXT_TOOL_CALL.finditer(text)):
+        payload = _parse_arguments(match.group(1))
+        name = str(payload.get("name", ""))
+        arguments = payload.get("arguments", {})
+        if not name:
+            continue
+        calls.append(
+            ToolCall(
+                id=f"text-{index}",
+                name=name,
+                arguments=arguments if isinstance(arguments, dict) else {},
+                raw_arguments=json.dumps(arguments, ensure_ascii=False),
+            )
+        )
+    return _TEXT_TOOL_CALL.sub("", text).strip(), calls
+
+
+def chat_with_tools(
+    messages: list[dict],
+    tools: list[dict] | None = None,
+    tool_choice: Literal["auto", "none"] = "auto",
+) -> LLMToolResult:
+    """呼叫 chat completions 並開放工具（OpenAI function calling 格式）；錯誤處理與重試同 chat()。
+
+    tools 為 None 或空清單時不送出工具定義。回應沒有原生 tool_calls 時，改從文字解析
+    <tool_call> 區塊（見 parse_text_tool_calls）。tool_choice 為 "none" 時不解析工具請求。
+    """
+    cfg = load_config()
+    client = get_client()
+    extra: dict = {}
+    if tools:
+        extra = {"tools": tools, "tool_choice": tool_choice}
+
+    start = time.perf_counter()
+    response = call_with_retry(
+        lambda: client.chat.completions.create(
+            model=cfg.llm.model,
+            messages=messages,
+            temperature=cfg.llm.temperature,
+            max_tokens=cfg.llm.max_tokens,
+            **extra,
+        )
+    )
+    latency_ms = int((time.perf_counter() - start) * 1000)
+
+    if not response.choices:
+        raise LLMError("LLM 回應沒有任何 choices")
+    message = response.choices[0].message
+    text = strip_think(message.content or "")
+    calls = [
+        ToolCall(
+            id=call.id or f"call-{index}",
+            name=call.function.name,
+            arguments=_parse_arguments(call.function.arguments),
+            raw_arguments=call.function.arguments or "",
+        )
+        for index, call in enumerate(getattr(message, "tool_calls", None) or [])
+    ]
+    if not calls and tools and tool_choice != "none":
+        text, calls = parse_text_tool_calls(text)
+    usage = response.usage
+    return LLMToolResult(
+        text=text,
+        model=response.model or cfg.llm.model,
+        input_tokens=usage.prompt_tokens if usage else None,
+        output_tokens=usage.completion_tokens if usage else None,
+        latency_ms=latency_ms,
+        tool_calls=calls,
+    )
+
+
+class LLMUsage(BaseModel):
+    """一則回答中所有 LLM 呼叫的用量合計。"""
+
+    model: str = ""
+    calls: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
+
+    def add(self, result: LLMResult) -> None:
+        """把一次呼叫的結果計入合計。"""
+        self.model = result.model or self.model
+        self.calls += 1
+        self.input_tokens += result.input_tokens or 0
+        self.output_tokens += result.output_tokens or 0
+
+    def merge(self, other: "LLMUsage") -> None:
+        """把另一份合計併入。"""
+        self.model = other.model or self.model
+        self.calls += other.calls
+        self.input_tokens += other.input_tokens
+        self.output_tokens += other.output_tokens
+
+
+# Agent 與 Coordinator 依賴的 LLM 呼叫型別；測試以假的函式替換
+LLMFn = Callable[[list[dict], list[dict] | None, str], LLMToolResult]
