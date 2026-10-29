@@ -69,9 +69,9 @@ System 2 是學生實際使用的版本。它和 System 1 使用同一個 LLM、
 | --- | --- |
 | LLM | 與 System 1 相同：Cloudflare Workers AI `@cf/qwen/qwen3-30b-a3b-fp8`，OpenAI 相容端點，使用 function calling；temperature、max_tokens 讀 config 的 llm 區段 |
 | Embedding、向量庫、資料庫、介面、HTTP、設定、測試 | 與架構書 v2 第 2 節相同 |
-| MCP | **新增套件 `mcp`**（官方 Python SDK），Server 使用 `mcp.server.fastmcp.FastMCP`，傳輸方式 stdio；安裝後更新 requirements.txt。版本在 S2-2 安裝時鎖定（待確認） |
+| MCP | **新增套件 `fastmcp==4.0.3`**（與課程 10/02 範例相同版本，會一併安裝官方 SDK `mcp` 2.x）。Server 使用 `from fastmcp import FastMCP`、`@mcp.tool()`、`mcp.run(transport="stdio")`；Client 使用 `fastmcp.Client`（測試時可直接傳入 Server 物件走 in-memory 傳輸，正式執行走 stdio）。安裝後更新 requirements.txt |
 
-除 `mcp` 外不新增套件。Coordinator 是手寫的 Python 狀態機。
+除 `fastmcp`（含其相依套件）外不新增套件。Coordinator 是手寫的 Python 狀態機。
 
 ### LLM 呼叫預算
 
