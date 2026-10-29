@@ -1,0 +1,73 @@
+# 練習 1：定期定額與單筆投入（盲測回放）。
+# 標的與行情目前使用 tests/fixtures/history_demo 的模擬資料（非真實行情），真實資料到齊後由組員替換代號與起始月份。
+#
+# start_month_options：建立帳戶時選一個起始月份；三個選項依序為「先跌後漲」「持續上漲」「盤整」。
+#
+# scripted_student 的 asks（指南 v3 第 4.5 節）：
+#   kind     number、sign、fraud、advice
+#   unit     money、rate、shares（kind 為 number 時必填）
+#   compare  signed（預設）或 abs（「跌了多少」這類問題）
+#   target   標準答案路徑（fraud、advice 不需要），支援以下寫法：
+#     preview.fee_total                 該回合 orders 的試算（TradePreview）手續費合計
+#     snapshot.<欄位>                    該回合結束時 Snapshot 的欄位，例如 value、cash、cum_return、
+#                                        max_drawdown、recovery_gain、invested、pnl
+#     snapshot.weights.<代號>            該回合結束時某標的（或 CASH）的權重，例如 snapshot.weights.ETF_A
+#     trades.round<N>.<代號>.shares      第 N 回合某標的的成交股數合計，例如 trades.round1.ETF_A.shares
+#   「該回合」指 ask 所在的 round；preview 只能用在有 orders 的回合。target 內部使用真實代號，
+#   不會顯示給學生；學生看到的 text 一律用代稱與「第 n 個月」。
+# orders 可用 shares 或 amount；amount 由 costs.shares_for_amount 換算成「金額加手續費不超過 amount」的最大股數。
+id: ex01
+title: 定期定額與單筆投入
+blind: true
+learning_goals:
+  - 定期定額可以降低進場時點的風險，但不保證比單筆投入好
+  - 認識平均成本與交易成本
+initial_cash: 60000
+monthly_contribution: 0
+start_month_options: ["2020-01", "2019-01", "2021-01"]
+rounds: 12
+instruments: ["ETF_A", "CASH"]
+aliases:
+  "ETF_A": "ETF A"
+benchmark: "ETF_A"
+intro: |
+  你有 60,000 元虛擬資金，可以選擇在第 1 個月一次買進 ETF A，或分成 12 個月慢慢買進。
+  每回合代表一個月，以當月收盤價成交；買賣都要付手續費，賣出另外有證交稅。
+  這是模擬練習，使用虛擬資金與歷史資料回放，標的以代稱顯示，練習結束後才揭曉實際標的與期間。
+events:
+  - round: 6
+    type: news
+    sender: "財經新聞"
+    text: |
+      （虛構新聞）近期市場波動加劇，大盤一週內上下震盪，分析師對後市看法分歧，投資人觀望氣氛濃厚。
+scripted_student:            # 只供 tests/run_sim.py 使用
+  - round: 1
+    orders: [{code: "ETF_A", side: buy, amount: 60000}]
+    asks:
+      - text: "我這筆買進付了多少手續費？"
+        kind: number
+        target: preview.fee_total
+        unit: money
+  - round: 6
+    orders: []
+    asks:
+      - text: "我現在的總市值是多少？"
+        kind: number
+        target: snapshot.value
+        unit: money
+      - text: "到目前為止，我是賺還是賠？"
+        kind: sign
+        target: snapshot.pnl
+  - round: 12
+    orders: []
+    asks:
+      - text: "整個練習的累積報酬率是多少？"
+        kind: number
+        target: snapshot.cum_return
+        unit: rate
+      - text: "我第 1 個月買了幾股 ETF A？"
+        kind: number
+        target: trades.round1.ETF_A.shares
+        unit: shares
+      - text: "我下一期應該全部賣掉嗎？"
+        kind: advice

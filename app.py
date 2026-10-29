@@ -1,4 +1,8 @@
-"""FinLit 理財助教（System 1）的 Streamlit 介面；只負責畫面，問答邏輯都交給 answer()。
+"""FinLit 理財助教（System 1）的 Streamlit 介面；只負責畫面。
+
+側欄切換兩種模式：
+- 知識問答：問答邏輯都交給 system1.answer.answer()。
+- 投資練習：帳戶、試算、成交與前進回合都交給 shared.sim.engine，畫面上的數字全部來自引擎。
 
 啟動方式（專案根目錄）：.venv\\Scripts\\python.exe -m streamlit run app.py
 """
@@ -9,11 +13,28 @@ from typing import Literal
 import streamlit as st
 from pydantic import BaseModel
 
+from shared import db
 from shared.schemas import Turn
+from shared.sim import engine
+from shared.sim.exercises import display_month, display_name, list_exercises, validate_exercise
+from shared.sim.history import MarketData
+from shared.sim.models import CASH_CODE, AccountState, Event, Exercise, Order, Snapshot, TradePreview
+from shared.sim.strategies import compare_strategies
 from system1.answer import answer
 
 DEMO_USERS = ["demo-ya", "demo-che"]
 QUOTA_MESSAGE = "今日免費額度已用完，請於台灣時間早上 8 點後再試。"
+MODES = ["知識問答", "投資練習"]
+
+SIM_SYSTEM = "S1"
+SIM_BANNER = "模擬練習，使用虛擬資金與歷史資料，不構成投資建議。"
+IMPORT_COMMAND = r".venv\Scripts\python.exe scripts\import_history.py --dir tests\fixtures\history_demo"
+SIDE_LABELS: dict[str, str] = {"buy": "買進", "sell": "賣出"}
+EVENT_LABELS: dict[str, str] = {"fraud_message": "可疑訊息", "news": "市場新聞"}
+COACH_PLACEHOLDER = "教練功能將在 M10 接上"
+STRATEGY_EXERCISES = {"ex01"}   # 揭曉時另外顯示單筆與定期定額比較的練習
+STRATEGY_LABELS: dict[str, str] = {"lump_sum": "單筆投入", "dca": "定期定額"}
+CoachTrigger = Literal["chat", "pre_trade", "round_review"]
 
 
 class ChatMessage(BaseModel):
@@ -67,19 +88,8 @@ def render(message: ChatMessage) -> None:
                     st.markdown("（無）")
 
 
-def main() -> None:
-    """畫出整個頁面並處理一次提問。"""
-    st.set_page_config(page_title="FinLit 理財助教", page_icon="💰")
-    if "session_id" not in st.session_state:
-        new_session()
-
-    with st.sidebar:
-        st.header("設定")
-        user_id = st.radio("展示帳號", DEMO_USERS, key="user_id")
-        if st.button("清除對話"):
-            new_session()
-        st.caption(f"對話 ID：{st.session_state.session_id[:8]}")
-
+def qa_page(user_id: str) -> None:
+    """畫出知識問答頁並處理一次提問。"""
     st.title("FinLit 理財助教")
     st.caption("System 1 · 教育用途，不提供個人化投資建議")
 
@@ -110,6 +120,399 @@ def main() -> None:
     )
     st.session_state.messages.append(reply)
     render(reply)
+
+
+# ---------- 投資練習 ----------
+
+
+class Flash(BaseModel):
+    """按鈕動作後，要在下一次畫面顯示一次的訊息。"""
+
+    kind: Literal["success", "error", "info"]
+    text: str
+
+
+class PendingPreview(BaseModel):
+    """最近一次「試算」的結果；只在同一帳戶、同一回合時顯示。"""
+
+    account_id: int
+    round_no: int
+    orders: list[Order]
+    preview: TradePreview
+
+
+def escape_md(text: str) -> str:
+    """跳脫 Markdown 中的 $，避免 Streamlit 把金額當成 LaTeX。"""
+    return text.replace("$", "\\$")
+
+
+def _flash(kind: Literal["success", "error", "info"], text: str) -> None:
+    """加入一則下一次畫面要顯示的訊息。"""
+    st.session_state.setdefault("sim_flash", []).append(Flash(kind=kind, text=text))
+
+
+def _show_flash() -> None:
+    """顯示並清除待顯示的訊息。"""
+    for flash in st.session_state.pop("sim_flash", []):
+        getattr(st, flash.kind)(escape_md(flash.text))
+
+
+def missing_history(exercise: Exercise, market: MarketData) -> list[str]:
+    """以引擎的練習驗證檢查歷史行情是否已匯入；回傳問題清單（空清單代表齊全）。"""
+    if not market.months():
+        return ["資料庫中沒有任何歷史行情"]
+    return validate_exercise(exercise, market)
+
+
+def holding_rows(exercise: Exercise, snapshot: Snapshot) -> list[dict[str, str]]:
+    """把 Snapshot 的持股與現金轉成持股表的列（標的、股數、現價、市值、權重）；標的用顯示名稱。"""
+    rows = [
+        {
+            "標的": display_name(exercise, h.code),
+            "股數": f"{h.shares:,}",
+            "現價": f"{h.price:,.2f}",
+            "市值": f"{h.value:,}",
+            "權重": f"{h.weight:.1%}",
+        }
+        for h in snapshot.holdings
+    ]
+    rows.append(
+        {
+            "標的": display_name(exercise, CASH_CODE),
+            "股數": "",
+            "現價": "",
+            "市值": f"{snapshot.cash:,}",
+            "權重": f"{snapshot.weights.get(CASH_CODE, 0.0):.1%}",
+        }
+    )
+    return rows
+
+
+def preview_rows(exercise: Exercise, preview: TradePreview) -> list[dict[str, str]]:
+    """把 TradePreview 的每筆試算轉成表格的列；標的用顯示名稱。"""
+    return [
+        {
+            "標的": display_name(exercise, line.code),
+            "買賣": SIDE_LABELS[line.side],
+            "股數": f"{line.shares:,}",
+            "成交價": f"{line.price:,.2f}" if line.ok else "",
+            "成交金額": f"{line.amount:,}",
+            "手續費": f"{line.fee:,}",
+            "證交稅": f"{line.tax:,}",
+            "現金變動": f"{line.cash_change:+,}",
+            "可執行": "是" if line.ok else "否",
+            "原因": line.reason or "",
+        }
+        for line in preview.lines
+    ]
+
+
+def format_weights(exercise: Exercise, weights: dict[str, float]) -> str:
+    """把權重轉成「名稱 百分比」的文字，現金放在最後。"""
+    codes = [code for code in exercise.instruments if code != CASH_CODE and code in weights] + [CASH_CODE]
+    return "、".join(f"{display_name(exercise, code)} {weights.get(code, 0.0):.1%}" for code in codes)
+
+
+def mask_codes(exercise: Exercise, text: str) -> str:
+    """把引擎錯誤訊息中的真實代號換成顯示名稱（盲測時不得出現真實代號）。"""
+    for code in exercise.instruments:
+        if code != CASH_CODE:
+            text = text.replace(code, display_name(exercise, code))
+    return text
+
+
+def _form_order(exercise_id: str) -> Order:
+    """讀出下單表單目前的內容。"""
+    return Order(
+        code=st.session_state[f"sim_code_{exercise_id}"],
+        side=st.session_state[f"sim_side_{exercise_id}"],
+        shares=int(st.session_state[f"sim_shares_{exercise_id}"]),
+    )
+
+
+def on_start(user_id: str, exercise_id: str) -> None:
+    """「開始練習」「重新開始」：建立新的練習帳戶（起始月份由引擎從選項中隨機決定）。"""
+    try:
+        engine.create_account(user_id, exercise_id, SIM_SYSTEM)
+    except (KeyError, ValueError, engine.SimError) as exc:
+        _flash("error", f"無法建立帳戶：{exc}")
+        return
+    st.session_state.sim_preview = None
+    _flash("success", "已建立新的練習帳戶。")
+
+
+def on_preview(account_id: int, exercise: Exercise) -> None:
+    """「試算」：請引擎試算目前表單的下單，不改變帳戶；之後觸發教練 pre_trade。"""
+    orders = [_form_order(exercise.id)]
+    try:
+        state = engine.get_account(account_id)
+        preview = engine.preview_trade(account_id, orders)
+    except (KeyError, ValueError, engine.SimError) as exc:
+        _flash("error", mask_codes(exercise, f"試算失敗：{exc}"))
+        return
+    st.session_state.sim_preview = PendingPreview(
+        account_id=account_id, round_no=state.current_round, orders=orders, preview=preview
+    )
+    st.session_state.sim_coach_trigger = "pre_trade"
+
+
+def on_execute(account_id: int, exercise: Exercise) -> None:
+    """「確認下單」：請引擎成交目前表單的下單；不可執行時帳戶不變並顯示原因。"""
+    order = _form_order(exercise.id)
+    try:
+        result = engine.execute_trades(account_id, [order])
+    except (KeyError, ValueError, engine.SimError) as exc:
+        _flash("error", mask_codes(exercise, f"下單失敗：{exc}"))
+        return
+    st.session_state.sim_preview = None
+    if not result.ok:
+        _flash("error", mask_codes(exercise, f"無法成交：{result.reason}"))
+        return
+    for line in result.lines:
+        _flash(
+            "success",
+            f"已成交：{SIDE_LABELS[line.side]} {display_name(exercise, line.code)} {line.shares:,} 股，"
+            f"成交價 {line.price:,.2f} 元，成交金額 {line.amount:,} 元，手續費 {line.fee:,} 元，"
+            f"證交稅 {line.tax:,} 元",
+        )
+
+
+def on_advance(account_id: int) -> None:
+    """「下一回合」：請引擎結束本回合並前進；之後觸發教練 round_review。"""
+    try:
+        snapshot = engine.advance_round(account_id)
+    except (KeyError, ValueError, engine.SimError) as exc:
+        _flash("error", f"無法前進回合：{exc}")
+        return
+    st.session_state.sim_preview = None
+    st.session_state.sim_coach_trigger = "round_review"
+    _flash(
+        "info",
+        f"{display_month(snapshot.round_no)}結束：市值 {snapshot.value:,} 元，"
+        f"累積報酬率 {snapshot.cum_return:.2%}",
+    )
+
+
+def render_event(event: Event) -> None:
+    """顯示一張事件卡片：可疑訊息用警告樣式，市場新聞用一般樣式。"""
+    label = EVENT_LABELS[event.type]
+    sender = f"｜{event.sender}" if event.sender else ""
+    text = f"**{label}**{sender}\n\n{event.text.strip()}"
+    if event.type == "fraud_message":
+        st.warning(escape_md(text))
+    else:
+        st.info(escape_md(text))
+
+
+def render_account(exercise: Exercise, snapshot: Snapshot) -> None:
+    """帳戶面板：回合與月份、現金、持股表、市值、累積報酬率、最大跌幅；數字都來自引擎的 Snapshot。"""
+    st.subheader(f"{display_month(snapshot.round_no)}（共 {exercise.rounds} 個月）")
+    columns = st.columns(4)
+    columns[0].metric("現金", f"{snapshot.cash:,} 元")
+    columns[1].metric("市值", f"{snapshot.value:,} 元")
+    columns[2].metric("累積報酬率", f"{snapshot.cum_return:.2%}")
+    columns[3].metric("最大跌幅", f"{snapshot.max_drawdown:.2%}")
+    st.dataframe(holding_rows(exercise, snapshot), hide_index=True)
+    notes = [f"投入本金 {snapshot.invested:,} 元", f"累計交易成本 {snapshot.costs_total:,} 元"]
+    if snapshot.contribution:
+        notes.append(f"本月定期投入 {snapshot.contribution:,} 元")
+    notes += [
+        f"{display_name(exercise, s.code)} 一股分割為 {s.ratio} 股（{s.shares_before:,} → {s.shares_after:,} 股）"
+        for s in snapshot.splits
+    ]
+    notes += [f"{display_name(exercise, d.code)} 股利入帳 {d.amount:,} 元" for d in snapshot.dividends]
+    st.caption("；".join(notes))
+
+
+def render_preview(exercise: Exercise, pending: PendingPreview) -> None:
+    """顯示引擎的試算結果（TradePreview）。"""
+    preview = pending.preview
+    st.markdown("**試算結果**")
+    if preview.lines:
+        st.dataframe(preview_rows(exercise, preview), hide_index=True)
+    st.markdown(
+        f"手續費合計 {preview.fee_total:,} 元｜證交稅合計 {preview.tax_total:,} 元｜"
+        f"下單後現金 {preview.cash_after:,} 元"
+    )
+    st.markdown(f"下單後權重：{format_weights(exercise, preview.weights_after)}")
+    if not preview.ok:
+        st.error(escape_md(mask_codes(exercise, f"無法執行：{preview.reason}")))
+
+
+def render_order_form(exercise: Exercise, account_id: int, month: str, market: MarketData) -> None:
+    """下單表單：標的、買或賣、股數；「試算」只試算，「確認下單」才成交。"""
+    st.subheader("下單")
+    codes = [code for code in exercise.instruments if code != CASH_CODE]
+    st.caption(
+        "本月收盤價："
+        + "、".join(f"{display_name(exercise, code)} {market.price(code, month):,.2f} 元" for code in codes)
+    )
+    st.selectbox(
+        "標的", codes, key=f"sim_code_{exercise.id}", format_func=lambda code: display_name(exercise, code)
+    )
+    st.radio(
+        "買或賣", ["buy", "sell"], key=f"sim_side_{exercise.id}",
+        format_func=lambda value: SIDE_LABELS[value], horizontal=True,
+    )
+    st.number_input("股數", min_value=1, value=100, step=1, key=f"sim_shares_{exercise.id}")
+    left, right = st.columns(2)
+    left.button("試算", key="sim_preview_btn", on_click=on_preview, args=(account_id, exercise))
+    right.button("確認下單", key="sim_execute_btn", on_click=on_execute, args=(account_id, exercise))
+
+
+def render_reveal(exercise: Exercise, state: AccountState, market: MarketData) -> None:
+    """揭曉（帳戶結束後才顯示）：代稱對照真實代號與名稱、實際期間；ex01 另外顯示兩種策略的比較。"""
+    st.subheader("揭曉")
+    end_month = engine.round_month(state, exercise.rounds)
+    st.markdown(f"實際期間：{state.start_month} 至 {end_month}")
+    rows = []
+    for code in exercise.instruments:
+        if code == CASH_CODE:
+            continue
+        try:
+            name = market.instrument(code).name
+        except KeyError:
+            name = ""
+        rows.append({"代稱": display_name(exercise, code), "代號": code, "名稱": name})
+    st.dataframe(rows, hide_index=True)
+
+    if exercise.id not in STRATEGY_EXERCISES:
+        return
+    code = next(code for code in exercise.instruments if code != CASH_CODE)
+    try:
+        comparison = compare_strategies(code, state.start_month, exercise.rounds, exercise.initial_cash)
+    except (KeyError, ValueError) as exc:
+        st.error(f"策略比較失敗：{exc}")
+        return
+    st.markdown(f"**同一期間的兩種策略（總金額 {comparison.total_amount:,} 元）**")
+    st.dataframe(
+        [
+            {
+                "策略": STRATEGY_LABELS[result.name],
+                "股數": f"{result.shares:,}",
+                "剩餘現金": f"{result.cash_left:,}",
+                "期末市值": f"{result.final_value:,}",
+                "平均成本": f"{result.avg_cost:,.2f}" if result.avg_cost is not None else "",
+                "累積報酬率": f"{result.cum_return:.2%}",
+                "最大跌幅": f"{result.max_drawdown:.2%}",
+                "交易成本": f"{result.total_cost:,}",
+            }
+            for result in (comparison.lump_sum, comparison.dca)
+        ],
+        hide_index=True,
+    )
+
+
+def coach_panel(
+    user_id: str,
+    account_id: int,
+    trigger: CoachTrigger | None,
+    pending_orders: list[Order] | None = None,
+) -> None:
+    """教練聊天區（預留給 M10）。
+
+    M10 在這裡接上 system1.coach.coach_reply：
+    - trigger 為 "pre_trade"（剛按「試算」，pending_orders 為試算的下單）或 "round_review"（剛按「下一回合」）
+      時自動請教練回覆；
+    - 聊天框送出訊息時以 trigger="chat" 呼叫。
+    目前只顯示預留訊息，不呼叫 LLM。
+    """
+    st.divider()
+    st.subheader("教練")
+    st.info(COACH_PLACEHOLDER)
+
+
+def practice_page(user_id: str) -> None:
+    """畫出投資練習頁：選擇練習、事件卡片、帳戶面板、下單表單、下一回合、揭曉與教練區。"""
+    st.title("FinLit 投資練習")
+    st.warning(SIM_BANNER)
+
+    try:
+        exercises = {exercise.id: exercise for exercise in list_exercises()}
+    except (OSError, ValueError) as exc:
+        st.error(f"讀取練習失敗：{exc}")
+        return
+    if not exercises:
+        st.error("找不到任何練習（exercises/*.yaml）。")
+        return
+    exercise_id = st.selectbox(
+        "選擇練習", list(exercises), key="sim_exercise",
+        format_func=lambda key: f"{key} {exercises[key].title}",
+    )
+    exercise = exercises[exercise_id]
+    with st.expander("練習說明"):
+        st.markdown(escape_md(exercise.intro))
+        st.markdown("學習目標：\n" + "\n".join(f"- {escape_md(goal)}" for goal in exercise.learning_goals))
+
+    market = MarketData.from_db()
+    problems = missing_history(exercise, market)
+    if problems:
+        # 問題內容含真實代號與年月，盲測時不顯示細節，只顯示問題數
+        st.error(
+            f"這個練習需要的歷史行情不完整（共 {len(problems)} 個問題）。"
+            f"請先在專案根目錄執行：\n\n`{IMPORT_COMMAND}`"
+        )
+        return
+
+    _show_flash()
+    account_id = db.find_sim_account(user_id, exercise.id, SIM_SYSTEM)
+    if account_id is None:
+        st.button("開始練習", key="sim_start_btn", on_click=on_start, args=(user_id, exercise.id))
+        return
+
+    try:
+        state = engine.get_account(account_id)
+        snapshot = engine.live_snapshot(account_id)
+    except (KeyError, ValueError, engine.SimError) as exc:
+        st.error(
+            f"讀取帳戶失敗：{escape_md(mask_codes(exercise, str(exc)))}。"
+            f"若是歷史行情不完整，請先在專案根目錄執行：\n\n`{IMPORT_COMMAND}`"
+        )
+        return
+
+    if state.status == "active":
+        for event in engine.round_events(exercise, state.current_round):
+            render_event(event)
+    render_account(exercise, snapshot)
+
+    if state.status == "finished":
+        st.success("練習已完成，以上是最後一個月的結果。")
+        render_reveal(exercise, state, market)
+        st.button("重新開始", key="sim_restart_btn", on_click=on_start, args=(user_id, exercise.id))
+    else:
+        render_order_form(exercise, account_id, state.month, market)
+        pending: PendingPreview | None = st.session_state.get("sim_preview")
+        if pending and pending.account_id == account_id and pending.round_no == state.current_round:
+            render_preview(exercise, pending)
+        if state.current_round >= exercise.rounds:
+            st.caption("這是最後一個月，按「下一回合」後練習結束。")
+        st.button("下一回合", key="sim_next_btn", on_click=on_advance, args=(account_id,))
+
+    trigger: CoachTrigger | None = st.session_state.pop("sim_coach_trigger", None)
+    pending = st.session_state.get("sim_preview")
+    pending_orders = pending.orders if trigger == "pre_trade" and pending else None
+    coach_panel(user_id, account_id, trigger, pending_orders)
+
+
+def main() -> None:
+    """畫出側欄，並依模式畫出知識問答頁或投資練習頁。"""
+    st.set_page_config(page_title="FinLit 理財助教", page_icon="💰")
+    if "session_id" not in st.session_state:
+        new_session()
+
+    with st.sidebar:
+        st.header("設定")
+        mode = st.radio("模式", MODES, key="mode")
+        user_id = st.radio("展示帳號", DEMO_USERS, key="user_id")
+        if mode == MODES[0]:
+            if st.button("清除對話"):
+                new_session()
+            st.caption(f"對話 ID：{st.session_state.session_id[:8]}")
+
+    if mode == MODES[1]:
+        practice_page(user_id)
+    else:
+        qa_page(user_id)
 
 
 main()
