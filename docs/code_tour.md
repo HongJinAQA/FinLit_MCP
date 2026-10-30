@@ -131,3 +131,23 @@ Audit 是 System 2 的一部分，負責在回答送出前查核數字。如果�
 **口試問題：盲評檔為什麼要和對照檔分開？**
 
 coach_review.csv 只有隨機編號、問題與回覆，不含系統名稱，評分者不知道是哪個系統，避免偏好影響判斷；coach_review_key.csv 記錄編號對應的系統與 turn，評分者不得查看，匯入時才用它還原。
+
+## S2 MCP Resources 與 Prompts
+
+| 檔案 | 用途 | 主要函式（輸入 → 輸出） | 互動 |
+| --- | --- | --- | --- |
+| servers/common.py | 新增 Resource 與 Prompt 的共用工具 | `resource_json(result) -> str`：ToolResult 轉 JSON；`with_task(template, task) -> str`：範本原文加任務段，`/no_think` 移到最後；`render_prompt(build, **kwargs) -> str`：ValueError 轉成 `BAD_ARGS:` 開頭的 PromptError | 被四個 Server 使用 |
+| servers/finlit_knowledge.py | 新增 `kb://index`、`kb://doc/{doc_id}`、Prompt `explain_concept`（v1）；search_docs、check_claim 的 data 多 `confidence` | `confidence(distance) -> float` = round(max(0, min(1, 1 − distance)), 4)；`doc_index() -> ToolResult`；`read_doc(doc_id) -> ToolResult`（直接讀 paths.docs 的 .md）；`explain_concept_prompt(concept, level) -> str` | 讀 data/docs/*.md 與 system2/prompts/tutor_v1.md；不碰 Chroma |
+| servers/finlit_market.py | 新增 `market://quote/{code}`、`market://valuation/{code}` | 直接回傳 get_quote、get_valuation 的結果 | 同工具（離線資料夾或證交所） |
+| servers/finlit_sim.py | 新增 `sim://rules/costs`、`sim://exercise/{exercise_id}`、Prompt `coach_review`（v1） | `cost_rules() -> ToolResult`（附 D-01、D-02）；`exercise_info(exercise_id) -> ToolResult`；`blind_text(text, exercise, names) -> str`：代號與名稱換代稱、年月遮蔽；`coach_review_prompt(round_no) -> str` | 讀 config simulation、exercises/*.yaml、行情資料庫（只取名稱）與 system2/prompts/coach_v1.md |
+| servers/finlit_learner.py | 新增 `learner://fields`；刻意不提供個人檔案 Resource | `field_rules() -> ToolResult`：白名單、驗證規則、只限系統寫入的欄位 | 讀 config learner.fields |
+| system2/mcp_client.py | 兩種 Caller 都多了 Resources 與 Prompts 的同步方法（`PrimitiveCaller`） | `list_resources() -> ResourceListing`；`read_resource(uri) -> ResourceRead`（data 為解析後的 JSON）；`list_prompts() -> PromptListing`；`get_prompt(name, args) -> PromptRendered`；都不丟例外 | InProcessCaller 用 in-memory Client；StdioCaller 用既有子行程連線；Coordinator 目前不使用 |
+| tests/test_server_resources.py（新）、tests/test_mcp_stdio.py、tests/test_server_knowledge.py | in-memory Client 測四個 Server 的 Resources 與 Prompts、ex02 盲測安全、InProcessCaller；stdio 讀一個 Resource 與取一個 Prompt；confidence 數值 | | |
+
+**口試問題：為什麼不提供 learner://profile/{user_id}？**
+
+工具的 user_id 是綁定參數：Coordinator 注入、LLM 送來的同名參數一律被覆寫，所以 Server 只會讀到目前這位學生。Resource 的 URI 卻是 Client 自己組的，Server 沒辦法知道讀的人是誰，開放的話任何拿得到 MCP 連線的一方都能讀別人的檔案。所以個人檔案只能走 get_profile 工具，learner 只公開不含個人資料的欄位白名單。
+
+**口試問題：confidence 為什麼放在 data 裡，而不是改 ToolResult？**
+
+ToolResult 是四個 Server、Audit、引用與紀錄共用的格式，改結構要同步改所有地方。confidence 只對知識庫檢索有意義，放在 data 裡不影響其他工具；Audit 把 data 中的數字都當成可引用的值，confidence 和既有的 distance 一樣只是附帶的數字，不改變判定。它是 1 − cosine 距離，只代表「找到的段落有多像問題」，不代表內容正確，所以 check_claim 仍以 verdict 為準。

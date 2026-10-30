@@ -415,6 +415,28 @@ System 2 中唯一呼叫外部 API 的地方。不 import system1/market_context
 | risk_preference | low、medium、high |
 | completed_exercises | 練習 id 清單 |
 
+#### Resources 與 Prompts
+
+四個 Server 維持原本的分工，另外提供唯讀的 Resources 與有版本的 Prompts（Coordinator 目前不使用，只供 MCP Client 與外部 MCP 客戶端探索）。
+
+- Resource 的內容一律是 ToolResult 的 JSON（mime_type `application/json`），附 source、retrieved_at、data_date；錯誤時 status 為 failed（NOT_FOUND、BAD_ARGS 等），不丟例外。
+- Resource 不接受綁定參數：URI 由 Client 決定，Server 無法確認是誰在讀，所以不提供任何帳戶或個人檔案的 Resource。
+- Prompt 以 config `system2` 指定的提示詞檔原文加上「本次任務」段落組成，範本的規則文字不變，結尾的 `/no_think` 保持在最後；參數不合法時回傳 MCP 錯誤（訊息以 `BAD_ARGS:` 開頭）。版本寫在 fastmcp 的 `version="v1"` 與 description 中。
+
+| Server | Resources | Prompts |
+| --- | --- | --- |
+| finlit-knowledge | `kb://index`：文件清單（doc_id、title、version_date、source_url、unit、risk_level）；`kb://doc/{doc_id}`：全文（text）與檔頭 | `explain_concept(concept: str, level: str = "beginner")`（v1）：tutor_v1.md 原文 + 說明程度（beginner、intermediate）+ `<user_message>概念</user_message>` |
+| finlit-market | `market://quote/{code}`、`market://valuation/{code}`：與 get_quote、get_valuation 相同的結果（快取、離線快照與失敗規則也相同） | 無 |
+| finlit-sim | `sim://rules/costs`：config simulation 區段的費率與稅率，附知識庫文件 ID（fee_rate、fee_min 為 D-01；tax_rate_stock、tax_rate_etf 為 D-02）；`sim://exercise/{exercise_id}`：title、learning_goals、intro、rounds、blind、initial_cash、monthly_contribution | `coach_review(round_no: int)`（v1，1 ≤ round_no ≤ 120）：coach_v1.md 原文 + 「學生剛結束第 n 個月」的檢討任務（先呼叫 get_snapshot、get_account）；不含帳戶資料與引擎數字 |
+| finlit-learner | `learner://fields`：config learner.fields 白名單與各欄位的驗證規則 | 無 |
+
+設計決定：
+
+- **kb://doc 直接讀 `paths.docs` 底下的 .md 檔**（向量庫的來源檔），不經過 Chroma、不需要 embedding；doc_id 只接受英數、底線與連字號，並以檔頭的 doc_id 比對，不把 URI 當成檔名，所以讀不到資料夾以外的檔案。向量庫存取仍只在 system1/retriever.py。
+- **sim://exercise 盲測安全**：不輸出 instruments、aliases、start_month、start_month_options、events、scripted_student；盲測練習的文字中真實代號與名稱（名稱取自行情資料庫）換成代稱，年月（例如 2024-01、2024 年 5 月、民國 113 年）換成「（期間於練習結束後揭曉）」。
+- **不提供 learner 的個人檔案 Resource**（例如 `learner://profile/{user_id}`）：user_id 無法像工具參數一樣由 Coordinator 綁定，任何讀得到 URI 的一方都能讀別人的檔案；個人檔案只能經 get_profile 工具讀取。
+- **檢索 confidence**：search_docs 的每個段落與 data 本身、check_claim 的 data 多一個 `confidence`（放在 ToolResult.data 內，ToolResult 結構不變）：`confidence = round(max(0, min(1, 1 − distance)), 4)`，distance 為 cosine 距離。search_docs 的 data.confidence 取最相關段落；check_claim 取 best_sentence 所在段落；沒有相關段落時為 null。它只是檢索相似度的提示，不代表內容正確，判定仍以 verdict 為準。
+
 ### 5.3 MCP Client（system2/mcp_client.py）
 
 ```python
@@ -441,6 +463,7 @@ def get_caller() -> ToolCaller: ...   # 依 config 的 mcp.transport 建立並�
 - 工具名稱在四個 Server 間不得重複；啟動時用 `list_tools` 建立「工具名稱 → Server」對照，重複時丟出例外。
 - 逾時或子行程結束：回傳 `failed("MCP_TIMEOUT")` 或 `failed("MCP_ERROR")`，不丟例外；下一次呼叫時重新啟動該 Server 一次。
 - `bound` 中的鍵覆寫 args 的同名鍵。
+- Resources 與 Prompts（`PrimitiveCaller`，ToolCaller 之外的選用介面，InProcessCaller 與 StdioCaller 都實作）：`list_resources() -> ResourceListing`、`read_resource(uri) -> ResourceRead`、`list_prompts() -> PromptListing`、`get_prompt(name, args) -> PromptRendered`。四個方法永遠不丟例外，錯誤放在 `error`／`errors`（UNKNOWN_RESOURCE、UNKNOWN_PROMPT、NOT_FOUND、BAD_ARGS、MCP_TIMEOUT、MCP_ERROR）。read_resource 依 URI 的 scheme 決定 Server（kb、market、sim、learner）；get_prompt 第一次使用時先列出 Prompts 找到所屬 Server。InProcessCaller 以 fastmcp 的 in-memory Client 連 build_server()；StdioCaller 在同一條連線上送出請求，Resources／Prompts 的協定錯誤（例如找不到）不會中斷連線，逾時或連線錯誤才會（下一次重新啟動）。
 
 ### 5.4 LLM 呼叫（shared/llm_client.py 新增）
 
