@@ -132,6 +132,35 @@ Audit 是 System 2 的一部分，負責在回答送出前查核數字。如果�
 
 coach_review.csv 只有隨機編號、問題與回覆，不含系統名稱，評分者不知道是哪個系統，避免偏好影響判斷；coach_review_key.csv 記錄編號對應的系統與 turn，評分者不得查看，匯入時才用它還原。
 
+## S2-2、S2-3 四個 MCP Server 與 MCP Client
+
+| 檔案 | 用途 | 主要函式（輸入 → 輸出） | 互動 |
+| --- | --- | --- | --- |
+| shared/schemas.py | 新增 `ToolResult`：所有工具共用的回傳格式（tool、status 為 ok／failed／snapshot、source、retrieved_at、data_date、data、error）與 `ToolCallRecord`（本輪的一次工具呼叫，ref 從 1 開始） | | 四個 Server、mcp_client、Audit、引用都使用 |
+| shared/numbers.py（新） | 數字與日期的抽取和比對，check_claim 與 Audit 共用 | `extract_numbers(text) -> list[NumberMention]`：不含引用標記、日期、代號、條列編號、「第 n」與 165；`extract_dates`（民國年加 1911）；`numbers_in_data(data)`：走訪 dict／list 的所有數值；`tolerance`、`matches(m, v)`：誤差 = max(相對誤差, 顯示精度, money 的絕對誤差) | 被 finlit_knowledge.py、system2/audit.py 使用；eval_coach.py 不得引用 |
+| servers/common.py（新） | 四個 Server 共用：建立 ToolResult、包裝工具、綁定參數清單 | `ok(...)`、`failed(tool, source, error)`（error 為「代碼: 說明」）；`tool_function(source)`：以 validate_call 驗證參數，型別不符或 ValueError 回傳 BAD_ARGS，其他例外回傳 INTERNAL，永遠不丟例外；`as_mcp_tool(fn)`：MCP 層回傳 `model_dump(mode="json")`；`register_tools`、`run_stdio`（在 stderr 記下 pid）；`BOUND_PARAMS` = user_id、account_id、caller；`COORDINATOR_ONLY` = compare_strategies、log_attempt | 被四個 Server 與 mcp_client 使用 |
+| servers/finlit_knowledge.py（新） | 知識庫檢索與說法比對 | `search_docs(query, k) -> ToolResult`：只回傳距離在門檻內的段落；`get_chunk(chunk_id)`；`check_claim(claim, k)`：程式判定 supported／contradicted／undetermined／no_basis，不呼叫 LLM（先比句子相似度，再比 money、percent 數字）；`build_server() -> FastMCP` | 透過 system1/retriever.py 的 `retrieve_detailed`、`get_chunks` 讀向量庫，不直接呼叫 Chroma |
+| servers/finlit_market.py（S2-3，新） | 證交所收盤行情、本益比，央行利率 | `resolve_name(text)`：名稱至少 3 個字、完全相符；`get_quote(code)`；`get_valuation(code)`（不含 ETF）；`get_policy_rate(kind)`；`roc_to_iso`、`to_number` 等轉換；抓取失敗回傳 failed，不拿舊值冒充 | System 2 唯一呼叫外部 API 的地方；`market2.offline_fixture_dir` 有值時改讀 tests/fixtures/market，status 為 snapshot |
+| servers/finlit_sim.py（新） | 計算工具與練習帳戶的唯讀工具 | 計算：`fv_monthly`、`required_annual_rate`（二分法）、`annualized_return`、`recovery_gain`、`trade_cost`；練習：`get_account`、`get_snapshot`、`preview_trade`、`compare_strategies`（只限 Coordinator）；沒有 execute_trades、advance_round | 呼叫 shared/sim 的引擎與成本規則，數字和 S1 練習同一個來源；盲測帳戶回傳代稱 |
+| servers/finlit_learner.py（S2-3，新） | 學習者檔案 | `get_profile(user_id)`；`update_profile(user_id, field, value, caller)`：只接受 config `learner.fields` 白名單並驗證範圍，Agent 不能寫 completed_exercises；`log_attempt(...)`（只限 Coordinator） | 呼叫 db.get_profile、set_profile_field、log_attempt；資料表 learner_profiles、learner_attempts |
+| system2/mcp_client.py（新） | Coordinator 呼叫工具的同步介面（`ToolCaller`） | `call(tool, args, bound) -> ToolResult`：bound 覆寫 args 同名鍵，永遠不丟例外；`openai_tools(names)`：轉成 function calling 格式並移除綁定參數與只限 Coordinator 的工具；`InProcessCaller`：直接呼叫普通函式；`StdioCaller`：每個 Server 一個子行程，背景執行緒的事件迴圈維持 fastmcp Client，逾時或子行程結束回傳 MCP_TIMEOUT／MCP_ERROR，下一次自動重啟；`get_caller()`：依 `mcp.transport` 建立單例；`MCP_PROTOCOL = "2026-07-28"` | 被 Coordinator、Agent、Audit 使用；`parse_call_result` 優先讀 structured_content |
+| config.yaml、shared/config.py | 新增 mcp（transport、逾時）、market2、knowledge、learner、system2 區段；環境變數 FINLIT_CONFIG_PATH 可指定設定檔（stdio 子行程靠它讀到測試用設定） | | 四個 Server 與 mcp_client 讀取 |
+| tests/test_numbers.py、test_server_sim.py、test_server_knowledge.py、test_server_market.py、test_server_learner.py、test_mcp_stdio.py | 普通函式的單元測試；stdio 整合測試（真的啟動四個子行程、殺掉 Server 後自動重啟、協定為 2026-07-28），不連網 | | |
+
+執行方式：單獨啟動一個 Server 用 `.venv\Scripts\python.exe -m servers.finlit_sim`；平常由 StdioCaller 自動啟動，不需要手動開。
+
+**口試問題：為什麼每個 Server 要分成「普通函式」和 `build_server()` 兩層？**
+
+業務邏輯寫成回傳 ToolResult 的普通函式，單元測試可以直接 import 呼叫，不用啟動 MCP，也不用處理 async；`build_server()` 只負責把它們註冊成工具。這樣同一份函式有兩種用法：InProcessCaller 直接呼叫（測試與除錯），StdioCaller 透過真正的 MCP 協定呼叫（正式執行）。test_mcp_stdio.py 檢查兩條路的結果相同，所以 MCP 層不會偷偷改變數字。
+
+**口試問題：user_id 為什麼不讓 LLM 傳？**
+
+如果 user_id 是 LLM 填的參數，學生只要說「幫我查 user_id 為 bob 的檔案」，模型就可能照做，等於任何人都能讀別人的資料。所以 user_id、account_id、caller 是綁定參數：Client 先把它們從給 LLM 的工具定義中移除，呼叫時再由 Coordinator 注入，LLM 就算送了同名參數也會被覆寫。compare_strategies、log_attempt 更進一步完全不給 LLM，只能由 Coordinator 在固定時機呼叫。
+
+**口試問題：check_claim 為什麼不用 LLM 判斷對錯？**
+
+check_claim 是 Audit 的依據，用來抓 LLM 的錯。如果判斷本身也交給 LLM，就會遇到同樣的幻覺問題，而且結果每次不一定相同。程式判定的規則是固定的：先找最相似的句子，再比對同單位的數字是否在誤差內，同一個說法永遠得到同一個結果，也可以寫單元測試驗證。代價是只能判斷有數字的說法，其他一律回傳 undetermined；查證頁把 undetermined 和 no_basis 標成黃色（「知識庫無法證實這個說法」），寧可不下結論，也不把沒把握的說法標成綠色。
+
 ## S2 MCP Resources 與 Prompts
 
 | 檔案 | 用途 | 主要函式（輸入 → 輸出） | 互動 |
