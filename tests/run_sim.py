@@ -1,7 +1,7 @@
 """腳本學生：依練習 YAML 的 scripted_student 逐回合下單、前進回合，並向教練提問（指南 v3 第 4.5 節）。
 
 執行方式（專案根目錄）：
-  .venv\\Scripts\\python.exe tests/run_sim.py --system S1|S1+|S2 --exercise ex02 --runs 1 [--yes]
+  .venv\\Scripts\\python.exe tests/run_sim.py --system S1|S2 --exercise ex02 --runs 1 [--yes]
 
 - 只透過 shared/entry.coach_reply() 呼叫教練（架構書 v3 第 5.12 節）；S2 的練習帳戶 sim_accounts.system 存 "S2"。
 - 第 run_no 次執行的起始月份固定為 start_month_options[(run_no − 1) % 選項數]，讓不同系統的同一個 run 使用相同期間。
@@ -88,7 +88,7 @@ def count_asks(exercise: Exercise) -> int:
 
 
 def estimate(system: str, asks: int, cfg: Config) -> tuple[float, float]:
-    """回傳 asks 個提問的（預估 LLM 呼叫次數, 預估 neurons）；S1、S1+ 每題 1 次，S2 依 usage 的 S2 估計值。"""
+    """回傳 asks 個提問的（預估 LLM 呼叫次數, 預估 neurons）；S1 每題 1 次，S2 依 usage 的 S2 估計值。"""
     usage = cfg.usage
     if system == "S2":
         calls = asks * usage.s2_calls_per_answer_estimate
@@ -168,7 +168,7 @@ def run_once(system: str, exercise: Exercise, run_no: int, pacer: _Pacer) -> tup
 def main(argv: list[str] | None = None) -> int:
     """解析參數並執行腳本學生；成功回傳 0，額度用完回傳 2，其他錯誤回傳 1。"""
     parser = argparse.ArgumentParser(description="腳本學生跑練習並向教練提問")
-    parser.add_argument("--system", choices=["S1", "S1+", "S2"], default="S1")
+    parser.add_argument("--system", choices=["S1", "S2"], default="S1")
     parser.add_argument("--exercise", required=True, help="練習 id，例如 ex02")
     parser.add_argument("--runs", type=int, default=1)
     parser.add_argument("--yes", action="store_true", help="預估用量超過每日額度時仍然執行")
@@ -179,14 +179,6 @@ def main(argv: list[str] | None = None) -> int:
         exercise = load_exercise(args.exercise)
     except (ConfigError, KeyError, ValueError) as exc:
         print(f"設定錯誤：{exc}", file=sys.stderr)
-        return 1
-
-    if args.system == "S1+" and not db.turns_accepts_s1plus():
-        print(
-            "目前的資料庫是舊版（turns 的 system 只允許 S1、S2），無法記錄 S1+；"
-            "為避免浪費額度，已停止。請改用新的資料庫檔案（config 的 paths.db）。",
-            file=sys.stderr,
-        )
         return 1
 
     calls, neurons = estimate(args.system, count_asks(exercise) * args.runs, cfg)

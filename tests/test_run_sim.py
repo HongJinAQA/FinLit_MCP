@@ -125,13 +125,6 @@ def test_budget_guard(sim_env: list[dict], monkeypatch: pytest.MonkeyPatch) -> N
     assert sim_env == []
 
 
-def test_s1plus_refused_on_old_database(sim_env: list[dict], monkeypatch: pytest.MonkeyPatch) -> None:
-    """舊版資料庫無法記錄 S1+ 時，事先停止，不呼叫教練。"""
-    monkeypatch.setattr(db, "turns_accepts_s1plus", lambda: False)
-    assert run_sim.main(["--system", "S1+", "--exercise", "fx02"]) == 1
-    assert sim_env == []
-
-
 def test_run_sim_s2_uses_entry_and_s2_account(sim_env: list[dict]) -> None:
     """--system S2：教練以 system="S2" 經 entry 呼叫，練習帳戶的 system 存 "S2"，與 S1 的紀錄分開接續。"""
     assert run_sim.main(["--exercise", "fx02"]) == 0
@@ -142,10 +135,10 @@ def test_run_sim_s2_uses_entry_and_s2_account(sim_env: list[dict]) -> None:
 
 
 def test_run_sim_estimate_per_system(sim_env: list[dict]) -> None:
-    """S1、S1+ 每題 1 次呼叫；S2 依 usage 的 S2 估計值。"""
+    """S1 每題 1 次呼叫；S2 依 usage 的 S2 估計值。"""
     cfg = load_config()
     usage = cfg.usage
-    assert run_sim.estimate("S1+", 6, cfg) == (6, 6 * usage.neurons_per_call_estimate)
+    assert run_sim.estimate("S1", 6, cfg) == (6, 6 * usage.neurons_per_call_estimate)
     calls, neurons = run_sim.estimate("S2", 6, cfg)
     assert calls == 6 * usage.s2_calls_per_answer_estimate
     assert neurons == pytest.approx(calls * usage.s2_neurons_per_call_estimate)

@@ -87,12 +87,12 @@ def test_config_system_s2(fakes: list[tuple], monkeypatch: pytest.MonkeyPatch, t
 
 def test_explicit_argument_overrides_config(fakes: list[tuple], monkeypatch: pytest.MonkeyPatch,
                                             tmp_path: Path) -> None:
-    """system 參數優先於 config；coach 的 S1+ 交給 system1.coach 並帶上 system。"""
+    """system 參數優先於 config；S1 的教練交給 system1.coach，不再傳 system。"""
     _set_system(monkeypatch, tmp_path, "S2")
     assert entry.answer("u", "q", [], "s", system="S1").text == "S1"
     assert entry.verify_post("u", "p", "s", system="S1").text == "S1"
-    assert entry.coach_reply("u", "s", 1, "chat", "m", [], system="S1+").text == "S1"
-    assert fakes[-1][2][-1] == "S1+"
+    assert entry.coach_reply("u", "s", 1, "chat", "m", [], system="S1").text == "S1"
+    assert fakes[-1] == ("S1", "coach_reply", ("u", "s", 1, "chat", "m", [], None, None, None, None))
     _set_system(monkeypatch, tmp_path, "S1")
     assert entry.answer("u", "q", [], "s", system="S2").text == "S2"
     assert entry.coach_reply("u", "s", 1, "chat", "m", [], system="S2").text == "S2"

@@ -111,7 +111,7 @@ class AnswerResult(BaseModel):
     market_codes: list[str]        # 本題實際找到資料的代號
     market_text: str               # 實際放進提示詞的市場資料文字；介面顯示用
     market_error: str | None       # 市場資料抓取失敗原因；不影響 error
-    system: str = "S1"             # 實際回答的系統：S1、S1+ 或 S2
+    system: str = "S1"             # 實際回答的系統：S1 或 S2
     citations: list[Citation] = []         # System 2 由系統產生的引用；System 1 為空
     audit: AuditSummary | None = None      # System 2 的查核摘要；System 1 為 None
 

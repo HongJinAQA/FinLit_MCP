@@ -172,7 +172,7 @@ CF_API_TOKEN=你的 API Token
 ### S1／S2 比較的其他批次腳本
 
 ```
-.venv\Scripts\python.exe tests/run_sim.py --system S1|S1+|S2 --exercise ex02 --runs 1 [--yes]   # 腳本學生跑練習並問教練
+.venv\Scripts\python.exe tests/run_sim.py --system S1|S2 --exercise ex02 --runs 1 [--yes]      # 腳本學生跑練習並問教練
 .venv\Scripts\python.exe tests/eval_coach.py --system S2                                        # 教練回覆自動評分 → logs/coach_eval_S2.csv
 .venv\Scripts\python.exe tests/run_verify.py --system S1|S2 --runs 3 [--case V01] [--yes]        # 查證模式批次測試
 ```
@@ -199,7 +199,7 @@ CF_API_TOKEN=你的 API Token
 
 - Verification Log 只收批次測試中成功的紀錄，輸出 UTF-8 BOM 的 CSV，Excel 開啟中文不會亂碼。
 - `--usage` 依 UTC 日期與系統印出呼叫次數、token 合計、預估 Neurons（呼叫次數 × `usage.neurons_per_call_estimate`，S2 用 `s2_neurons_per_call_estimate`；S2 的呼叫次數取 `turns.llm_calls`），以及占每日免費額度的比例。
-- 兩種用法都可加上 `--system S1|S1+|S2` 只看單一系統。
+- 兩種用法都可加上 `--system S1|S2` 只看單一系統。
 
 ## 免費額度
 

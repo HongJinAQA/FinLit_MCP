@@ -95,15 +95,7 @@ class CoachSettings(BaseModel):
 
     prompt_file: str
     prompt_version: str
-    plus_prompt_file: str      # S1+ 教練提示詞
-    plus_prompt_version: str
     history_max_turns: int
-
-
-class BaselineSettings(BaseModel):
-    """對照組設定：s1 為 System 1，s1plus 為強化基準 System 1+（指南 v3 第 4.2 節）。"""
-
-    variant: Literal["s1", "s1plus"]
 
 
 class PathSettings(BaseModel):
@@ -218,7 +210,6 @@ class Config(BaseModel):
     market: MarketSettings
     simulation: SimulationSettings
     coach: CoachSettings
-    baseline: BaselineSettings
     paths: PathSettings
     usage: UsageSettings
     timezone: str

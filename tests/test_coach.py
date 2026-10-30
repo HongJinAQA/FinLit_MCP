@@ -1,7 +1,7 @@
 """system1/coach.py 的測試：用暫存資料庫、假行情與假的 llm_client，不連線 Cloudflare。
 
 重點：S1 的提示詞只有原始資料（帳戶狀態、價格表），不含任何引擎指標或試算結果；
-S1+ 另外有帳戶指標、成交紀錄與（pre_trade）下單試算；盲測時兩者都不出現真實代號、名稱或年月。
+盲測時不出現真實代號、名稱或年月。
 """
 
 from collections.abc import Iterator
@@ -41,7 +41,7 @@ BLIND = fixture_exercise(
 )
 PENDING = [Order(code="BOND1", side="buy", shares=100)]
 TRIGGERS = ("chat", "pre_trade", "round_review")
-PLUS_HEADINGS = ("帳戶指標", "成交紀錄", "下單試算")
+ENGINE_HEADINGS = ("帳戶指標", "成交紀錄", "下單試算")
 
 
 def _setup_db(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, exercise: Exercise = EXERCISE) -> None:
@@ -153,7 +153,7 @@ def test_prompt_has_exercise_account_and_price_table(coach_db: None, sent: list[
     """提示詞依序包含 coach_v1.md、練習說明、帳戶狀態與價格表；價格表只到目前月份。"""
     account_id = _case_a_round3()
 
-    result = coach.coach_reply("demo-ya", "s1", account_id, "chat", "我現在賺錢了嗎？", [], system="S1")
+    result = coach.coach_reply("demo-ya", "s1", account_id, "chat", "我現在賺錢了嗎？", [])
 
     assert result.error is None
     prompt = _system(sent[0])
@@ -185,14 +185,14 @@ def test_prompt_has_exercise_account_and_price_table(coach_db: None, sent: list[
 
 
 def test_s1_prompt_excludes_engine_metrics_and_preview(coach_db: None, sent: list[list[dict]]) -> None:
-    """S1 的提示詞不含任何 Snapshot 指標與試算結果的字樣或數值，也沒有 S1+ 的三個區塊。"""
+    """S1 的提示詞不含任何 Snapshot 指標與試算結果的字樣或數值，也沒有帳戶指標、成交紀錄、下單試算的區塊。"""
     account_id = _case_a_round3()
     snapshots = [*engine.get_snapshots(account_id), engine.live_snapshot(account_id)]
     preview = engine.preview_trade(account_id, PENDING)
     assert preview.ok
 
     for trigger in TRIGGERS:
-        coach.coach_reply("demo-ya", "s1", account_id, trigger, "", [], pending_orders=PENDING, system="S1")
+        coach.coach_reply("demo-ya", "s1", account_id, trigger, "", [], pending_orders=PENDING)
 
     forms = _metric_strings(snapshots)
     forms += _int_forms(preview.cash_after) + _int_forms(preview.lines[0].amount + preview.lines[0].fee)
@@ -204,27 +204,9 @@ def test_s1_prompt_excludes_engine_metrics_and_preview(coach_db: None, sent: lis
     assert len(sent) == 3
     for messages in sent:
         prompt = _system(messages)
-        for word in [*METRIC_WORDS, *PLUS_HEADINGS]:
+        for word in [*METRIC_WORDS, *ENGINE_HEADINGS]:
             assert word not in prompt, word
         assert [form for form in forms if form in prompt] == []
-
-
-def test_default_system_follows_baseline_variant(
-    coach_db: None, sent: list[list[dict]], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """system 為 None 時依 baseline.variant：s1 → S1、s1plus → S1+。"""
-    account_id = _case_a_round3()
-    s1 = coach.coach_reply("demo-ya", "s", account_id, "chat", "問題", [])
-    cfg = load_config()
-    plus_cfg = cfg.model_copy(update={"baseline": cfg.baseline.model_copy(update={"variant": "s1plus"})})
-    monkeypatch.setattr(coach, "load_config", lambda: plus_cfg)
-    plus = coach.coach_reply("demo-ya", "s", account_id, "chat", "問題", [])
-
-    assert cfg.baseline.variant == "s1"
-    assert (s1.prompt_version, db.get_turn(s1.turn_id).system) == ("coach-s1-v1", "S1")
-    assert (plus.prompt_version, db.get_turn(plus.turn_id).system) == ("coach-s1plus-v1", "S1+")
-    assert "帳戶指標" not in _system(sent[0])
-    assert "## 帳戶指標（系統計算）" in _system(sent[1])
 
 
 def test_trigger_texts(coach_db: None, sent: list[list[dict]]) -> None:
@@ -324,74 +306,11 @@ def test_buy_totals_sum_buy_amounts_only() -> None:
     assert coach.buy_totals(trades) == {"ETF1": 1450}
 
 
-# ---------- S1+ ----------
-
-
-def test_s1plus_case_a_round4_has_metrics_and_trades(coach_db: None, sent: list[list[dict]]) -> None:
-    """S1+：案例 A 第 4 回合的提示詞有帳戶指標（市值 107,295）與成交紀錄；chat 沒有下單試算。"""
-    account_id = _case_a_round3()
-    engine.advance_round(account_id)
-    snap = engine.live_snapshot(account_id)
-
-    result = coach.coach_reply("demo-ya", "s", account_id, "chat", "我的報酬率多少？", [], system="S1+")
-
-    assert result.prompt_version == "coach-s1plus-v1"
-    prompt = _system(sent[0])
-    template = (Path(__file__).parents[1] / "system1/prompts/coach_v1plus.md").read_text(encoding="utf-8")
-    assert prompt.startswith(template.strip())
-    assert "## 帳戶指標（系統計算）\n- 目前：第 4 個月\n" in prompt
-    assert "- 市值：107,295 元；投入本金：100,000 元；損益：7,295 元" in prompt
-    assert f"- 累積報酬率：7.30%；最大跌幅：{snap.max_drawdown * 100:.2f}%；" in prompt
-    assert f"- 各標的：ETF1 測試ETF 500 股、平均成本 100.14 元、市值 52,500 元、權重 {snap.weights['ETF1'] * 100:.2f}%" in prompt
-    assert f"- 現金：54,795 元、權重 {snap.weights['CASH'] * 100:.2f}%" in prompt
-    assert f"- 累計交易成本：{snap.costs_total:,} 元" in prompt
-    assert "## 成交紀錄（系統紀錄，最近 20 筆）" in prompt
-    assert "- 第 1 個月 買進 ETF1 測試ETF 500 股，成交價 100 元，金額 50,000 元，手續費 71 元，證交稅 0 元" in prompt
-    assert "- 第 2 個月 賣出 STK1 測試股票 400 股，成交價 60 元，金額 24,000 元，手續費 34 元，證交稅 72 元" in prompt
-    assert "## 下單試算" not in prompt
-    # 區塊順序：價格表 → 帳戶指標 → 成交紀錄
-    assert prompt.index("## 價格表") < prompt.index("## 帳戶指標") < prompt.index("## 成交紀錄")
-    row = db.get_turn(result.turn_id)
-    assert (row.system, row.prompt_version, row.mode) == ("S1+", "coach-s1plus-v1", "coach")
-
-
-def test_s1plus_preview_only_for_pre_trade(coach_db: None, sent: list[list[dict]]) -> None:
-    """S1+：只有 pre_trade 有「下單試算」，內容是引擎的試算結果。"""
-    account_id = _case_a_round3()
-    preview = engine.preview_trade(account_id, PENDING)
-
-    for trigger in TRIGGERS:
-        coach.coach_reply("demo-ya", "s", account_id, trigger, "", [], pending_orders=PENDING, system="S1+")
-
-    chat_prompt, pre_prompt, review_prompt = (_system(m) for m in sent)
-    assert "## 下單試算" not in chat_prompt and "## 下單試算" not in review_prompt
-    assert "## 帳戶指標" in review_prompt
-    assert "## 下單試算（系統計算）\n- 買進 BOND1 測試債券ETF 100 股：金額 9,500 元，手續費 20 元，證交稅 0 元，可執行" in pre_prompt
-    assert f"- 下單後現金：{preview.cash_after:,} 元；下單後權重：BOND1 測試債券ETF " in pre_prompt
-    assert pre_prompt.index("## 下單試算") < pre_prompt.index("## 本回合事件") < pre_prompt.index("學生準備下單：")
-
-
-def test_s1plus_preview_not_executable(coach_db: None, sent: list[list[dict]]) -> None:
-    """S1+：試算有不可執行的下單時寫出原因，不列下單後現金與權重。"""
-    account_id = _case_a_round3()
-
-    coach.coach_reply("demo-ya", "s", account_id, "pre_trade", "", [], system="S1+",
-                      pending_orders=[Order(code="STK1", side="sell", shares=10)])
-
-    prompt = _system(sent[0])
-    assert "不可執行（賣出 10 股超過持股 0 股）" in prompt
-    assert "- 整批下單不可執行：賣出 10 股超過持股 0 股" in prompt
-    assert "下單後現金" not in prompt
-
-
 # ---------- 盲測（案例 E） ----------
 
 
-@pytest.mark.parametrize("system", ["S1", "S1+"])
-def test_blind_prompts_hide_real_codes_names_and_months(
-    blind_db: None, sent: list[list[dict]], system: str
-) -> None:
-    """盲測：S1 與 S1+ 的三種 trigger 提示詞都不含真實代號、名稱與年月，且使用代稱與「第 n 個月」。"""
+def test_blind_prompts_hide_real_codes_names_and_months(blind_db: None, sent: list[list[dict]]) -> None:
+    """盲測：三種 trigger 的提示詞都不含真實代號、名稱與年月，且使用代稱與「第 n 個月」。"""
     account = engine.create_account("demo-ya", "fx01", start_month="2024-01")
     assert account.id is not None
     assert engine.execute_trades(
@@ -399,20 +318,19 @@ def test_blind_prompts_hide_real_codes_names_and_months(
     ).ok
     engine.advance_round(account.id)
     engine.advance_round(account.id)
-    orders = [*PENDING, Order(code="IDX1", side="buy", shares=1)]   # IDX1 不在練習清單，原因也要匿名
+    orders = [*PENDING, Order(code="IDX1", side="buy", shares=1)]   # IDX1 不在練習清單，也要匿名
 
     for trigger in TRIGGERS:
-        coach.coach_reply("demo-ya", "s", account.id, trigger, "", [], pending_orders=orders, system=system)
+        coach.coach_reply("demo-ya", "s", account.id, trigger, "", [], pending_orders=orders)
 
     assert len(sent) == 3
     for messages in sent:
         prompt = _system(messages)
         for word in ("ETF1", "STK1", "BOND1", "IDX1", "2024-", "測試ETF", "測試股票", "測試債券"):
-            assert word not in prompt, (system, word)
+            assert word not in prompt, word
         assert "ETF A" in prompt
         assert "第 1 個月" in prompt
         assert "- 第 3 個月 ETF A：每股現金股利 2 元" in prompt
-        assert ("## 帳戶指標" in prompt) == (system == "S1+")
     assert "學生準備下單：買進 債券 C 100 股、買進 未命名標的 1 股" in _system(sent[1])
 
 
@@ -540,13 +458,12 @@ def test_quota_error_type_is_kept(coach_db: None, monkeypatch: pytest.MonkeyPatc
     account_id = _case_a_round3()
     monkeypatch.setattr(coach, "chat", _raise(QuotaExceededError("額度已用完")))
 
-    result = coach.coach_reply("demo-ya", "s", account_id, "round_review", "", [], eval_target="x",
-                               system="S1+")
+    result = coach.coach_reply("demo-ya", "s", account_id, "round_review", "", [], eval_target="x")
 
     assert result.error is not None
     assert result.error.startswith("QuotaExceededError")
     row = db.get_turn(result.turn_id)
-    assert (row.eval_target, row.system) == ("x", "S1+")
+    assert (row.eval_target, row.system) == ("x", "S1")
 
 
 def test_missing_account_does_not_raise(coach_db: None, sent: list[list[dict]]) -> None:
@@ -558,17 +475,6 @@ def test_missing_account_does_not_raise(coach_db: None, sent: list[list[dict]]) 
     row = db.get_turn(result.turn_id)
     assert row is not None
     assert (row.account_id, row.round_no, row.mode) == (999, None, "coach")
-
-
-def test_unknown_system_is_error(coach_db: None, sent: list[list[dict]]) -> None:
-    """system 不是 S1 或 S1+ 時不呼叫 LLM，error 記錄原因，紀錄以 S1 寫入。"""
-    account_id = _case_a_round3()
-
-    result = coach.coach_reply("demo-ya", "s", account_id, "chat", "問題", [], system="S2")
-
-    assert sent == []
-    assert result.error is not None and result.error.startswith("ValueError")
-    assert db.get_turn(result.turn_id).system == "S1"
 
 
 # ---------- 實際連線 ----------
@@ -583,9 +489,8 @@ def live_db(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
 
 
 @pytest.mark.live
-@pytest.mark.parametrize("system", ["S1", "S1+"])
-def test_live_coach_three_triggers(live_db: None, system: str) -> None:
-    """實際連線：S1 與 S1+ 的三種 trigger 都產生非空回覆並寫入 turns（每個系統消耗 3 次呼叫額度）。"""
+def test_live_coach_three_triggers(live_db: None) -> None:
+    """實際連線：三種 trigger 都產生非空回覆並寫入 turns（消耗 3 次呼叫額度）。"""
     import shared.llm_client as llm_client
 
     llm_client.get_client.cache_clear()
@@ -599,14 +504,14 @@ def test_live_coach_three_triggers(live_db: None, system: str) -> None:
     for trigger, message, orders in calls:
         if trigger == "round_review":
             engine.advance_round(account_id)
-        result = coach.coach_reply("live-test", f"live-coach-{system}", account_id, trigger, message,
-                                   history, pending_orders=orders, system=system)
-        print(f"\n[{system} {trigger}] {result.text}\n（tokens：{result.input_tokens}/{result.output_tokens}，"
+        result = coach.coach_reply("live-test", "live-coach", account_id, trigger, message,
+                                   history, pending_orders=orders)
+        print(f"\n[{trigger}] {result.text}\n（tokens：{result.input_tokens}/{result.output_tokens}，"
               f"{result.latency_ms} ms，error：{result.error}）")
         assert result.error is None
         assert result.text.strip()
         assert "<think>" not in result.text
         row = db.get_turn(result.turn_id)
         assert row is not None
-        assert (row.mode, row.trigger, row.account_id, row.system) == ("coach", trigger, account_id, system)
+        assert (row.mode, row.trigger, row.account_id, row.system) == ("coach", trigger, account_id, "S1")
         history += [Turn(role="user", content=row.question), Turn(role="assistant", content=result.text)]

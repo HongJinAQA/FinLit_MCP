@@ -6,6 +6,7 @@ from contextlib import closing
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
 from shared import db
 from shared.config import load_config
@@ -185,32 +186,16 @@ def test_list_eval_turns_only_successful_with_target(db_path: Path) -> None:
     assert [row.eval_target for row in rows] == ["snapshot.cash", "snapshot.value"]
 
 
-def test_old_check_constraint_rejects_s1plus(db_path: Path) -> None:
-    """舊版資料庫的 CHECK 只允許 S1、S2，升級時不重建：S1+ 寫入失敗；新資料庫可以寫入 S1+。"""
-    with closing(sqlite3.connect(db_path)) as conn:
-        conn.executescript(OLD_TURNS)
+def test_log_turn_rejects_unknown_system(db_path: Path) -> None:
+    """turns.system 只能是 S1 或 S2：其他值（例如已刪除的 S1+）在寫入前就被拒絕。"""
     record = {
         "system": "S1+", "session_id": "p", "user_id": "u", "question": "q", "answer": "a",
-        "retrieved_chunks": [], "model": "m", "prompt_version": "coach-s1plus-v1", "mode": "coach",
+        "retrieved_chunks": [], "model": "m", "prompt_version": "coach-s1-v1", "mode": "coach",
     }
 
-    assert db.turns_accepts_s1plus() is False
-    with pytest.raises(sqlite3.IntegrityError):
+    with pytest.raises(ValidationError):
         db.log_turn(record)
-    assert db.count_turns() == 1
-
-
-def test_new_database_accepts_s1plus(db_path: Path) -> None:
-    """新建的資料庫 turns.system 可以是 S1+。"""
-    assert db.turns_accepts_s1plus() is True
-    turn_id = db.log_turn(
-        {
-            "system": "S1+", "session_id": "p", "user_id": "u", "question": "q", "answer": "a",
-            "retrieved_chunks": [], "model": "m", "prompt_version": "coach-s1plus-v1", "mode": "coach",
-        }
-    )
-    assert db.get_turn(turn_id).system == "S1+"
-    assert db.list_eval_turns("S1+") == []
+    assert db.count_turns() == 0
 
 
 # ---------- System 2（架構書 v3 第 5.13 節） ----------

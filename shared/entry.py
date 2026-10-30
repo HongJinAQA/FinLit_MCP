@@ -1,7 +1,7 @@
 """三個對外入口的 S1／S2 分派：app.py 與批次腳本只呼叫這裡（架構書 v3 第 5.12 節）。
 
 system 為 None 時讀 config 的 system。S1 路徑呼叫 system1 的同名函式，S2 路徑呼叫 system2.answer；
-兩邊都在函式內才 import，切換時不載入另一邊的模組。S1 與 S1+ 的差別由 baseline.variant 決定，這裡不處理。
+兩邊都在函式內才 import，切換時不載入另一邊的模組。
 """
 
 from typing import Literal, Optional
@@ -51,10 +51,10 @@ def coach_reply(
     eval_target: Optional[str] = None,
     test_case_id: Optional[str] = None,
     run_no: Optional[int] = None,
-    system: Optional[str] = None,
+    system: Optional[SystemName] = None,
 ) -> CoachResult:
-    """投資練習教練；system 可為 "S1"、"S1+" 或 "S2"，S1 與 S1+ 都交給 system1.coach。"""
-    if system == "S2" or (system is None and _system(None) == "S2"):
+    """投資練習教練；參數與回傳型別同 system1.coach.coach_reply()。"""
+    if _system(system) == "S2":
         from system2.answer import coach_reply as s2_coach
 
         return s2_coach(user_id, session_id, account_id, trigger, message, history, pending_orders,
@@ -62,7 +62,7 @@ def coach_reply(
     from system1.coach import coach_reply as s1_coach
 
     return s1_coach(user_id, session_id, account_id, trigger, message, history, pending_orders,
-                    eval_target, test_case_id, run_no, system)
+                    eval_target, test_case_id, run_no)
 
 
 def verify_post(

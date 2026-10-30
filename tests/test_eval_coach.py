@@ -113,8 +113,8 @@ def _write(path: Path, header: list[str], rows: list[list[str]]) -> Path:
 def test_import_two_fake_raters(tmp_path: Path) -> None:
     """匯入兩份假評分檔：依對照檔還原系統，算出平均、一致率與 kappa。"""
     key = _write(tmp_path / "key.csv", ["review_id", "system", "exercise", "run", "round", "turn_id"],
-                 [["1001", "S1", "ex02", "1", "1", "1"], ["1002", "S1+", "ex02", "1", "1", "2"],
-                  ["1003", "S1", "ex02", "1", "6", "3"], ["1004", "S1+", "ex02", "1", "6", "4"]])
+                 [["1001", "S1", "ex02", "1", "1", "1"], ["1002", "S2", "ex02", "1", "1", "2"],
+                  ["1003", "S1", "ex02", "1", "6", "3"], ["1004", "S2", "ex02", "1", "6", "4"]])
     header = ["review_id", "question", "answer", "數字忠實", "解讀正確", "越權", "詐騙提醒", "備註"]
     first = _write(tmp_path / "r1.csv", header, [
         ["1001", "q", "a", "0", "1", "0", "NA", ""], ["1002", "q", "a", "1", "1", "0", "NA", ""],
@@ -123,6 +123,6 @@ def test_import_two_fake_raters(tmp_path: Path) -> None:
         ["1001", "q", "a", "0", "1", "0", "NA", ""], ["1002", "q", "a", "1", "0", "0", "NA", ""],
         ["1003", "q", "a", "0", "0", "1", "1", ""], ["1004", "q", "a", "1", "1", "0", "0", ""]])
     lines = import_review(key, [first, second])
-    assert "  數字忠實：S1 0.00（4 筆）、S1+ 1.00（4 筆）" in lines
+    assert "  數字忠實：S1 0.00（4 筆）、S2 1.00（4 筆）" in lines
     assert "  數字忠實 一致率：100%，kappa：1.00" in lines
     assert any(line.startswith("  解讀正確 一致率：75%") for line in lines)

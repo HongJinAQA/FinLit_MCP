@@ -410,8 +410,8 @@ def import_review(key_path: Path, rater_paths: list[Path]) -> list[str]:
 def main(argv: list[str] | None = None) -> int:
     """解析參數並執行評分、盲評匯出或匯入；回傳結束碼。"""
     parser = argparse.ArgumentParser(description="教練回覆自動評分")
-    parser.add_argument("--system", choices=["S1", "S1+", "S2"], action="append",
-                        help="要評分的系統，可重複；預設為 S1 與 S1+")
+    parser.add_argument("--system", choices=["S1", "S2"], action="append",
+                        help="要評分的系統，可重複；預設為 S1 與 S2")
     parser.add_argument("--export-review", action="store_true", help="匯出盲評檔與對照檔")
     parser.add_argument("--import-review", nargs="+", metavar="評分檔", help="匯入評分者填好的盲評檔")
     args = parser.parse_args(argv)
@@ -422,7 +422,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"設定錯誤：{exc}", file=sys.stderr)
         return 1
     logs = PROJECT_ROOT / cfg.paths.logs
-    systems = args.system or ["S1", "S1+"]
+    systems = args.system or ["S1", "S2"]
 
     if args.import_review:
         print("盲評結果：")

@@ -55,13 +55,9 @@ simulation:
   tax_rate_stock: 0.003      # D-02 股票證交稅 0.3%
   tax_rate_etf: 0.001        # D-02 ETF 證交稅 0.1%
   annualize_min_months: 12   # 期間少於 12 個月不計算年化報酬
-baseline:
-  variant: "s1"              # s1 或 s1plus；批次腳本可用 --system S1 / S1+ 覆寫
 coach:
   prompt_file: "system1/prompts/coach_v1.md"
   prompt_version: "coach-s1-v1"
-  plus_prompt_file: "system1/prompts/coach_v1plus.md"   # S1+ 使用（指南 v3 第 4.2 節）
-  plus_prompt_version: "coach-s1plus-v1"
   history_max_turns: 10      # 送進教練提示詞的最近對話輪數
 # ---------- System 2（架構書 v3 第 4 節） ----------
 system: "S1"                 # S1 或 S2：app 與批次腳本的預設；批次腳本用 --system 覆寫

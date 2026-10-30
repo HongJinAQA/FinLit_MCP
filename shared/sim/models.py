@@ -6,7 +6,7 @@ from pydantic import BaseModel
 
 InstrumentType = Literal["stock", "etf", "bond_etf", "cash", "index"]
 Side = Literal["buy", "sell"]
-SystemName = Literal["S1", "S1+", "S2"]
+SystemName = Literal["S1", "S2"]
 
 CASH_CODE = "CASH"
 

@@ -419,7 +419,7 @@ def build_report(systems: list[str], since: str | None = None, model: str | None
 def main(argv: list[str] | None = None) -> int:
     """命令列入口：產出 logs/kpi_compare.md 與 logs/kpi_compare.csv。"""
     parser = argparse.ArgumentParser(description="產出 S1／S2 的 KPI 比較表")
-    parser.add_argument("--systems", nargs="+", choices=["S1", "S1+", "S2"], default=["S1", "S2"])
+    parser.add_argument("--systems", nargs="+", choices=["S1", "S2"], default=["S1", "S2"])
     parser.add_argument("--since", help="只統計這一天（含）之後的紀錄，格式 YYYY-MM-DD")
     parser.add_argument("--model", help="只統計這個模型的紀錄")
     args = parser.parse_args(argv)

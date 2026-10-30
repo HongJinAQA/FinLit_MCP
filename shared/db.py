@@ -29,7 +29,7 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS turns (
   id                INTEGER PRIMARY KEY AUTOINCREMENT,
   created_at        TEXT    NOT NULL,                 -- ISO 8601，台北時區
-  system            TEXT    NOT NULL CHECK (system IN ('S1', 'S1+', 'S2')),  -- S1+ 是強化基準
+  system            TEXT    NOT NULL CHECK (system IN ('S1', 'S2')),
   session_id        TEXT    NOT NULL,
   user_id           TEXT    NOT NULL,
   turn_index        INTEGER NOT NULL,                 -- 同一 session 內從 1 開始
@@ -183,7 +183,7 @@ ATTEMPT_RESULTS = ("correct", "wrong", "partial", "skipped")
 class TurnRecord(BaseModel):
     """寫入 turns 的一輪紀錄；created_at 與 turn_index 由 log_turn() 自動產生。"""
 
-    system: Literal["S1", "S1+", "S2"]
+    system: Literal["S1", "S2"]
     session_id: str
     user_id: str
     question: str
@@ -206,7 +206,7 @@ class TurnRecord(BaseModel):
     eval_target: str | None = None
     # 以下為 System 2 欄位（架構書 v3 第 5.13 節）；S1 的呼叫不需提供
     audit_summary: AuditSummary | None = None
-    llm_calls: int | None = None        # 未提供時，S1／S1+ 存 1、S2 存 NULL
+    llm_calls: int | None = None        # 未提供時，S1 存 1、S2 存 NULL
     tool_calls: list[dict] = []         # [{ref, tool, status, source, latency_ms}]
     citations: list[Citation] = []
     guard_flags: list[str] = []
@@ -249,9 +249,8 @@ def _db_path() -> Path:
 def _upgrade(conn: sqlite3.Connection) -> None:
     """替舊版資料庫補上缺少的欄位；只新增欄位，不刪除或重建資料表。
 
-    注意：SQLite 無法以 ALTER TABLE 修改 CHECK。M10 之前建立的資料庫，turns.system 的 CHECK
-    只允許 'S1'、'S2'，這裡刻意不處理（不得重建資料表）；在這種資料庫寫入 system 為 'S1+' 的紀錄會發生
-    sqlite3.IntegrityError，coach_reply() 會把它記在 result.error。可用 turns_accepts_s1plus() 檢查。
+    SQLite 無法以 ALTER TABLE 修改 CHECK：曾短暫允許 'S1+' 的資料庫（S1+ 已刪除）不會重建，
+    turns.system 的實際值仍由 TurnRecord 限制為 S1 或 S2。
     """
     for table, columns in (
         ("turns", ADDED_TURN_COLUMNS),
@@ -263,18 +262,6 @@ def _upgrade(conn: sqlite3.Connection) -> None:
             if name not in existing:
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {column_type}")
     conn.commit()
-
-
-def _check_allows_s1plus(conn: sqlite3.Connection) -> bool:
-    """從 sqlite_master 的建表語法判斷 turns.system 的 CHECK 是否允許 'S1+'。"""
-    row = conn.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'turns'").fetchone()
-    return row is not None and "'S1+'" in row["sql"]
-
-
-def turns_accepts_s1plus() -> bool:
-    """回傳目前的資料庫能否寫入 system 為 'S1+' 的 turns；舊版資料庫（CHECK 只有 S1、S2）為 False。"""
-    with closing(_connect()) as conn:
-        return _check_allows_s1plus(conn)
 
 
 def _connect() -> sqlite3.Connection:

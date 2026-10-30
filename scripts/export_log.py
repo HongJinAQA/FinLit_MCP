@@ -3,7 +3,7 @@
 執行方式（專案根目錄）：
   .venv\\Scripts\\python.exe scripts/export_log.py           # 產出 logs/verification_log_v1.csv
   .venv\\Scripts\\python.exe scripts/export_log.py --usage   # 依 UTC 日期與系統印出呼叫次數、token 與預估 Neurons
-  加上 --system S1|S1+|S2 只匯出或統計該系統。
+  加上 --system S1|S2 只匯出或統計該系統。
 
 Verification Log 只收批次測試中成功的紀錄（test_case_id 有值、error 為 NULL），
 判定欄位取 judgments 最新一筆；輸出 UTF-8 BOM 的 CSV，Excel 開啟中文才不會亂碼。
@@ -137,7 +137,7 @@ def main() -> int:
     """命令列入口。"""
     parser = argparse.ArgumentParser(description="匯出 Verification Log 或統計每日用量")
     parser.add_argument("--usage", action="store_true", help="依 UTC 日期與系統印出用量統計")
-    parser.add_argument("--system", choices=["S1", "S1+", "S2"], help="只匯出或統計這個系統")
+    parser.add_argument("--system", choices=["S1", "S2"], help="只匯出或統計這個系統")
     args = parser.parse_args()
 
     try:
