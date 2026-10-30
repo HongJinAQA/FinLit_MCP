@@ -2,7 +2,7 @@
 
 協助台灣大學生學習「第一次投資」的聊天助教。System 1 是快速原型：用 Cloudflare Workers AI 的免費額度回答問題，搭配知識庫檢索（naive RAG）與證交所、央行的市場資料，每一輪問答都記錄在 SQLite，作為之後 System 2 的比較基準。
 
-完整規格見 [docs/architecture_s1.md](docs/architecture_s1.md)，開發規則見 [CLAUDE.md](CLAUDE.md)。
+完整規格見 [docs/architecture_s1.md](docs/architecture_s1.md)（System 1 與共用元件）與 [docs/architecture_s2.md](docs/architecture_s2.md)（System 2），開發規則見 [CLAUDE.md](CLAUDE.md)。
 
 ## 需要準備
 
