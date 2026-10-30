@@ -10,6 +10,7 @@
 
 import functools
 import inspect
+import logging
 import os
 import sys
 from collections.abc import Callable
@@ -132,6 +133,33 @@ def as_mcp_tool(fn: ToolFn) -> Callable[..., dict]:
     tool.__annotations__ = {**getattr(fn, "__annotations__", {}), "return": dict}
     del tool.__wrapped__  # type: ignore[attr-defined]
     return tool
+
+
+def resource_json(result: ToolResult) -> str:
+    """Resource 的內容：ToolResult 的 JSON 字串（與工具回傳相同的欄位，附 source、retrieved_at、data_date）。"""
+    return result.model_dump_json()
+
+
+NO_THINK = "/no_think"
+
+
+def with_task(template: str, task: str) -> str:
+    """Prompt 的內容：提示詞範本原文加上本次任務；範本結尾的 /no_think 移到最後（範本的規則文字不變）。"""
+    body = template.rstrip()
+    tail = ""
+    if body.endswith(NO_THINK):
+        body, tail = body[: -len(NO_THINK)].rstrip(), f"\n\n{NO_THINK}"
+    return f"{body}\n\n{task.strip()}{tail}\n"
+
+
+def render_prompt(build: Callable[..., str], **kwargs: Any) -> str:
+    """執行 Prompt 的內容函式；ValueError 轉成 fastmcp 的 PromptError（訊息為「BAD_ARGS: 說明」，只記 DEBUG 紀錄）。"""
+    from fastmcp.exceptions import PromptError
+
+    try:
+        return build(**kwargs)
+    except ValueError as exc:
+        raise PromptError(f"BAD_ARGS: {exc}", log_level=logging.DEBUG) from exc
 
 
 def register_tools(mcp: Any, tools: list[ToolFn]) -> None:

@@ -123,6 +123,29 @@ def test_learner_over_stdio_uses_temp_db(caller: StdioCaller) -> None:
     assert _same(caller.call("get_profile", {}, bound), finlit_learner.get_profile("stdio-user"))
 
 
+def test_resource_and_prompt_over_stdio(caller: StdioCaller) -> None:
+    """Resources 與 Prompts 經 stdio：讀 sim://rules/costs 與 market://quote、取得 coach_review；錯誤不丟例外也不中斷連線。"""
+    listing = caller.list_resources()
+    assert listing.errors == []
+    assert {"kb://index", "sim://rules/costs", "learner://fields", "market://quote/{code}"} <= {
+        i.uri for i in listing.items}
+
+    costs = caller.read_resource("sim://rules/costs")
+    assert costs.error is None and costs.server == "finlit-sim"
+    assert costs.data["data"]["fee_min"] == load_config().simulation.fee_min
+    quote = caller.read_resource("market://quote/2330")
+    assert quote.data["status"] == "snapshot"
+    assert quote.data["data"] == finlit_market.get_quote("2330").data
+    assert caller.read_resource("sim://nothing").error.startswith("NOT_FOUND")
+
+    rendered = caller.get_prompt("coach_review", {"round_no": 4})
+    assert rendered.error is None and rendered.server == "finlit-sim"
+    assert "第 4 個月" in rendered.messages[0]["text"] and "coach_review v1" in rendered.messages[0]["text"]
+    assert caller.get_prompt("coach_review", {"round_no": 0}).error.startswith("BAD_ARGS")
+    # 協定錯誤之後同一個連線仍可呼叫工具
+    assert caller.call("recovery_gain", {"drawdown": -0.5}, {}).data["gain"] == pytest.approx(1.0)
+
+
 def test_unknown_tool(caller: StdioCaller) -> None:
     """未知工具回傳 UNKNOWN_TOOL，不丟例外。"""
     assert caller.call("execute_trades", {}, {}).error.startswith("UNKNOWN_TOOL")

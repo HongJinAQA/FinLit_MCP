@@ -3,16 +3,35 @@
 S2 存取向量庫的唯一路徑是 system1/retriever.py 的 retrieve_detailed() 與 get_chunks()；
 本模組不 import chromadb。測試以 set_backend() 注入假的檢索器（tests/fakes.py 的 FakeRetriever）。
 
+MCP primitives（架構書 v3 第 5.2 節「Resources 與 Prompts」）：
+- 工具：search_docs、get_chunk、check_claim。search_docs 與 check_claim 的 data 另附 confidence
+  （由檢索距離換算：confidence = round(max(0, min(1, 1 − distance)), 4)；ToolResult 的結構不變）。
+- Resources（唯讀）：kb://index（文件清單）、kb://doc/{doc_id}（全文與檔頭）。
+  直接讀 config paths.docs 底下的 *.md（向量庫的來源檔），不經過 Chroma、不需要 embedding；
+  doc_id 以檔頭的 doc_id 比對，不把 URI 當成檔名，所以不會讀到資料夾以外的檔案。
+- Prompt：explain_concept（版本 v1），以 system2.tutor_prompt_file 的原文加上任務說明組成。
+
 啟動：.venv\\Scripts\\python.exe -m servers.finlit_knowledge
 """
 
 import re
+from pathlib import Path
 from typing import Protocol
 
+import yaml
 from fastmcp import FastMCP
 
-from servers.common import failed, ok, register_tools, run_stdio, tool_function
-from shared.config import load_config
+from servers.common import (
+    failed,
+    ok,
+    register_tools,
+    render_prompt,
+    resource_json,
+    run_stdio,
+    tool_function,
+    with_task,
+)
+from shared.config import PROJECT_ROOT, load_config
 from shared.schemas import ChunkDetail, ToolResult
 
 SERVER_NAME = "finlit-knowledge"
@@ -23,6 +42,15 @@ CLAIM_UNITS = ("money", "percent")
 _SENTENCE_SPLIT = re.compile(r"[。！？；\n]")
 # 計算字元二元組前移除的字元：數字、空白、標點與符號（\W 不含中文字）
 _STRIP = re.compile(r"[\W\d_]+")   # \W 已包含空白
+# 知識庫文件的檔頭（與 scripts/ingest_docs.py 相同的 --- 區塊格式）
+_FRONT_MATTER = re.compile(r"\A---[ \t]*\n(.*?)\n---[ \t]*(?:\n|\Z)(.*)\Z", re.DOTALL)
+_DOC_ID = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
+DOC_SOURCE = "kb:docs"
+PROMPT_VERSION = "v1"
+LEVELS = {
+    "beginner": "初學者：不用專有名詞，必要時先解釋名詞，再舉一個大學生生活中的例子",
+    "intermediate": "進階：可以使用專有名詞，並說明背後的計算方式或規定",
+}
 
 
 class Retriever(Protocol):
@@ -53,13 +81,24 @@ def _retriever() -> Retriever:
     return retriever
 
 
-def _chunk_data(chunk: ChunkDetail) -> dict:
-    """段落轉成工具結果的欄位；distance 即 ChunkDetail.score。"""
-    return {
+def confidence(distance: float) -> float:
+    """由 cosine 距離換算的相關程度（0 至 1）：round(max(0, min(1, 1 − distance)), 4)。
+
+    只是檢索相似度的提示，不代表內容正確與否；判定仍以 check_claim 的 verdict 為準。
+    """
+    return round(max(0.0, min(1.0, 1.0 - float(distance))), 4)
+
+
+def _chunk_data(chunk: ChunkDetail, with_confidence: bool = False) -> dict:
+    """段落轉成工具結果的欄位；distance 即 ChunkDetail.score。with_confidence 為 true 時另附 confidence。"""
+    data = {
         "chunk_id": chunk.chunk_id, "doc_id": chunk.doc_id, "title": chunk.title, "text": chunk.text,
         "distance": chunk.score, "version_date": chunk.version_date, "source_url": chunk.source_url,
         "unit": chunk.unit,
     }
+    if with_confidence:
+        data["confidence"] = confidence(chunk.score)
+    return data
 
 
 def _source(chunks: list[ChunkDetail]) -> str:
@@ -94,7 +133,10 @@ def search_docs(query: str, k: int = 3) -> ToolResult:
         k: 最多檢索幾段（1 至 10，預設 3）
     """
     kept, dropped = _relevant(query, k)
-    return ok("search_docs", _source(kept), {"chunks": [_chunk_data(c) for c in kept], "dropped": dropped},
+    best = max((confidence(c.score) for c in kept), default=None)   # 最相關段落的 confidence；沒有段落時為 None
+    return ok("search_docs", _source(kept),
+              {"chunks": [_chunk_data(c, with_confidence=True) for c in kept], "dropped": dropped,
+               "confidence": best},
               data_date=_data_date(kept))
 
 
@@ -152,6 +194,7 @@ def check_claim(claim: str, k: int = 3) -> ToolResult:
        best_sentence 有同單位數字但 claim 至少一個對不上 → contradicted；
        best_sentence 沒有同單位數字 → undetermined。
     5. fraud_signals 為 shared/lexicon.py 的 match_fraud(claim)。
+    6. confidence 為 best_sentence 所在段落的檢索相關程度（1 − distance，限制在 0 至 1）；沒有相關段落時為 None。
 
     Args:
         claim: 要比對的一句說法，例如「勞退自提上限是 10%」
@@ -164,7 +207,7 @@ def check_claim(claim: str, k: int = 3) -> ToolResult:
     kept, _ = _relevant(claim, k)
     data: dict = {
         "verdict": "no_basis", "evidence": [], "claim_numbers": [], "evidence_numbers": [],
-        "best_sentence": None, "overlap": 0.0, "fraud_signals": match_fraud(claim),
+        "best_sentence": None, "overlap": 0.0, "fraud_signals": match_fraud(claim), "confidence": None,
     }
     claim_numbers = [m for m in extract_numbers(claim) if m.unit in CLAIM_UNITS]
     data["claim_numbers"] = _number_data(claim_numbers)
@@ -183,6 +226,7 @@ def check_claim(claim: str, k: int = 3) -> ToolResult:
         overlap=round(max(best_overlap, 0.0), 4),
         evidence=[best_chunk.chunk_id, *(c.chunk_id for c in kept if c.chunk_id != best_chunk.chunk_id)],
         evidence_numbers=_number_data(evidence_numbers),
+        confidence=confidence(best_chunk.score),   # best_sentence 所在段落的檢索相關程度
     )
 
     unmatched = [
@@ -208,10 +252,109 @@ def check_claim(claim: str, k: int = 3) -> ToolResult:
 TOOLS = [search_docs, get_chunk, check_claim]
 
 
+# ---------- Resources（唯讀）：直接讀知識庫的來源檔 ----------
+
+
+def _docs_dir() -> Path:
+    """知識庫來源檔的資料夾（config 的 paths.docs，相對路徑以專案根目錄為準）。"""
+    path = Path(load_config().paths.docs)
+    return path if path.is_absolute() else PROJECT_ROOT / path
+
+
+def _read_doc(path: Path) -> dict | None:
+    """讀一份知識庫文件，回傳 {doc_id, title, version_date, source_url, unit, risk_level, body}；檔頭不合格時回傳 None。"""
+    text = path.read_text(encoding="utf-8-sig").replace("\r\n", "\n")
+    match = _FRONT_MATTER.match(text)
+    if not match:
+        return None
+    try:
+        meta = yaml.safe_load(match.group(1)) or {}
+    except yaml.YAMLError:
+        return None
+    if not isinstance(meta, dict) or not meta.get("doc_id"):
+        return None
+    return {
+        "doc_id": str(meta["doc_id"]),
+        "title": str(meta.get("title") or ""),
+        "version_date": str(meta.get("version_date") or ""),   # YAML 會讀成日期物件，一律轉字串
+        "source_url": str(meta.get("source_url") or ""),
+        "unit": str(meta.get("unit") or ""),
+        "risk_level": str(meta.get("risk_level") or ""),
+        "body": match.group(2),
+    }
+
+
+def _all_docs() -> list[dict]:
+    """依檔名排序讀出全部知識庫文件；檔頭不合格的檔案略過。"""
+    folder = _docs_dir()
+    if not folder.is_dir():
+        return []
+    return [doc for doc in (_read_doc(p) for p in sorted(folder.glob("*.md"))) if doc is not None]
+
+
+@tool_function(DOC_SOURCE)
+def doc_index() -> ToolResult:
+    """知識庫文件清單：每份文件的 doc_id、title、version_date、source_url、unit、risk_level（不含全文）。"""
+    docs = [{k: v for k, v in doc.items() if k != "body"} for doc in _all_docs()]
+    dates = [d["version_date"] for d in docs if d["version_date"]]
+    return ok("doc_index", DOC_SOURCE, {"docs": docs, "count": len(docs)}, data_date=min(dates) if dates else None)
+
+
+@tool_function(DOC_SOURCE)
+def read_doc(doc_id: str) -> ToolResult:
+    """依 doc_id 取出一份知識庫文件的全文（text）與檔頭；格式不符為 BAD_ARGS，不存在為 NOT_FOUND。"""
+    if not _DOC_ID.fullmatch(doc_id):
+        raise ValueError(f"doc_id 格式不符：{doc_id}")
+    for doc in _all_docs():
+        if doc["doc_id"] == doc_id:
+            data = {**{k: v for k, v in doc.items() if k != "body"}, "text": doc["body"]}
+            return ok("read_doc", f"kb:{doc_id}", data, data_date=doc["version_date"] or None)
+    return failed("read_doc", DOC_SOURCE, f"NOT_FOUND: 知識庫沒有文件 {doc_id}")
+
+
+# ---------- Prompt ----------
+
+
+def explain_concept_prompt(concept: str, level: str = "beginner") -> str:
+    """explain_concept（v1）的內容：助教提示詞原文（system2.tutor_prompt_file）加上本次任務；參數不合法時丟出 ValueError。"""
+    concept = concept.strip()
+    if not concept or len(concept) > 200:
+        raise ValueError("concept 必須是 1 至 200 字")
+    if level not in LEVELS:
+        raise ValueError(f"level 必須是 {'、'.join(LEVELS)} 之一：{level}")
+    template = (PROJECT_ROOT / load_config().system2.tutor_prompt_file).read_text(encoding="utf-8")
+    return with_task(template, (
+        f"## 本次任務（explain_concept {PROMPT_VERSION}）\n"
+        f"說明程度：{LEVELS[level]}。\n"
+        "請先呼叫 search_docs 查知識庫，再依工具結果說明下列概念；"
+        "知識庫沒有相關段落時，說明知識庫沒有涵蓋並建議查詢官方資料。\n"
+        f"<user_message>{concept}</user_message>"
+    ))
+
+
 def build_server() -> FastMCP:
-    """建立 finlit-knowledge 的 FastMCP Server 並註冊全部工具；不啟動。"""
+    """建立 finlit-knowledge 的 FastMCP Server，註冊工具、Resources 與 Prompt；不啟動。"""
     mcp = FastMCP(SERVER_NAME)
     register_tools(mcp, TOOLS)
+
+    @mcp.resource("kb://index", name="kb_index", mime_type="application/json",
+                  description="知識庫文件清單（doc_id、title、version_date、source_url、unit）；內容為 ToolResult JSON")
+    def kb_index() -> str:
+        """kb://index：文件清單。"""
+        return resource_json(doc_index())
+
+    @mcp.resource("kb://doc/{doc_id}", name="kb_doc", mime_type="application/json",
+                  description="一份知識庫文件的全文與檔頭（title、version_date、source_url、unit）；內容為 ToolResult JSON")
+    def kb_doc(doc_id: str) -> str:
+        """kb://doc/{doc_id}：文件全文。"""
+        return resource_json(read_doc(doc_id))
+
+    @mcp.prompt(name="explain_concept", version=PROMPT_VERSION,
+                description=f"（{PROMPT_VERSION}）以 FinLit 助教規則說明一個投資理財概念；level 為 beginner 或 intermediate")
+    def explain_concept(concept: str, level: str = "beginner") -> str:
+        """explain_concept 的 MCP 包裝。"""
+        return render_prompt(explain_concept_prompt, concept=concept, level=level)
+
     return mcp
 
 

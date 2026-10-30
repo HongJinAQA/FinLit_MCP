@@ -12,12 +12,18 @@
 
 call() 永遠不丟例外：未知工具為 UNKNOWN_TOOL，參數驗證失敗為 BAD_ARGS，逾時為 MCP_TIMEOUT，
 子行程結束或協定錯誤為 MCP_ERROR；逾時或連線中斷後，下一次呼叫會重新啟動該 Server。
+
+Resources 與 Prompts（PrimitiveCaller，兩種實作都有；Coordinator 目前不使用）：
+list_resources()、read_resource(uri)、list_prompts()、get_prompt(name, args) 也永遠不丟例外，
+錯誤放在回傳物件的 error／errors（代碼：UNKNOWN_RESOURCE、UNKNOWN_PROMPT、NOT_FOUND、BAD_ARGS、
+MCP_TIMEOUT、MCP_ERROR）。read_resource 依 URI 的 scheme（RESOURCE_SCHEMES）決定 Server。
 """
 
 import asyncio
 import atexit
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -27,6 +33,8 @@ from dataclasses import dataclass, field
 from importlib import import_module
 from pathlib import Path
 from typing import Any, Literal, Protocol
+
+from pydantic import BaseModel
 
 from servers.common import BOUND_PARAMS, COORDINATOR_ONLY, failed
 from shared.config import PROJECT_ROOT, load_config
@@ -41,6 +49,13 @@ SERVER_MODULES: dict[str, str] = {
 }
 ALL_SERVERS = list(SERVER_MODULES)
 CLIENT_SOURCE = "mcp"
+# Resource URI 的 scheme → Server（架構書 v3 第 5.2 節「Resources 與 Prompts」）
+RESOURCE_SCHEMES: dict[str, str] = {
+    "kb": "finlit-knowledge",
+    "market": "finlit-market",
+    "sim": "finlit-sim",
+    "learner": "finlit-learner",
+}
 
 CallerRole = Literal["coordinator", "agent", "audit"]
 
@@ -63,6 +78,81 @@ class ToolCaller(Protocol):
 
     def close(self) -> None:
         """釋放資源（stdio 為關閉子行程）。"""
+
+
+class ResourceInfo(BaseModel):
+    """一個 Resource 或 Resource 範本（template 為 true 時 uri 含 {參數}）。"""
+
+    server: str
+    uri: str
+    name: str
+    description: str = ""
+    mime_type: str | None = None
+    template: bool = False
+
+
+class ResourceListing(BaseModel):
+    """list_resources() 的結果；errors 為無法列出的 Server（「Server: 代碼: 說明」）。"""
+
+    items: list[ResourceInfo] = []
+    errors: list[str] = []
+
+
+class ResourceRead(BaseModel):
+    """read_resource() 的結果；成功時 error 為 None，JSON 內容另外解析到 data。"""
+
+    uri: str
+    server: str | None = None
+    mime_type: str | None = None
+    text: str | None = None
+    data: Any = None
+    error: str | None = None
+
+
+class PromptInfo(BaseModel):
+    """一個 Prompt 的定義；version 取自 fastmcp 的 meta（例如 v1）。"""
+
+    server: str
+    name: str
+    description: str = ""
+    version: str | None = None
+    arguments: list[dict] = []
+
+
+class PromptListing(BaseModel):
+    """list_prompts() 的結果；errors 為無法列出的 Server。"""
+
+    items: list[PromptInfo] = []
+    errors: list[str] = []
+
+
+class PromptRendered(BaseModel):
+    """get_prompt() 的結果：messages 為 [{role, text}]；失敗時 error 有值、messages 為空。"""
+
+    name: str
+    server: str | None = None
+    description: str = ""
+    messages: list[dict] = []
+    error: str | None = None
+
+
+class PrimitiveCaller(ToolCaller, Protocol):
+    """在 ToolCaller 之外另提供 Resources 與 Prompts 的介面（選用；Coordinator 只依賴 ToolCaller）。
+
+    四個方法都永遠不丟例外，錯誤放在回傳物件中。
+    """
+
+    def list_resources(self) -> ResourceListing:
+        """列出全部 Server 的 Resources 與 Resource 範本。"""
+
+    def read_resource(self, uri: str) -> ResourceRead:
+        """讀一個 Resource；依 URI 的 scheme 決定 Server。"""
+
+    def list_prompts(self) -> PromptListing:
+        """列出全部 Server 的 Prompts。"""
+
+    def get_prompt(self, name: str, args: dict | None = None) -> PromptRendered:
+        """取得一個 Prompt 的內容。"""
 
 
 # ---------- 兩種實作共用 ----------
@@ -138,39 +228,192 @@ def call_record(
 # ---------- InProcessCaller ----------
 
 
-def _list_tools_in_memory(server: Any) -> list[Any]:
-    """以 fastmcp 的 in-memory Client 列出 Server 的工具定義（與 stdio 版看到的定義完全相同）。
+ClientRunner = Callable[[Any], Any]   # 收到已連線的 fastmcp Client，回傳 coroutine
+
+
+def _run_in_memory(server: Any, runner: ClientRunner) -> Any:
+    """以 fastmcp 的 in-memory Client 連上 Server 並執行 runner(client)；runner 的例外原樣丟出。
 
     在獨立執行緒中執行 asyncio.run()，呼叫端已有事件迴圈（例如 Streamlit、pytest-asyncio）時也能使用。
     """
     from fastmcp import Client
 
-    async def listed() -> list[Any]:
-        """連線並列出工具。"""
+    async def connected() -> Any:
+        """連線並執行。"""
         async with Client(server) as client:
-            return await client.list_tools()
+            return await runner(client)
 
     box: dict[str, Any] = {}
 
     def run() -> None:
         """在新的事件迴圈中執行。"""
         try:
-            box["tools"] = asyncio.run(listed())
+            box["result"] = asyncio.run(connected())
         except BaseException as exc:  # noqa: BLE001 — 交回呼叫端的執行緒再丟出
             box["error"] = exc
 
-    thread = threading.Thread(target=run, name="finlit-mcp-list-tools")
+    thread = threading.Thread(target=run, name="finlit-mcp-in-memory")
     thread.start()
     thread.join()
     if "error" in box:
-        raise MCPStartError(f"無法列出工具：{box['error']}") from box["error"]
-    return box["tools"]
+        raise box["error"]
+    return box["result"]
 
 
-class InProcessCaller:
+def _list_tools_in_memory(server: Any) -> list[Any]:
+    """以 fastmcp 的 in-memory Client 列出 Server 的工具定義（與 stdio 版看到的定義完全相同）。"""
+    try:
+        return _run_in_memory(server, lambda client: client.list_tools())
+    except BaseException as exc:  # noqa: BLE001
+        raise MCPStartError(f"無法列出工具：{exc}") from exc
+
+
+# ---------- Resources 與 Prompts（兩種實作共用） ----------
+
+
+class _OpError(Exception):
+    """StdioCaller 內部的請求錯誤；code 為錯誤代碼（MCP_TIMEOUT、MCP_ERROR）。"""
+
+    def __init__(self, code: str, message: str) -> None:
+        """記下錯誤代碼與說明。"""
+        super().__init__(message)
+        self.code = code
+
+
+def _error_text(exc: BaseException) -> str:
+    """把請求的例外轉成「代碼: 說明」：找不到為 NOT_FOUND，Prompt 參數或內容錯誤為 BAD_ARGS，其他為 MCP_ERROR。"""
+    if isinstance(exc, _OpError):
+        return f"{exc.code}: {exc}"
+    message = str(exc).splitlines()[0] if str(exc) else type(exc).__name__
+    if re.match(r"^[A-Z_]+: ", message):   # Server 已附上代碼（例如 Prompt 的 BAD_ARGS）
+        return message
+    lowered = message.lower()
+    if isinstance(exc, TimeoutError) or "timed out" in lowered:
+        return f"MCP_TIMEOUT: {message}"
+    if "not found" in lowered or "unknown prompt" in lowered or "unknown resource" in lowered:
+        return f"NOT_FOUND: {message}"
+    if "error rendering prompt" in lowered or "missing required" in lowered or "validation" in lowered:
+        return f"BAD_ARGS: {message}"
+    return f"MCP_ERROR: {type(exc).__name__}: {message}"
+
+
+def _text_of(content: Any) -> str:
+    """Prompt 訊息或 Resource 內容的文字；非文字內容回傳空字串。"""
+    text = getattr(content, "text", None)
+    return text if isinstance(text, str) else ""
+
+
+def _parse_read(uri: str, server: str, contents: list[Any]) -> ResourceRead:
+    """把 read_resource 的內容轉成 ResourceRead；取第一個內容，JSON 內容另外解析到 data。"""
+    if not contents:
+        return ResourceRead(uri=uri, server=server, error="MCP_ERROR: Resource 沒有內容")
+    first = contents[0]
+    text = getattr(first, "text", None)
+    mime = getattr(first, "mime_type", None)
+    if not isinstance(text, str):
+        return ResourceRead(uri=uri, server=server, mime_type=mime, error="MCP_ERROR: 不支援二進位內容")
+    data = None
+    if mime == "application/json":
+        try:
+            data = json.loads(text)
+        except ValueError:
+            data = None
+    return ResourceRead(uri=uri, server=server, mime_type=mime, text=text, data=data)
+
+
+def _prompt_version(prompt: Any) -> str | None:
+    """從 Prompt 的 meta 取出 fastmcp 的版本（例如 v1）。"""
+    meta = getattr(prompt, "meta", None) or {}
+    version = (meta.get("fastmcp") or {}).get("version") if isinstance(meta, dict) else None
+    return None if version is None else str(version)
+
+
+class _PrimitivesMixin:
+    """Resources 與 Prompts 的共用實作；子類別提供 _primitive_servers() 與 _with_client(server, runner)。"""
+
+    _prompt_servers: dict[str, str]
+
+    def _primitive_servers(self) -> list[str]:
+        """這個 Caller 連到的 Server 名稱。"""
+        raise NotImplementedError
+
+    def _with_client(self, server: str, runner: ClientRunner) -> Any:
+        """對指定 Server 執行 runner(client)；失敗時丟出例外（由呼叫端轉成錯誤資訊）。"""
+        raise NotImplementedError
+
+    def list_resources(self) -> ResourceListing:
+        """列出全部 Server 的 Resources 與 Resource 範本；永遠不丟例外。"""
+        listing = ResourceListing()
+        for server in self._primitive_servers():
+            try:
+                resources = self._with_client(server, lambda client: client.list_resources())
+                templates = self._with_client(server, lambda client: client.list_resource_templates())
+            except Exception as exc:  # noqa: BLE001
+                listing.errors.append(f"{server}: {_error_text(exc)}")
+                continue
+            for r in resources:
+                listing.items.append(ResourceInfo(server=server, uri=str(r.uri), name=r.name,
+                                                  description=r.description or "", mime_type=r.mime_type))
+            for t in templates:
+                listing.items.append(ResourceInfo(server=server, uri=t.uri_template, name=t.name,
+                                                  description=t.description or "", mime_type=t.mime_type,
+                                                  template=True))
+        return listing
+
+    def read_resource(self, uri: str) -> ResourceRead:
+        """讀一個 Resource（依 scheme 決定 Server）；永遠不丟例外。"""
+        scheme = uri.split("://", 1)[0] if isinstance(uri, str) and "://" in uri else ""
+        server = RESOURCE_SCHEMES.get(scheme)
+        if server is None or server not in self._primitive_servers():
+            return ResourceRead(uri=str(uri), error=f"UNKNOWN_RESOURCE: 沒有處理 {scheme or '（無 scheme）'}:// 的 Server")
+        try:
+            contents = self._with_client(server, lambda client: client.read_resource(uri))
+        except Exception as exc:  # noqa: BLE001
+            return ResourceRead(uri=uri, server=server, error=_error_text(exc))
+        return _parse_read(uri, server, contents)
+
+    def list_prompts(self) -> PromptListing:
+        """列出全部 Server 的 Prompts，並記下「Prompt 名稱 → Server」；永遠不丟例外。"""
+        listing = PromptListing()
+        for server in self._primitive_servers():
+            try:
+                prompts = self._with_client(server, lambda client: client.list_prompts())
+            except Exception as exc:  # noqa: BLE001
+                listing.errors.append(f"{server}: {_error_text(exc)}")
+                continue
+            for prompt in prompts:
+                self._prompt_servers[prompt.name] = server
+                listing.items.append(PromptInfo(
+                    server=server, name=prompt.name, description=prompt.description or "",
+                    version=_prompt_version(prompt),
+                    arguments=[{"name": a.name, "required": bool(a.required), "description": a.description or ""}
+                               for a in prompt.arguments or []],
+                ))
+        return listing
+
+    def get_prompt(self, name: str, args: dict | None = None) -> PromptRendered:
+        """取得一個 Prompt 的內容（第一次使用時先列出 Prompts 找到所屬的 Server）；永遠不丟例外。"""
+        if name not in self._prompt_servers:
+            self.list_prompts()
+        server = self._prompt_servers.get(name)
+        if server is None:
+            return PromptRendered(name=name, error=f"UNKNOWN_PROMPT: 沒有 Prompt {name}")
+        arguments = dict(args or {}) if isinstance(args, dict) else {}
+        try:
+            result = self._with_client(server, lambda client: client.get_prompt(name, arguments))
+        except Exception as exc:  # noqa: BLE001
+            return PromptRendered(name=name, server=server, error=_error_text(exc))
+        return PromptRendered(
+            name=name, server=server, description=result.description or "",
+            messages=[{"role": m.role, "text": _text_of(m.content)} for m in result.messages],
+        )
+
+
+class InProcessCaller(_PrimitivesMixin):
     """直接呼叫 servers/*.py 的普通函式，不啟動子行程；單元測試與 transport 為 inprocess 時使用。
 
-    工具定義由各模組的 build_server() 經 in-memory Client 列出，與 stdio 版 Server 提供的定義相同。
+    工具定義由各模組的 build_server() 經 in-memory Client 列出，與 stdio 版 Server 提供的定義相同；
+    Resources 與 Prompts 也經 in-memory Client 存取同一個 FastMCP 物件。
     """
 
     def __init__(self, servers: list[str] | None = None) -> None:
@@ -178,12 +421,15 @@ class InProcessCaller:
         self._functions: dict[str, Callable[..., ToolResult]] = {}
         self._accepted: dict[str, set[str]] = {}
         self._schemas: dict[str, dict] = {}
+        self._built: dict[str, Any] = {}
+        self._prompt_servers: dict[str, str] = {}
         names_by_server: dict[str, list[str]] = {}
         for server in servers or ALL_SERVERS:
             module = import_module(SERVER_MODULES[server])
             names_by_server[server] = [fn.__name__ for fn in module.TOOLS]
             self._functions.update({fn.__name__: fn for fn in module.TOOLS})
-            for tool in _list_tools_in_memory(module.build_server()):
+            self._built[server] = module.build_server()
+            for tool in _list_tools_in_memory(self._built[server]):
                 schema = tool.input_schema or {}
                 self._schemas[tool.name] = to_openai_tool(tool.name, tool.description, schema)
                 self._accepted[tool.name] = set(schema.get("properties", {}))
@@ -210,6 +456,14 @@ class InProcessCaller:
     def openai_tools(self, names: list[str]) -> list[dict]:
         """回傳指定工具的 OpenAI 定義（已移除綁定參數）。"""
         return _openai_tools(names, self._schemas)
+
+    def _primitive_servers(self) -> list[str]:
+        """已載入的 Server 名稱。"""
+        return list(self._built)
+
+    def _with_client(self, server: str, runner: ClientRunner) -> Any:
+        """以 in-memory Client 對該 Server 執行 runner。"""
+        return _run_in_memory(self._built[server], runner)
 
     def close(self) -> None:
         """沒有需要釋放的資源。"""
@@ -249,11 +503,13 @@ class _Session:
     alive: bool = False
 
 
-class StdioCaller:
+class StdioCaller(_PrimitivesMixin):
     """以 stdio 啟動 Server 子行程，並在背景執行緒的 asyncio 迴圈中維持 fastmcp Client 連線。
 
     每個 Server 一個常駐的 worker task：在同一個 task 內 `async with Client(...)`，依序處理佇列中的請求
-    （anyio 的 cancel scope 必須在同一個 task 進出）。
+    （anyio 的 cancel scope 必須在同一個 task 進出）。佇列中的請求為 (runner, future, fatal)：
+    工具呼叫的任何例外都結束連線（下一次重新啟動）；Resources／Prompts 的協定錯誤（MCPError，例如找不到）
+    只回報給呼叫端，不結束連線。
     """
 
     def __init__(
@@ -279,6 +535,7 @@ class StdioCaller:
         self.env.setdefault("FASTMCP_LOG_LEVEL", "WARNING")   # Server 的 INFO 紀錄不寫進 stderr
         self._names = list(servers or ALL_SERVERS)
         self._sessions = {name: _Session(name) for name in self._names}
+        self._prompt_servers: dict[str, str] = {}
         self._lock = threading.Lock()
         self._closed = False
         self._loop = asyncio.new_event_loop()
@@ -316,8 +573,9 @@ class StdioCaller:
         )
 
     async def _serve(self, session: _Session, ready: asyncio.Future) -> None:
-        """worker：連線、列出工具，之後依序處理佇列中的 (tool, args, future)；連線中斷就結束。"""
+        """worker：連線、列出工具，之後依序處理佇列中的 (runner, future, fatal)；連線中斷就結束。"""
         from fastmcp import Client
+        from mcp.shared.exceptions import MCPError
 
         queue: asyncio.Queue = asyncio.Queue()
         session.queue = queue
@@ -332,14 +590,15 @@ class StdioCaller:
                     job = await queue.get()
                     if job is None:
                         return
-                    tool, args, future = job
+                    runner, future, fatal = job
                     try:
-                        result = await client.call_tool(tool, args, raise_on_error=False,
-                                                        timeout=self.call_timeout_s)
-                    except Exception as exc:  # 連線中斷或協定錯誤：回報後結束這個 worker
+                        result = await runner(client)
+                    except Exception as exc:  # 回報給呼叫端；工具呼叫或連線錯誤時結束這個 worker
                         if not future.done():
                             future.set_exception(exc)
-                        raise
+                        if fatal or not isinstance(exc, MCPError):
+                            raise
+                        continue
                     if not future.done():
                         future.set_result(result)
         except BaseException as exc:  # noqa: BLE001 — 包含取消；記錄後讓 worker 結束
@@ -351,8 +610,8 @@ class StdioCaller:
             session.alive = False
             while not queue.empty():
                 job = queue.get_nowait()
-                if job is not None and not job[2].done():
-                    job[2].set_exception(ConnectionError(f"{session.name} 已結束"))
+                if job is not None and not job[1].done():
+                    job[1].set_exception(ConnectionError(f"{session.name} 已結束"))
 
     async def _launch(self, session: _Session) -> None:
         """在背景迴圈中建立 worker task 並等待它完成連線（start_timeout_s）。"""
@@ -365,11 +624,20 @@ class StdioCaller:
             raise MCPStartError(f"{session.name} 啟動逾時（{self.start_timeout_s} 秒）") from exc
 
     async def _submit(self, session: _Session, tool: str, args: dict) -> Any:
-        """把請求放進 worker 的佇列並等待結果。"""
+        """把工具呼叫放進 worker 的佇列並等待結果（任何例外都會結束連線）。"""
+
+        def runner(client: Any) -> Any:
+            """呼叫工具。"""
+            return client.call_tool(tool, args, raise_on_error=False, timeout=self.call_timeout_s)
+
+        return await self._enqueue(session, runner, fatal=True)
+
+    async def _enqueue(self, session: _Session, runner: ClientRunner, fatal: bool) -> Any:
+        """把 (runner, future, fatal) 放進 worker 的佇列並等待結果。"""
         if not session.alive or session.queue is None:
             raise ConnectionError(f"{session.name} 未連線")
         future: asyncio.Future = self._loop.create_future()
-        await session.queue.put((tool, args, future))
+        await session.queue.put((runner, future, fatal))
         return await future
 
     async def _stop(self, session: _Session) -> None:
@@ -454,6 +722,39 @@ class StdioCaller:
             self._kill(session)
             return failed(tool, CLIENT_SOURCE, f"MCP_TIMEOUT: {tool} 超過 {self.call_timeout_s} 秒")
         return parsed
+
+    def _primitive_servers(self) -> list[str]:
+        """已啟動的 Server 名稱。"""
+        return list(self._names)
+
+    def _with_client(self, server: str, runner: ClientRunner) -> Any:
+        """在該 Server 的連線上執行 runner（Resources／Prompts 用）；Server 已結束時先重新啟動一次。
+
+        協定錯誤（MCPError）原樣丟出且不結束連線；逾時為 MCP_TIMEOUT、連線錯誤為 MCP_ERROR（都會結束連線）。
+        """
+        from mcp.shared.exceptions import MCPError
+
+        if self._closed:
+            raise _OpError("MCP_ERROR", "MCP Client 已關閉")
+        session = self._sessions[server]
+        with self._lock:
+            if not session.alive:
+                try:
+                    self._start(server)
+                except Exception as exc:  # noqa: BLE001
+                    raise _OpError("MCP_ERROR", f"{server} 重新啟動失敗：{exc}") from exc
+            future = asyncio.run_coroutine_threadsafe(self._enqueue(session, runner, fatal=False), self._loop)
+            try:
+                return future.result(timeout=self.call_timeout_s + 1)
+            except FutureTimeout as exc:
+                future.cancel()
+                self._kill(session)
+                raise _OpError("MCP_TIMEOUT", f"{server} 超過 {self.call_timeout_s} 秒") from exc
+            except MCPError:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                self._kill(session)
+                raise _OpError("MCP_ERROR", f"{server}：{type(exc).__name__}: {exc}") from exc
 
     def _kill(self, session: _Session) -> None:
         """標記 Server 已結束並關閉 worker（下一次呼叫會重新啟動）。"""

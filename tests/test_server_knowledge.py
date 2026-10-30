@@ -48,8 +48,12 @@ def test_search_docs_filters_by_distance(temp_config: None) -> None:
     assert result.source == "kb:labor-pension-01,deposit-insurance-01"
     assert result.data_date == "2026-09-01"
     first = result.data["chunks"][0]
-    assert set(first) == {"chunk_id", "doc_id", "title", "text", "distance", "version_date", "source_url", "unit"}
+    assert set(first) == {"chunk_id", "doc_id", "title", "text", "distance", "version_date", "source_url", "unit",
+                          "confidence"}
     assert first["distance"] == pytest.approx(0.12)
+    # confidence = round(max(0, min(1, 1 − distance)), 4)；data.confidence 取最相關段落
+    assert first["confidence"] == pytest.approx(0.88)
+    assert result.data["confidence"] == pytest.approx(0.88)
     assert fake.queries == [("勞退自提", 3)]
 
 
@@ -58,7 +62,7 @@ def test_search_docs_all_filtered_is_ok_and_empty(temp_config: None) -> None:
     _use(FAR)
     result = kb.search_docs("信用卡")
     assert result.status == "ok"
-    assert result.data == {"chunks": [], "dropped": 1}
+    assert result.data == {"chunks": [], "dropped": 1, "confidence": None}
     assert result.source == "kb:" and result.data_date is None
 
 
@@ -117,6 +121,7 @@ def test_check_claim_contradicted_d2(temp_config: None) -> None:
     assert result.data["evidence"][0] == "deposit-insurance-01#1"
     assert [n["value"] for n in result.data["claim_numbers"]] == [10_000_000]
     assert [n["value"] for n in result.data["evidence_numbers"]] == [3_000_000]
+    assert result.data["confidence"] == pytest.approx(0.8)   # best_sentence 所在段落：1 − 0.20
 
 
 def test_check_claim_undetermined_without_numbers(temp_config: None) -> None:
@@ -137,7 +142,8 @@ def test_check_claim_undetermined_when_evidence_has_no_same_unit(temp_config: No
 def test_check_claim_no_basis(temp_config: None) -> None:
     """沒有相關段落，或相似度低於門檻 → no_basis。"""
     _use(FAR)
-    assert kb.check_claim("勞退自提上限 6%").data["verdict"] == "no_basis"
+    far = kb.check_claim("勞退自提上限 6%")
+    assert far.data["verdict"] == "no_basis" and far.data["confidence"] is None
     _use(PENSION)
     result = kb.check_claim("比特幣明年一定漲 50%")
     assert result.data["verdict"] == "no_basis"

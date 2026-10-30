@@ -10,6 +10,9 @@ System 2 中唯一呼叫外部 API 的地方。依規格不 import system1/marke
 - market2.offline_fixture_dir 非空時改讀該資料夾的 STOCK_DAY_ALL.json、BWIBBU_ALL.json、cbc_6022.json，
   status 為 snapshot（單元測試、整合測試與批次測試用，不連網）。
 
+Resources（唯讀，架構書 v3 第 5.2 節「Resources 與 Prompts」）：market://quote/{code}、market://valuation/{code}，
+內容與 get_quote、get_valuation 工具的結果相同（ToolResult JSON），快取與失敗規則也相同。
+
 啟動：.venv\\Scripts\\python.exe -m servers.finlit_market
 """
 
@@ -22,7 +25,7 @@ from typing import Literal
 import httpx
 from fastmcp import FastMCP
 
-from servers.common import failed, ok, register_tools, run_stdio, tool_function
+from servers.common import failed, ok, register_tools, resource_json, run_stdio, tool_function
 from shared.config import PROJECT_ROOT, Config, load_config
 from shared.schemas import ToolResult
 
@@ -273,9 +276,22 @@ TOOLS = [resolve_name, get_quote, get_valuation, get_policy_rate]
 
 
 def build_server() -> FastMCP:
-    """建立 finlit-market 的 FastMCP Server 並註冊全部工具；不啟動。"""
+    """建立 finlit-market 的 FastMCP Server，註冊工具與 Resources；不啟動。"""
     mcp = FastMCP(SERVER_NAME)
     register_tools(mcp, TOOLS)
+
+    @mcp.resource("market://quote/{code}", name="market_quote", mime_type="application/json",
+                  description="一檔上市證券最近一個交易日的收盤行情；內容與 get_quote 相同（ToolResult JSON）")
+    def market_quote(code: str) -> str:
+        """market://quote/{code}。"""
+        return resource_json(get_quote(code))
+
+    @mcp.resource("market://valuation/{code}", name="market_valuation", mime_type="application/json",
+                  description="一檔上市股票的本益比、殖利率與股價淨值比；內容與 get_valuation 相同（ToolResult JSON）")
+    def market_valuation(code: str) -> str:
+        """market://valuation/{code}。"""
+        return resource_json(get_valuation(code))
+
     return mcp
 
 

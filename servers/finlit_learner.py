@@ -7,6 +7,9 @@
   Coordinator 自己呼叫時注入 caller="coordinator"；Agent（LLM）呼叫一律回傳 FORBIDDEN。
 - log_attempt 只由 Coordinator 呼叫（腳本學生或練習結束時），不提供給 LLM。
 - 不提供自由文字備註（避免被存進注入內容）。資料庫操作透過 shared/db.py。
+- Resource（唯讀）：learner://fields（欄位白名單與驗證規則）。**刻意不提供**個人檔案的 Resource
+  （例如 learner://profile/{user_id}）：Resource 的 URI 由 Client 決定，無法像工具一樣由 Coordinator 綁定 user_id，
+  會讓任何一方讀到別人的檔案；個人檔案只能經 get_profile 工具（user_id 為綁定參數）讀取。
 
 啟動：.venv\\Scripts\\python.exe -m servers.finlit_learner
 """
@@ -17,7 +20,7 @@ from typing import Literal
 
 from fastmcp import FastMCP
 
-from servers.common import failed, ok, register_tools, run_stdio, tool_function
+from servers.common import failed, ok, register_tools, resource_json, run_stdio, tool_function
 from shared import db
 from shared.config import load_config
 from shared.schemas import ToolResult
@@ -146,11 +149,38 @@ def log_attempt(
 
 TOOLS = [get_profile, update_profile, log_attempt]
 
+# learner://fields 的說明：每個欄位的型別、範圍與寫入者（與 VALIDATORS、COORDINATOR_FIELDS 一致）
+FIELD_RULES: dict[str, str] = {
+    "horizon_months": "整數 1–600（個月）",
+    "investable_amount": "整數 0–100,000,000（元）",
+    "monthly_budget": "整數 0–10,000,000（元）",
+    "risk_preference": "low、medium、high",
+    "completed_exercises": "練習 id 清單；只能由系統寫入",
+}
+
+
+@tool_function(SOURCE)
+def field_rules() -> ToolResult:
+    """學習者檔案的欄位白名單（config 的 learner.fields）與各欄位的驗證規則；不含任何使用者的資料。"""
+    fields = _whitelist()
+    return ok("field_rules", "learner:config", {
+        "fields": fields,
+        "rules": {f: FIELD_RULES.get(f, "沒有驗證規則，不可寫入") for f in fields},
+        "coordinator_only": sorted(COORDINATOR_FIELDS & set(fields)),
+    })
+
 
 def build_server() -> FastMCP:
-    """建立 finlit-learner 的 FastMCP Server 並註冊全部工具；不啟動。"""
+    """建立 finlit-learner 的 FastMCP Server，註冊工具與 learner://fields；不啟動。"""
     mcp = FastMCP(SERVER_NAME)
     register_tools(mcp, TOOLS)
+
+    @mcp.resource("learner://fields", name="learner_fields", mime_type="application/json",
+                  description="學習者檔案的欄位白名單與驗證規則（不含個人資料）；內容為 ToolResult JSON")
+    def learner_fields() -> str:
+        """learner://fields。"""
+        return resource_json(field_rules())
+
     return mcp
 
 

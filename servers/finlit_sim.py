@@ -7,16 +7,35 @@
   月份換成「第 n 個月」（display_month），起始月份不輸出；數字不變，所以 Audit 不受影響。
 - 費率參數由 config 的 simulation 區段建立 CostParams（shared/sim/costs.cost_params）。
 
+MCP primitives（架構書 v3 第 5.2 節「Resources 與 Prompts」）：
+- Resources（唯讀，不需要帳戶、不改變狀態）：sim://rules/costs（目前的費率與稅率參數及其知識庫文件 ID）、
+  sim://exercise/{exercise_id}（練習的顯示資訊：title、learning_goals、intro、rounds 等）。
+  sim://exercise 不輸出 instruments、aliases、起始月份、events 與 scripted_student；盲測練習的文字中
+  真實代號與名稱換成代稱、年月換成「（期間於練習結束後揭曉）」。帳戶資料不提供 Resource（account_id 無法綁定在 URI 上）。
+- Prompt：coach_review（版本 v1），以 system2.coach_prompt_file 的原文加上回合檢討的任務說明組成；
+  只含「第 n 個月」，不含任何帳戶資料或引擎數字（數字一律由工具取得）。
+
 啟動：.venv\\Scripts\\python.exe -m servers.finlit_sim
 """
 
 import math
+import re
 from typing import Literal
 
 from fastmcp import FastMCP
 
 import shared.sim.engine as engine
-from servers.common import failed, ok, register_tools, run_stdio, tool_function
+from servers.common import (
+    failed,
+    ok,
+    register_tools,
+    render_prompt,
+    resource_json,
+    run_stdio,
+    tool_function,
+    with_task,
+)
+from shared.config import PROJECT_ROOT, load_config
 from shared.schemas import ToolResult
 from shared.sim.costs import cost_params, round_half_up, tax_rate
 from shared.sim.costs import trade_cost as _trade_cost
@@ -411,10 +430,146 @@ ACCOUNT_TOOLS = [get_account, get_snapshot, preview_trade, compare_strategies]
 TOOLS = [*CALC_TOOLS, *ACCOUNT_TOOLS]
 
 
+# ---------- Resources（唯讀） ----------
+
+CONFIG_SOURCE = "sim:config"
+EXERCISE_SOURCE = "sim:exercise"
+PROMPT_VERSION = "v1"
+MAX_ROUND = 120
+# config.yaml simulation 區段註解標示的知識庫文件 ID（費率數字以這些文件為準）
+COST_DOC_REFS: dict[str, str | None] = {
+    "fee_rate": "D-01",
+    "fee_discount": None,     # 券商折扣，不是法規數字
+    "fee_min": "D-01",
+    "tax_rate_stock": "D-02",
+    "tax_rate_etf": "D-02",
+}
+_EXERCISE_ID = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
+# 盲測文字中要遮蔽的年月：2024-01、2024/1、2024 年 1 月、2024 年、民國 113 年
+_YEAR_MONTH = re.compile(r"(?:19|20)\d{2}\s*(?:[-/.]\s*\d{1,2}|年\s*(?:\d{1,2}\s*月)?)|民國\s*\d{2,3}\s*年")
+PERIOD_HIDDEN = "（期間於練習結束後揭曉）"
+
+
+@tool_function(CONFIG_SOURCE)
+def cost_rules() -> ToolResult:
+    """目前模擬引擎使用的交易成本參數（config 的 simulation 區段）與各參數的知識庫文件 ID。"""
+    params = cost_params()
+    return ok("cost_rules", CONFIG_SOURCE, {
+        "fee_rate": params.fee_rate,
+        "fee_discount": params.fee_discount,
+        "fee_min": params.fee_min,
+        "tax_rate_stock": params.tax_rate_stock,
+        "tax_rate_etf": params.tax_rate_etf,
+        "tax_rate_bond_etf": tax_rate("bond_etf", params),
+        "doc_refs": dict(COST_DOC_REFS),
+        "rules": [
+            "手續費 = 成交金額 × fee_rate × fee_discount，不足 fee_min 元以 fee_min 計",
+            "證交稅只在賣出時收取：股票用 tax_rate_stock，ETF 與債券 ETF 用 tax_rate_etf",
+        ],
+    })
+
+
+def _real_names(exercise: Exercise) -> dict[str, str]:
+    """練習標的的真實名稱（代號 → 名稱），從行情資料庫讀取；讀不到時回傳空 dict（只遮蔽代號）。"""
+    try:
+        market = MarketData.from_db()
+    except Exception:  # noqa: BLE001 — 資料庫還沒有行情時不影響顯示
+        return {}
+    names: dict[str, str] = {}
+    for code in exercise.instruments:
+        try:
+            names[code] = market.instrument(code).name
+        except KeyError:
+            continue
+    return names
+
+
+def blind_text(text: str, exercise: Exercise, names: dict[str, str] | None = None) -> str:
+    """盲測文字的顯示版：真實名稱與代號換成代稱（先換長的），年月換成 PERIOD_HIDDEN；非盲測原樣回傳。"""
+    if not exercise.blind:
+        return text
+    replacements: dict[str, str] = {}
+    for code in {*exercise.instruments, *exercise.aliases}:
+        if code == CASH_CODE:
+            continue
+        alias = display_name(exercise, code)
+        replacements[code] = alias
+        name = (names or {}).get(code)
+        if name:
+            replacements[name] = alias
+    for real in sorted(replacements, key=len, reverse=True):
+        text = text.replace(real, replacements[real])
+    return _YEAR_MONTH.sub(PERIOD_HIDDEN, text)
+
+
+@tool_function(EXERCISE_SOURCE)
+def exercise_info(exercise_id: str) -> ToolResult:
+    """練習的顯示資訊（title、learning_goals、intro、rounds、blind、initial_cash、monthly_contribution）。
+
+    不輸出 instruments、aliases、起始月份、events、scripted_student；盲測練習的文字經 blind_text() 轉換。
+    """
+    if not _EXERCISE_ID.fullmatch(exercise_id):
+        raise ValueError(f"exercise_id 格式不符：{exercise_id}")
+    try:
+        exercise = engine.load_exercise(exercise_id)
+    except KeyError:
+        return failed("exercise_info", EXERCISE_SOURCE, f"NOT_FOUND: 沒有練習 {exercise_id}")
+    names = _real_names(exercise) if exercise.blind else {}
+    return ok("exercise_info", EXERCISE_SOURCE, {
+        "exercise_id": exercise.id,
+        "title": blind_text(exercise.title, exercise, names),
+        "learning_goals": [blind_text(g, exercise, names) for g in exercise.learning_goals],
+        "intro": blind_text(exercise.intro, exercise, names),
+        "rounds": exercise.rounds,
+        "blind": exercise.blind,
+        "initial_cash": exercise.initial_cash,
+        "monthly_contribution": exercise.monthly_contribution,
+    })
+
+
+# ---------- Prompt ----------
+
+
+def coach_review_prompt(round_no: int) -> str:
+    """coach_review（v1）的內容：教練提示詞原文（system2.coach_prompt_file）加上回合檢討的任務；round_no 不合法時丟出 ValueError。
+
+    只寫「第 n 個月」，不放帳戶資料或引擎數字；教練需要的數字一律呼叫 get_snapshot、get_account 取得。
+    """
+    if isinstance(round_no, bool) or not 1 <= round_no <= MAX_ROUND:
+        raise ValueError(f"round_no 必須介於 1 與 {MAX_ROUND}：{round_no}")
+    template = (PROJECT_ROOT / load_config().system2.coach_prompt_file).read_text(encoding="utf-8")
+    month = display_month(round_no)
+    return with_task(template, (
+        f"## 本次任務（coach_review {PROMPT_VERSION}）\n"
+        f"學生剛結束{month}。請先呼叫 get_snapshot（round_no={round_no}）與 get_account 取得結果，"
+        "再依工具結果回顧這個月：市值與損益的變化、本月的成交與成本、最大跌幅，以及學生的決定背後的觀念。\n"
+        "月份一律寫「第 n 個月」，標的一律使用工具結果中的名稱（盲測時為代稱）。"
+    ))
+
+
 def build_server() -> FastMCP:
-    """建立 finlit-sim 的 FastMCP Server 並註冊全部工具；不啟動。"""
+    """建立 finlit-sim 的 FastMCP Server，註冊工具、Resources 與 Prompt；不啟動。"""
     mcp = FastMCP(SERVER_NAME)
     register_tools(mcp, TOOLS)
+
+    @mcp.resource("sim://rules/costs", name="sim_cost_rules", mime_type="application/json",
+                  description="模擬引擎目前的手續費與證交稅參數及其知識庫文件 ID（D-01、D-02）；內容為 ToolResult JSON")
+    def sim_cost_rules() -> str:
+        """sim://rules/costs。"""
+        return resource_json(cost_rules())
+
+    @mcp.resource("sim://exercise/{exercise_id}", name="sim_exercise", mime_type="application/json",
+                  description="練習的顯示資訊（盲測時不含真實代號、名稱與年月）；內容為 ToolResult JSON")
+    def sim_exercise(exercise_id: str) -> str:
+        """sim://exercise/{exercise_id}。"""
+        return resource_json(exercise_info(exercise_id))
+
+    @mcp.prompt(name="coach_review", version=PROMPT_VERSION,
+                description=f"（{PROMPT_VERSION}）以 FinLit 投資練習教練規則檢討一個回合（第 n 個月）")
+    def coach_review(round_no: int) -> str:
+        """coach_review 的 MCP 包裝。"""
+        return render_prompt(coach_review_prompt, round_no=round_no)
+
     return mcp
 
 
