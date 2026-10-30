@@ -49,6 +49,8 @@ SERVER_MODULES: dict[str, str] = {
 }
 ALL_SERVERS = list(SERVER_MODULES)
 CLIENT_SOURCE = "mcp"
+# 固定使用的 MCP 協定修訂版（無狀態，不退回 initialize 握手；架構書 v3 第 2 節）
+MCP_PROTOCOL = "2026-07-28"
 # Resource URI 的 scheme → Server（架構書 v3 第 5.2 節「Resources 與 Prompts」）
 RESOURCE_SCHEMES: dict[str, str] = {
     "kb": "finlit-knowledge",
@@ -240,7 +242,7 @@ def _run_in_memory(server: Any, runner: ClientRunner) -> Any:
 
     async def connected() -> Any:
         """連線並執行。"""
-        async with Client(server) as client:
+        async with Client(server, mode=MCP_PROTOCOL) as client:
             return await runner(client)
 
     box: dict[str, Any] = {}
@@ -501,6 +503,7 @@ class _Session:
     task: asyncio.Task | None = None
     tools: list[Any] = field(default_factory=list)
     alive: bool = False
+    protocol_version: str | None = None
 
 
 class StdioCaller(_PrimitivesMixin):
@@ -580,8 +583,9 @@ class StdioCaller(_PrimitivesMixin):
         queue: asyncio.Queue = asyncio.Queue()
         session.queue = queue
         try:
-            async with Client(self._transport(session.name), timeout=self.call_timeout_s,
+            async with Client(self._transport(session.name), mode=MCP_PROTOCOL, timeout=self.call_timeout_s,
                               init_timeout=self.start_timeout_s) as client:
+                session.protocol_version = client.protocol_version
                 session.tools = await client.list_tools()
                 session.alive = True
                 if not ready.done():

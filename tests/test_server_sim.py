@@ -16,6 +16,7 @@ from shared.sim.costs import cost_params
 from shared.sim.costs import trade_cost as engine_trade_cost
 from shared.sim.history import read_history_csv
 from shared.sim.models import Exercise, Order
+from system2.mcp_client import MCP_PROTOCOL
 from tests.fakes import use_temp_config
 from tests.sim_helpers import FIXTURE_DIR, fixture_exercise
 
@@ -234,7 +235,7 @@ def test_tool_list_has_no_state_changing_tools(temp_config: Path) -> None:
 
     async def listed() -> list[str]:
         """以 in-memory Client 列出工具名稱。"""
-        async with Client(sim.build_server()) as client:
+        async with Client(sim.build_server(), mode=MCP_PROTOCOL) as client:
             return [tool.name for tool in await client.list_tools()]
 
     assert sorted(asyncio.run(listed())) == sorted(names)
@@ -245,7 +246,7 @@ def test_mcp_layer_returns_same_result(temp_config: Path) -> None:
 
     async def called() -> dict:
         """以 in-memory Client 呼叫 fv_monthly。"""
-        async with Client(sim.build_server()) as client:
+        async with Client(sim.build_server(), mode=MCP_PROTOCOL) as client:
             result = await client.call_tool("fv_monthly", {"payment": 5000, "annual_rate": 0.02, "years": 3})
             return result.structured_content
 

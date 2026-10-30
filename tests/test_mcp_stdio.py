@@ -22,7 +22,7 @@ from shared.config import load_config
 from shared.schemas import ToolResult
 from shared.sim.history import read_history_csv
 from shared.sim.models import Order
-from system2.mcp_client import ALL_SERVERS, InProcessCaller, StdioCaller
+from system2.mcp_client import ALL_SERVERS, MCP_PROTOCOL, InProcessCaller, StdioCaller
 from tests.fakes import MARKET_FIXTURE_DIR, use_temp_config
 from tests.sim_helpers import FIXTURE_DIR, fixture_exercise
 
@@ -71,6 +71,12 @@ def test_tool_names_unique_and_complete(caller: StdioCaller) -> None:
     assert sorted(names) == sorted(InProcessCaller().tool_names())
     assert {caller.server_of(n) for n in ("search_docs", "get_chunk", "check_claim")} == {"finlit-knowledge"}
     assert "execute_trades" not in names and "advance_round" not in names
+
+
+def test_stdio_uses_protocol_2026_07_28(caller: StdioCaller) -> None:
+    """四個 Server 子行程都以 2026-07-28 修訂版連線（不退回 initialize 握手）。"""
+    assert {name: session.protocol_version for name, session in caller._sessions.items()} == {
+        name: MCP_PROTOCOL for name in ALL_SERVERS}
 
 
 def test_openai_tools_hide_bound_params(caller: StdioCaller) -> None:

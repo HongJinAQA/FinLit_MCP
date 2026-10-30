@@ -20,7 +20,7 @@ from servers import finlit_knowledge, finlit_learner, finlit_market, finlit_sim
 from shared import db
 from shared.config import load_config
 from shared.sim.history import read_history_csv
-from system2.mcp_client import InProcessCaller
+from system2.mcp_client import MCP_PROTOCOL, InProcessCaller
 from tests.fakes import MARKET_FIXTURE_DIR, use_temp_config
 from tests.sim_helpers import fixture_exercise
 
@@ -43,7 +43,7 @@ def _run(server: Any, fn: Any) -> Any:
 
     async def go() -> Any:
         """連線並執行。"""
-        async with Client(server) as client:
+        async with Client(server, mode=MCP_PROTOCOL) as client:
             return await fn(client)
 
     return asyncio.run(go())
@@ -75,6 +75,17 @@ def _prompt_text(server: Any, name: str, args: dict) -> str:
 
 
 # ---------- finlit-knowledge ----------
+
+
+def test_in_memory_uses_protocol_2026_07_28(temp_config: None) -> None:
+    """in-memory Client 與四個 Server 都以 2026-07-28 修訂版連線（不退回 initialize 握手）。"""
+    for module in (finlit_knowledge, finlit_market, finlit_sim, finlit_learner):
+
+        async def version(client: Any) -> str | None:
+            """回傳連線時協商的協定版本。"""
+            return client.protocol_version
+
+        assert _run(module.build_server(), version) == MCP_PROTOCOL
 
 
 def test_knowledge_resources(temp_config: None) -> None:

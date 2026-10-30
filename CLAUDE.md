@@ -3,6 +3,7 @@
 規格文件（依優先順序）：
 1. docs/s1_review_guide_v3.md（System 1 檢查與修改指南 v3）
 2. docs/architecture_v2.md（系統架構書 v2）
+3. docs/architecture_v3.md（System 2 施工規格；System 1 與共用元件仍以前兩份為準）
 
 兩者衝突時以第 1 份為準。docs/architecture_s1.md 與 docs/s1_change_request.md 若仍在專案中，僅供參考。開始任何階段或里程碑前，先讀兩份文件中相關的章節；規格沒寫到的地方先問，不要自行假設。
 
@@ -31,6 +32,7 @@
 13. 每個函式加上型別註記與繁體中文 docstring；回傳資料結構用 pydantic 定義（shared/sim/ 可用 dataclasses）。
 14. 單元測試不得呼叫 Cloudflare 或任何外部網站；需要連線的測試標記 @pytest.mark.live。
 15. 指南的第一部分（檢查）是唯讀的：除了建立 docs/s1_audit_report.md，不得修改任何檔案，也不得 commit。
+16. MCP 一律使用 2026-07-28 修訂版（無狀態），依架構書 v3 第 2 節：建立 Client 時都傳入 `mode=MCP_PROTOCOL`（system2/mcp_client.py 的常數），不得使用 `"auto"` 或 `"legacy"`；Server 不得保存跨請求的狀態；不得使用 `ping`、logging capability 等 2026-07-28 已移除或棄用的功能。測試中直接建立的 `fastmcp.Client` 也一樣。
 
 ## Git 與 GitHub
 1. 遠端儲存庫在 GitHub（私有）；main 分支必須隨時可以執行。

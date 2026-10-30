@@ -70,6 +70,7 @@ System 2 是學生實際使用的版本。它和 System 1 使用同一個 LLM、
 | LLM | 與 System 1 相同：Cloudflare Workers AI `@cf/qwen/qwen3-30b-a3b-fp8`，OpenAI 相容端點，使用 function calling；temperature、max_tokens 讀 config 的 llm 區段 |
 | Embedding、向量庫、資料庫、介面、HTTP、設定、測試 | 與架構書 v2 第 2 節相同 |
 | MCP | **新增套件 `fastmcp==4.0.3`**（與課程 10/02 範例相同版本，會一併安裝官方 SDK `mcp` 2.x）。Server 使用 `from fastmcp import FastMCP`、`@mcp.tool()`、`mcp.run(transport="stdio")`；Client 使用 `fastmcp.Client`（測試時可直接傳入 Server 物件走 in-memory 傳輸，正式執行走 stdio）。安裝後更新 requirements.txt |
+| MCP 協定 | **固定使用 2026-07-28 修訂版（無狀態）**。Client 一律以 `Client(..., mode="2026-07-28")` 連線（常數 `system2/mcp_client.MCP_PROTOCOL`），不使用預設的 `"auto"`，不退回舊版 `initialize` 握手；連到不支援的 Server 時直接失敗。Server 不保存跨請求的狀態（第 5.2 節共同規則 7）。不使用 2026-07-28 已移除或棄用的功能：`ping`、logging capability、Client 送給 Server 的 progress |
 
 除 `fastmcp`（含其相依套件）外不新增套件。Coordinator 是手寫的 Python 狀態機。
 
@@ -310,6 +311,7 @@ class VerifyResult(BaseModel):
 4. 普通函式永遠不丟例外：任何錯誤都回傳 `status="failed"` 與 error。參數驗證失敗的代碼為 `BAD_ARGS`。
 5. stdout 只能給 MCP 協定使用；紀錄一律寫 stderr。
 6. 「綁定參數」：`user_id`、`account_id` 由 Coordinator 注入，Client 把它們從提供給 LLM 的工具定義中移除；LLM 送來的同名參數一律被覆寫。
+7. 無狀態（MCP 2026-07-28）：Server 不得在連線或 session 中保存狀態（不用 Context 的 session 狀態、不依賴同一條連線先前的請求）；每個請求需要的資訊，包括綁定參數，都由請求本身帶齊。需要保存的資料一律寫入資料庫。
 
 `servers/common.py`：
 
@@ -446,7 +448,7 @@ class ToolCaller(Protocol):
     def openai_tools(self, names: list[str]) -> list[dict]: ...   # 移除綁定參數後的 function 定義
 
 class StdioCaller:
-    """用 mcp.client.stdio 啟動四個 Server 子行程，並在背景執行緒的 asyncio 迴圈中維持 ClientSession。"""
+    """用 fastmcp 的 StdioTransport 啟動四個 Server 子行程，並在背景執行緒的 asyncio 迴圈中維持 fastmcp Client 連線。"""
     def __init__(self, servers: list[str]) -> None: ...
     def call(self, tool: str, args: dict, bound: dict) -> ToolResult: ...
     def openai_tools(self, names: list[str]) -> list[dict]: ...
@@ -458,11 +460,12 @@ class InProcessCaller:
 def get_caller() -> ToolCaller: ...   # 依 config 的 mcp.transport 建立並快取（行程內單例）
 ```
 
-- 啟動參數：`StdioServerParameters(command=sys.executable, args=["-m", "servers.finlit_xxx"], cwd=PROJECT_ROOT, env=目前環境)`。
+- 啟動參數：`StdioTransport(command=sys.executable, args=["-m", "servers.finlit_xxx"], cwd=PROJECT_ROOT, env=目前環境, keep_alive=False)`。
 - 同步包裝：一個常駐背景執行緒跑事件迴圈；`call()` 用 `asyncio.run_coroutine_threadsafe(...).result(timeout=call_timeout_s)`。Streamlit 每次 rerun 共用同一個 caller（模組層級單例）；行程結束時以 atexit 關閉。
 - 工具名稱在四個 Server 間不得重複；啟動時用 `list_tools` 建立「工具名稱 → Server」對照，重複時丟出例外。
 - 逾時或子行程結束：回傳 `failed("MCP_TIMEOUT")` 或 `failed("MCP_ERROR")`，不丟例外；下一次呼叫時重新啟動該 Server 一次。
 - `bound` 中的鍵覆寫 args 的同名鍵。
+- 協定版本：InProcessCaller 與 StdioCaller 建立 `fastmcp.Client` 時都傳入 `mode=MCP_PROTOCOL`（`"2026-07-28"`）；測試以 `client.protocol_version` 確認 in-memory 與 stdio 的四個 Server 都以此版本連線。StdioCaller 保持子行程連線只是傳輸方式，不代表 Server 端有狀態。
 - Resources 與 Prompts（`PrimitiveCaller`，ToolCaller 之外的選用介面，InProcessCaller 與 StdioCaller 都實作）：`list_resources() -> ResourceListing`、`read_resource(uri) -> ResourceRead`、`list_prompts() -> PromptListing`、`get_prompt(name, args) -> PromptRendered`。四個方法永遠不丟例外，錯誤放在 `error`／`errors`（UNKNOWN_RESOURCE、UNKNOWN_PROMPT、NOT_FOUND、BAD_ARGS、MCP_TIMEOUT、MCP_ERROR）。read_resource 依 URI 的 scheme 決定 Server（kb、market、sim、learner）；get_prompt 第一次使用時先列出 Prompts 找到所屬 Server。InProcessCaller 以 fastmcp 的 in-memory Client 連 build_server()；StdioCaller 在同一條連線上送出請求，Resources／Prompts 的協定錯誤（例如找不到）不會中斷連線，逾時或連線錯誤才會（下一次重新啟動）。
 
 ### 5.4 LLM 呼叫（shared/llm_client.py 新增）
@@ -1112,7 +1115,7 @@ KPI 以人工判定（judgments）為準，不以 S2 自己的 Audit 結果計�
 
 ## 11. 待確認事項
 
-1. `mcp` 套件的版本，以及 FastMCP 對 pydantic 回傳值的 structuredContent 行為（S2-2 安裝時確認）。
+1. ~~`mcp` 套件的版本~~：已確認為 `mcp==2.3.0`（fastmcp 4.0.3 的相依套件），兩者都支援 2026-07-28 修訂版，協定固定方式見第 2 節。structuredContent 行為已由 tests/test_server_sim.py 的 `test_mcp_layer_returns_same_result` 確認（與普通函式的 model_dump 相同）。
 2. Cloudflare 端點對 Qwen3 原生 tool_calls 的支援與格式（S2-4 第一個 live 測試）。
 3. `knowledge.relevance_max_distance` 與 `claim_overlap_min` 的數值（以 D、E、F 知識庫實測）。
 4. ETF 殖利率的資料來源（R5-3）；確認前一律 NOT_COVERED。
