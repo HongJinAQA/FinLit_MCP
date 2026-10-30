@@ -143,8 +143,11 @@ def _assert_panel_matches_engine(app: AppTest, account_id: int) -> None:
     assert list(table["市值"]) == [f"{h.value:,}" for h in snapshot.holdings] + [f"{snapshot.cash:,}"]
 
 
-def test_mode_switch_keeps_qa_default() -> None:
-    """預設為知識問答（有聊天框）；切到投資練習後顯示固定提示，沒有知識問答的聊天框。"""
+def test_mode_switch_keeps_qa_default(practice_db: None) -> None:
+    """預設為知識問答（有聊天框）；切到投資練習後顯示固定提示，沒有知識問答的聊天框。
+
+    使用暫存資料庫，避免本機資料庫已有練習帳戶時出現教練聊天框。
+    """
     app = AppTest.from_file(APP, default_timeout=APP_TIMEOUT_S).run()
     assert len(app.chat_input) == 1
     app.sidebar.radio(key="mode").set_value("投資練習").run()
