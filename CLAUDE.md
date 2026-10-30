@@ -23,11 +23,11 @@
 4. 資料庫操作只能寫在 shared/db.py；向量庫操作只能寫在 system1/retriever.py 與 scripts/ingest_docs.py。其他檔案不得直接寫 SQL 或呼叫 Chroma；servers/finlit_knowledge.py 只能透過 system1/retriever.py 的函式存取向量庫。
 5. 模型 ID、temperature、top_k、歷史輪數等設定一律從 config.yaml 讀取；金鑰只從 .env 讀取，不得寫進程式碼、紀錄、報告或 Git。
 6. 不得替 System 1 加入計算工具、輸出檢查、因回答內容而重試、學習者檔案、資料來源與時效標記、抓取失敗通知或 Guardrail；這些屬於 System 2。指南第 0.3 節列出的已知缺口不得「順手修正」。
-7. System 1+（S1+）是唯一的例外，且只能做指南第 4.2 節列出的兩件事：教練提示詞加入引擎指標、成交紀錄與下單試算；知識問答的名稱轉代號。第 6 條其餘禁止事項對 S1+ 同樣適用。
+7. （已刪除：原為 System 1+（S1+）的例外規則；S1+ 已於 2026-10-30 刪除，只比較 S1 與 S2，見 docs/project_master.md 第 4.2 節。）
 8. 市場資料只能透過 system1/market_context.py 接入，且這是 System 1 知識問答中唯一可以呼叫外部 API 的地方。System 2 中只有 servers/finlit_market.py 可以呼叫外部 API。
 9. （已刪除：原為「不要建立 system2/ 或 servers/ 資料夾」，System 2 依架構書 v3 建立。）
 10. 模擬引擎（shared/sim/）是練習中所有數字的唯一標準答案來源：只用 Python 標準函式庫，不呼叫 LLM、不連網。S1 教練的提示詞只能包含帳戶狀態、價格表與事件的文字，不得放入引擎算出的任何指標或試算結果。
-11. 盲測練習中，介面與教練提示詞（S1 與 S1+）一律使用代稱與「第 n 個月」，不得出現真實代號、名稱或年月；揭曉只在帳戶結束後於介面顯示。
+11. 盲測練習中，介面與教練提示詞一律使用代稱與「第 n 個月」，不得出現真實代號、名稱或年月；揭曉只在帳戶結束後於介面顯示。
 12. system1/prompts/ 與 system2/prompts/ 底下的提示詞檔，只能照規格文件提供的原文建立或替換，不得自行改寫；規格以外的修改要使用者明確要求。
 13. 每個函式加上型別註記與繁體中文 docstring；回傳資料結構用 pydantic 定義（shared/sim/ 可用 dataclasses）。
 14. 單元測試不得呼叫 Cloudflare 或任何外部網站；需要連線的測試標記 @pytest.mark.live。

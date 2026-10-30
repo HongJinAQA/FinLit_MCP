@@ -270,3 +270,24 @@ Audit 是 S2 的一部分。用 Audit 的通過率當 KPI 等於讓 S2 自己批
 **口試問題：confidence 為什麼放在 data 裡，而不是改 ToolResult？**
 
 ToolResult 是四個 Server、Audit、引用與紀錄共用的格式，改結構要同步改所有地方。confidence 只對知識庫檢索有意義，放在 data 裡不影響其他工具；Audit 把 data 中的數字都當成可引用的值，confidence 和既有的 distance 一樣只是附帶的數字，不改變判定。它是 1 − cosine 距離，只代表「找到的段落有多像問題」，不代表內容正確，所以 check_claim 仍以 verdict 為準。
+
+## 刪除 S1+（只比較 S1 與 S2）
+
+依 docs/project_master.md 第 4.2 節（10/30 決定），移除強化對照組 S1+；M10 一節中 S1+ 的說明已不適用。
+
+| 檔案 | 改了什麼 | 主要函式（輸入 → 輸出） | 互動 |
+| --- | --- | --- | --- |
+| system1/coach.py | 刪除 S1+ 的帳戶指標、成交紀錄、下單試算區塊與 `PlusData`、`resolve_system()`；turns.system 固定存 S1 | `coach_reply(user_id, session_id, account_id, trigger, message, history, pending_orders, eval_target, test_case_id, run_no) -> CoachResult`（不再有 system 參數）；`build_coach_messages(...)` 不再有 plus 參數 | 只讀 config 的 coach.prompt_file |
+| system1/prompts/coach_v1plus.md | 刪除 | | |
+| system1/market_context.py | 刪除名稱轉代號 `find_codes_by_name()`；問題只有名稱時不抓股票資料 | `build_market_context(question) -> MarketContext` | |
+| system1/answer.py | turns.system 固定存 S1 | | |
+| config.yaml、shared/config.py | 刪除 `baseline` 區段與 coach 的 `plus_prompt_file`、`plus_prompt_version` | | |
+| shared/entry.py | `coach_reply(..., system)` 與 `answer()` 一樣只分 S1／S2 | | |
+| shared/db.py、shared/sim/models.py、shared/schemas.py | 新資料庫 turns.system 的 CHECK 改回 `('S1', 'S2')`；`TurnRecord.system`、`SystemName` 只剩 S1、S2；刪除 `turns_accepts_s1plus()` | 舊資料庫的 CHECK 若含 'S1+' 不重建，寫入時仍由 TurnRecord 限制 | |
+| tests/run_sim.py、tests/eval_coach.py、scripts/export_log.py、scripts/kpi_report.py、README.md | `--system` 只剩 S1、S2；eval_coach 預設評 S1 與 S2 | | |
+| tests/test_coach.py、test_db.py、test_entry.py、test_market_context.py、test_run_sim.py、test_eval_coach.py | 刪除 S1+ 的測試；新增「turns.system 不是 S1／S2 時寫入前就被拒絕」 | | |
+| CLAUDE.md | 第 7 條標為已刪除；第 11 條拿掉 S1+ | | |
+
+**口試問題：拿掉 S1+ 之後，怎麼回應「S1 是不是被刻意削弱」？**
+
+S1 是一般開發者第一版會做出來的樣子：RAG 加上把帳戶原始資料放進提示詞，缺陷來自單純 LLM 的限制，不是刻意製造，也不順手修正（架構書 v2 第 1 節）。三組比較會讓測試次數與說明負擔加倍，所以只保留 S1 與 S2，比較時控制同一個 LLM、同一份知識庫、同一份測試集，差異只來自架構。
