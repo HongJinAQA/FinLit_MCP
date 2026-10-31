@@ -2,19 +2,23 @@
 id: A-02-risk-tolerance
 title: 風險承受度與投資期限
 unit: A
-source_url: https://moneywise.fsc.gov.tw/          # 金管會金融智慧網（請換成實際引用的單一頁面）
+source_url:
+- https://moneywise.fsc.gov.tw/  
+- https://moneywise.fsc.gov.tw/home.jsp?id=3&parentpath=0  
+-  https://moneywise.fsc.gov.tw/home.jsp?id=1&parentpath=0&mcustomize=financeroom_list.jsp&mserno=201804070003     
 other_sources:
   - https://investoredu.twse.com.tw/                # 證交所投資人知識網（請換成實際頁面）
 updated: 2026-10-30
+topic: 個人理財規劃與投資風險管理
 ---
 
 ## 風險屬性的意義
 
-風險屬性是用來描述一個人能承受多少投資波動的分類，常見分為保守型、穩健型、積極型。保守型重視本金不虧損；穩健型可接受中度波動以換取較高報酬；積極型可接受較大波動。風險屬性描述的是承受度，不代表某一類型的人一定會賺錢或賠錢。
+券商開戶時的風險屬性評估，是用問卷了解投資人的年齡、收入、投資經驗、投資目的與可承受虧損，這個流程稱為認識客戶（KYC）。評估結果會影響投資人可以申購的商品範圍。
 
 ## 券商開戶時的風險屬性評估
 
-券商開戶時的風險屬性評估，是用問卷了解投資人的年齡、收入、投資經驗、投資目的與可承受虧損，這個流程稱為認識客戶（KYC）。評估結果會影響投資人可以申購的商品範圍。不同金融機構的問卷題目不同，同一人在不同機構得到的結果可能不一樣。
+券商開戶時的風險屬性評估，是用問卷了解投資人的年齡、收入、投資經驗、投資目的與可承受虧損，這個流程稱為認識客戶（KYC）。評估結果會影響投資人可以申購的商品範圍。
 
 ## 投資期限與波動的關係
 
