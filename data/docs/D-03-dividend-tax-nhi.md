@@ -7,6 +7,7 @@ other_sources:
   - https://www.nhi.gov.tw/ch/dl-10939-30e2f9a4926c48ffa0a2f72df32a1a57-1.pdf
   - https://www.nownews.com/news/6676822
   - https://udn.com/news/story/7251/9134146
+  - https://lawplayer.com/article/64391962e800e5f0b9362d0e
 updated: 2026-10-31
 effective_date: 2021-01-01
 ---

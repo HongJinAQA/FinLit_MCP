@@ -7,6 +7,7 @@ other_sources:
   - https://law-out.mof.gov.tw/EngLawContent.aspx?id=330&lan=C
   - https://www.ctee.com.tw/news/20250101700052-430104
   - https://www.cna.com.tw/news/aipl/202610010185.aspx
+  - https://bank.sinopac.com/sinopacBT/webevents/ibrain/blogs_detail_003.html
 updated: 2026-10-31
 effective_date: 2025-01-02
 ---
