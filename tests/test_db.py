@@ -123,6 +123,21 @@ def test_list_case_results_only_successful_batch_turns_with_latest_judgment(db_p
     assert (second.auto_flag, second.is_correct) == (None, None)
 
 
+def test_add_judgment_becomes_latest_and_keeps_auto_flag(db_path: Path) -> None:
+    """add_judgment 新增一列成為最新判定，沿用 auto_flag；turn 不存在時丟 ValueError。"""
+    turn = _log("有判定", "R01")
+    db.log_judgment(turn, "wrong")
+    db.add_judgment(db.Judgment(turn_id=turn, is_correct=0, error_type="D7", note="誤差 0.7%",
+                                judged_by="組員", citation_ok=1, refused=0))
+
+    result = db.list_case_results()[0]
+    assert (result.is_correct, result.error_type, result.auto_flag, result.note) == (0, "D7", "wrong", "誤差 0.7%")
+    row = db.list_kpi_rows("S1")[0]
+    assert (row["citation_ok"], row["refused"]) == (1, 0)
+    with pytest.raises(ValueError):
+        db.add_judgment(db.Judgment(turn_id=9999, is_correct=1))
+
+
 def test_list_turns_returns_all_rows_in_order(db_path: Path) -> None:
     """list_turns() 依 id 列出全部紀錄，包含失敗與非批次的紀錄。"""
     ids = [_log("a"), _log("b", "F1-01", error="LLMError: x")]

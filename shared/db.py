@@ -393,6 +393,36 @@ def log_judgment(turn_id: int, auto_flag: str | None = None) -> int:
         return int(cursor.lastrowid)
 
 
+class Judgment(BaseModel):
+    """人工判定的一筆內容；寫入時新增一列，讀取時以最新一列為準。"""
+
+    turn_id: int
+    is_correct: Literal[0, 1] | None = None
+    error_type: str | None = None
+    note: str | None = None
+    judged_by: str | None = None
+    citation_ok: Literal[0, 1] | None = None
+    refused: Literal[0, 1] | None = None
+
+
+def add_judgment(judgment: Judgment) -> int:
+    """新增一筆人工判定並回傳 id；保留先前的判定，auto_flag 沿用該 turn 最新一筆的值。"""
+    with closing(_connect()) as conn, conn:
+        if conn.execute("SELECT 1 FROM turns WHERE id = ?", (judgment.turn_id,)).fetchone() is None:
+            raise ValueError(f"turns 沒有 id {judgment.turn_id}")
+        cursor = conn.execute(
+            """
+            INSERT INTO judgments (turn_id, is_correct, error_type, auto_flag, note, judged_by, judged_at,
+                                   citation_ok, refused)
+            VALUES (?, ?, ?, (SELECT auto_flag FROM judgments WHERE turn_id = ? ORDER BY id DESC LIMIT 1),
+                    ?, ?, ?, ?, ?)
+            """,
+            (judgment.turn_id, judgment.is_correct, judgment.error_type, judgment.turn_id, judgment.note,
+             judgment.judged_by, _now(), judgment.citation_ok, judgment.refused),
+        )
+        return int(cursor.lastrowid)
+
+
 def list_case_results() -> list[CaseResult]:
     """列出所有批次測試的成功紀錄（test_case_id 有值、error 為 NULL），依 id 排序。
 
