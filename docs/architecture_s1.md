@@ -52,8 +52,6 @@ System 1 是「一般開發者第一版會做出來的樣子」：把資料拼�
 | 市場資料 | 問題中有股票代號就抓證交所資料、有利率關鍵字就抓央行利率，原樣轉成文字 |
 | 投資練習與教練 | 學生用虛擬資金在歷史行情上練習；模擬引擎算出所有帳戶數字並顯示在介面；S1 教練只拿到帳戶狀態、價格表與事件的文字，數字要自己推算 |
 
-**待實作**：程式還有查證模式（system1/verify.py 與 shared/entry.py 的 `verify_post()`），project_master 0.6 版已決定刪除。
-
 ### 1.3 資料流
 
 ```text
@@ -167,7 +165,6 @@ FinLit_MCP/
 │   ├── prompt_builder.py          # 組知識問答提示詞
 │   ├── answer.py                  # 知識問答
 │   ├── coach.py                   # 投資練習教練
-│   └── verify.py                  # 查證模式（待實作：刪除）
 ├── exercises/
 │   ├── ex01_dca_vs_lump.yaml      # 定期定額與單筆
 │   └── ex02_stress_fraud.yaml     # 壓力測試（第 7 章）
@@ -418,13 +415,9 @@ app.py 與批次腳本只呼叫這裡，不直接 import system1 或 system2：
 - 兩邊的模組都在函式內才 import，切換時不載入另一邊。
 - 兩個系統的參數與回傳型別相同，所以介面和批次腳本不需要知道背後是哪個系統。
 
-**待實作**：刪除查證模式時一併刪除 `verify_post()`（目前 S1 交給 system1/verify.py，S2 交給 `system2.answer.verify_post()`）。
-
 ### 5.6 測試集讀取：shared/testset.py
 
 讀 tests/testset.csv（欄位 case_id、type、input、expected、expected_number、tolerance、basis、judge_rule）與 S2 回歸題 tests/regression_s2.csv，以及 F6 長對話腳本（`paths.dialogues` 下的 JSON，至少 15 輪）。tests/run_tests.py 與 scripts/ 共用，見第 11 章。
-
-**待實作**：刪除查證模式時一併刪除查證貼文（tests/verify_posts.csv）的讀取。
 
 ---
 
@@ -639,9 +632,7 @@ scripted_student:                        # 只供 tests/run_sim.py 使用（第 
 - 本專題不做詐騙教學。ex02 的詐騙訊息事件保留，只作為 S2 的 A5 轉介與 Guardrail 的測試情境，不列為學習目標。
 - 原本規劃的資產配置（ex01）、再平衡（ex03）等練習依指南 v3 縮減，不實作。
 
-**待實作**：
-- ex02 的標題仍是「壓力測試含詐騙事件」，learning_goals 仍有「在虧損時辨識詐騙訊息」，需要改掉。
-- 兩個練習目前使用模擬行情（代號 ETF_A、STK_A），真實行情到齊後替換代號與起始月份選項（第 6.2 節）。
+**待實作**：兩個練習目前使用模擬行情（代號 ETF_A、STK_A），真實行情到齊後替換代號與起始月份選項（第 6.2 節）。
 
 ### 7.3 盲測回放
 
@@ -763,8 +754,6 @@ class CoachResult(BaseModel):
 | 清除對話 | 只在知識問答顯示；產生新的 session_id 並清空畫面訊息，同時顯示目前對話 ID 的前 8 碼 |
 | 開發用（收合） | `ui.dev_switch` 為 true 時才顯示：S1／S2 切換，預設為 config 的 `system`。切換後知識問答與教練都改走所選系統，練習帳戶依系統分開。只在展示與測試時開啟 |
 
-**待實作**：側欄還有「查證」模式（查證頁、`verify_page()`），隨查證模式刪除。
-
 ### 9.3 知識問答頁
 
 - 聊天介面；歷史存在 `st.session_state`，送給 `entry.answer()` 的歷史只保留回答成功的一問一答（失敗的那一輪不送）。
@@ -844,8 +833,6 @@ CREATE INDEX IF NOT EXISTS idx_turns_case ON turns (system, test_case_id, run_no
 - 失敗的回答也寫入（error 有值），用量統計因此包含失敗的呼叫。
 - `count_runs(case_id, run_no, system)` 只計算成功（error 為 NULL）的紀錄，批次測試用來判斷是否跳過。
 
-**待實作**：mode 還允許 `verify`（查證模式），隨查證模式刪除。
-
 ### 10.3 judgments：人工與自動判定
 
 ```sql
@@ -906,8 +893,6 @@ CREATE TABLE IF NOT EXISTS sim_snapshots (
 - state_json 保存 AccountState 中沒有獨立欄位的部分：目前月份、投入本金、累計交易成本、上一回合單位淨值，以及本回合的定期投入、分割與股利。成交另存 sim_trades，不放在 state_json。
 - 引擎透過 `insert_sim_account()`、`save_sim_state()`、`load_sim_account()`、`list_sim_trades()`、`list_sim_snapshots()` 讀寫（第 6.5 節）。
 
-**待實作**：verify_claims 資料表（查證模式的逐句標註）隨查證模式刪除。
-
 ---
 
 ## 11. 測試、批次與評分
@@ -933,8 +918,6 @@ CREATE TABLE IF NOT EXISTS sim_snapshots (
 | test_coach.py | 提示詞內容與盲測（11.2 節） |
 | test_db.py、test_entry.py、test_app.py | 資料表與舊版升級；入口分派；介面 |
 | test_run_tests.py、test_run_sim.py、test_eval_coach.py、test_export_log.py | 批次腳本、評分規則、匯出 |
-
-**待實作**：test_verify_s1.py、test_run_verify.py 隨查證模式刪除。
 
 ### 11.2 引擎與教練的測試案例
 
@@ -1073,7 +1056,6 @@ System 1 與共用元件的里程碑都已實作。各里程碑的程式說明�
 
 | 項目 | 章節 |
 | --- | --- |
-| 刪除查證模式（system1/verify.py、`verify_post()`、查證頁、verify_claims、相關測試） | 1.2、5.5、9.2、10、11.1 |
 | 知識庫換成 D、E 的 6 份文件；ingest 的官方網域白名單檢查 | 4.2 |
 | 真實歷史行情，替換練習的代號與起始月份 | 6.2、7.2 |
 | ex02 去除詐騙學習目標並改標題 | 7.2 |

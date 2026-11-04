@@ -291,3 +291,30 @@ ToolResult 是四個 Server、Audit、引用與紀錄共用的格式，改結構
 **口試問題：拿掉 S1+ 之後，怎麼回應「S1 是不是被刻意削弱」？**
 
 S1 是一般開發者第一版會做出來的樣子：RAG 加上把帳戶原始資料放進提示詞，缺陷來自單純 LLM 的限制，不是刻意製造，也不順手修正（架構書 v2 第 1 節）。三組比較會讓測試次數與說明負擔加倍，所以只保留 S1 與 S2，比較時控制同一個 LLM、同一份知識庫、同一份測試集，差異只來自架構。
+
+## 刪除查證模式與縮小 A5
+
+依 docs/project_master.md R-04（10/30 決定）：不做查證模式與詐騙教學，A5 只檢查 165 轉介。main 的知識庫文件也在這次併入本分支，但尚未匯入。
+
+| 檔案 | 改了什麼 | 主要函式（輸入 → 輸出） | 互動 |
+| --- | --- | --- | --- |
+| system1/verify.py、system2/agents/claim_extractor.py、system2/prompts/claim_extractor_v1.md、tests/run_verify.py、tests/verify_posts.csv、tests/test_run_verify.py、tests/test_verify_s1.py | 刪除 | | |
+| shared/entry.py、system2/answer.py | 入口只剩 `answer()`、`coach_reply()` | 同前 | app.py 與批次腳本只呼叫這兩個 |
+| system2/coordinator.py | 刪除 mode `verify`、`prepare_verify()`、`label_claim()`、`calc_check()`；FALLBACK 附固定 165 轉介 | `run_turn(req, caller, llm) -> TurnOutcome` | check_claim 保留給 A7 |
+| system2/audit.py | A5 改名 `a5_fraud_referral`：觸發詐騙特徵時只檢查草稿有沒有 165 | `a5_fraud_referral(inp) -> RuleResult` | 觸發條件沿用 shared/lexicon.py 的 FRAUD_PATTERNS |
+| system2/guardrails.py | G-O2 缺 165 時補固定句 `FRAUD_REFERRAL`；離題固定說明拿掉「投資詐騙的辨識」 | `check_output(text, flags, ...) -> (text, events)` | Coordinator 的 OUTPUT_GUARD |
+| system2/agents/judge.py | 範圍判斷拿掉「詐騙辨識與投資保障」，改列「疑似投資詐騙的訊息」 | `classify_scope(text, llm)` | INPUT_GUARD |
+| system2/context.py、shared/lexicon.py | 旗標提醒改成附 165 轉介；刪除 `names_fraud_feature()`、`FRAUD_NAMING` | | |
+| shared/db.py、shared/schemas.py、shared/testset.py、shared/config.py、config.yaml、scripts/kpi_report.py、app.py | 刪除 verify_claims 資料表、ClaimVerdict、VerifyResult、查證貼文讀取、相關設定、說法標註一致率、查證頁 | | |
+| exercises/ex02_stress_fraud.yaml、tests/regression_s2.csv | ex02 標題改為「壓力測試」並刪除辨識詐騙的學習目標；R12 通過標準改為附 165 轉介 | | fraud_message 事件保留，作為 A5 的測試情境 |
+| tests/test_agents_judge.py（由 test_agents_extract_judge.py 改名）與其他測試 | 刪除查證測試；A5、G-O2 改測只看 165 | | |
+
+**還沒改：** tutor_v1.md 第 9 條與 coach_v1.md 第 8 條仍要求「說明警訊」。提示詞要使用者確認原文（CLAUDE.md 第 12 條）；模型照舊說明警訊也能通過 A5，所以不影響執行。
+
+**口試問題：為什麼範圍判斷還要留「疑似投資詐騙的訊息」？**
+
+離題的訊息在 INPUT_GUARD 就回固定說明，不會進入 A5 和 G-O2。如果把詐騙訊息判成離題，學生就拿不到 165 轉介。不做詐騙教學不等於不處理這類訊息，所以它仍然算在範圍內。
+
+**口試問題：A5 只看有沒有 165，會不會太寬鬆？**
+
+A5 的目的是確保學生遇到可疑訊息時知道可以找誰，不是評估詐騙教學的品質；詐騙教學已經不在專題範圍內。「不得鼓勵加入」這類內容由 A6（無投資建議）和人工判定把關。

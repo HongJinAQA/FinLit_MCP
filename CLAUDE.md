@@ -19,7 +19,7 @@
 ## 開發規則
 1. 只做使用者本次指定的階段或里程碑，完成後停下來，不要開始下一個。
 2. 只使用架構書 v2 第 2 節與架構書 v3 第 2 節列出的套件；不得新增其他套件（例如 LangChain、LlamaIndex）。若認為必要，先說明理由並等待確認。
-3. app.py 只負責畫面；知識問答、練習教練與查證一律透過 shared/entry.py 執行（由 entry 依系統分派到 System 1 或 System 2），練習的引擎操作透過 shared/sim/ 執行。
+3. app.py 只負責畫面；知識問答與練習教練一律透過 shared/entry.py 執行（由 entry 依系統分派到 System 1 或 System 2），練習的引擎操作透過 shared/sim/ 執行。
 4. 資料庫操作只能寫在 shared/db.py；向量庫操作只能寫在 system1/retriever.py 與 scripts/ingest_docs.py。其他檔案不得直接寫 SQL 或呼叫 Chroma；servers/finlit_knowledge.py 只能透過 system1/retriever.py 的函式存取向量庫。
 5. 模型 ID、temperature、top_k、歷史輪數等設定一律從 config.yaml 讀取；金鑰只從 .env 讀取，不得寫進程式碼、紀錄、報告或 Git。
 6. 不得替 System 1 加入計算工具、輸出檢查、因回答內容而重試、學習者檔案、資料來源與時效標記、抓取失敗通知或 Guardrail；這些屬於 System 2。指南第 0.3 節列出的已知缺口不得「順手修正」。

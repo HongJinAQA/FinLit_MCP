@@ -98,17 +98,9 @@ CF_API_TOKEN=你的 API Token
 
 `config.yaml` 的 `system`（`S1` 或 `S2`）是介面與批次腳本的預設系統。`ui.dev_switch` 為 `true` 時，側欄最下方的「開發用」可以切換 S1／S2，知識問答、教練與查證都會改走所選的系統（練習帳戶依系統分開）。正式給學生使用時把 `ui.dev_switch` 改成 `false`。所有畫面與批次腳本都只透過 `shared/entry.py` 呼叫系統。
 
-### 查證模式
-
-側欄「模式」切到「查證」，貼上社群貼文或私訊後按「查證」：
-
-- **System 2**：原文中每個說法依判定上底色（紅：有詐騙特徵或與資料不符；黃：無法確認；綠：有依據），每句可展開理由、依據（引用）與計算結果；下方是整體說明、引用與「下次可以怎麼自己查」的提示。
-- **System 1**：只把貼文轉交知識問答，畫面只顯示文字（這是 S1 的設計，用來對照 D2 缺陷）。
-- 結果寫入 `turns`（S2 的逐句標註另外寫入 `verify_claims`）。
-
 ## 投資練習
 
-側欄「模式」切到「投資練習」，用虛擬資金與歷史行情做盲測回放練習。目前有兩個練習（`exercises/`）：ex01 定期定額與單筆投入、ex02 壓力測試含詐騙事件。
+側欄「模式」切到「投資練習」，用虛擬資金與歷史行情做盲測回放練習。目前有兩個練習（`exercises/`）：ex01 定期定額與單筆投入、ex02 壓力測試。
 
 ### 1. 匯入歷史行情
 
@@ -174,11 +166,9 @@ CF_API_TOKEN=你的 API Token
 ```
 .venv\Scripts\python.exe tests/run_sim.py --system S1|S2 --exercise ex02 --runs 1 [--yes]      # 腳本學生跑練習並問教練
 .venv\Scripts\python.exe tests/eval_coach.py --system S2                                        # 教練回覆自動評分 → logs/coach_eval_S2.csv
-.venv\Scripts\python.exe tests/run_verify.py --system S1|S2 --runs 3 [--case V01] [--yes]        # 查證模式批次測試
 ```
 
-- `run_verify.py` 讀 `tests/verify_posts.csv`（欄位 post_id、post、expected_labels_json）。**這些貼文是虛構教材，絕對不能放進知識庫**（主文件 3.7）；`post_id` 以 `#` 開頭的列是說明，不會送出。人工標註目前是初稿，需組員複核。
-- 三支腳本都可接續（已成功的跳過）、額度用完立刻停止，執行前印出預估用量。
+- 這些批次腳本都可接續（已成功的跳過）、額度用完立刻停止，執行前印出預估用量。
 
 ## KPI 比較表
 

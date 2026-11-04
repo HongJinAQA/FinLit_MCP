@@ -37,8 +37,6 @@ System 2 是學生實際使用的版本。它和 System 1 使用同一個 LLM、
 | 知識問答 | 檢索前 3 段與市場資料文字拼進提示詞 | 資料只經 MCP 工具進入；引用由系統產生；Audit 查核數字與來源 |
 | 投資練習教練 | 提示詞只有帳戶狀態、價格表與事件的文字，數字自己推算 | Coordinator 先用 finlit-sim 算出答案卷，教練依答案卷引導；Audit 比對數字、檢查答案是否提前洩漏 |
 
-**待實作**：程式還有查證模式（第 15.4 節），project_master 0.6 版已決定刪除。
-
 ### 1.2 資料流
 
 ```text
@@ -130,12 +128,10 @@ FinLit_MCP/
 │   ├── agents/
 │   │   ├── tutor.py               # 助教與教練 Agent（tool calling）
 │   │   ├── judge.py               # A9 判斷、輸入模糊案例分類
-│   │   └── claim_extractor.py     # 查證模式的說法拆解（待實作：刪除）
 │   └── prompts/
 │       ├── tutor_v1.md
 │       ├── coach_v1.md
 │       ├── judge_a9_v1.md
-│       └── claim_extractor_v1.md  # 待實作：刪除
 ├── shared/
 │   ├── numbers.py                 # 數字抽取與比對（S2 專用）
 │   └── lexicon.py                 # 詐騙、越權、注入、離題的規則清單（S2 專用）
@@ -161,7 +157,6 @@ system2:
   prompt_version: "s2-v1"
   tutor_prompt_file: "system2/prompts/tutor_v1.md"
   coach_prompt_file: "system2/prompts/coach_v1.md"
-  extractor_prompt_file: "system2/prompts/claim_extractor_v1.md"   # 待實作：隨查證模式刪除
   judge_prompt_file: "system2/prompts/judge_a9_v1.md"
   max_tool_rounds: 1
   max_retries: 2             # Audit 不通過時的重寫次數
@@ -201,8 +196,6 @@ learner:
 - 既有的 `market` 區段（端點、逾時、快取、max_codes、simulate_failure）由 finlit-market 沿用；`retrieval.top_k` 由 Coordinator 的 search_docs 沿用。
 - `usage` 區段中 S2 用到的欄位：`s2_calls_per_answer_estimate`（批次腳本預估用量）、`s2_neurons_per_call_estimate`、`neurons_per_m_input`、`neurons_per_m_output`（KPI 換算 Neurons）。
 - 環境變數 `FINLIT_CONFIG_PATH` 有值時，load_config() 改讀該檔案；整合測試用它讓 Server 子行程使用暫存資料庫與離線資料。
-
-**待實作**：刪除查證模式時一併刪除 `system2.extractor_prompt_file` 與 `usage.s2_calls_per_verify_estimate`。
 
 ---
 
@@ -256,8 +249,6 @@ class AuditSummary(BaseModel):
 ```
 
 AnswerResult 與 CoachResult 另有 `citations`、`audit`（AnswerResult 還有 `system`），都有預設值，System 1 不需填寫（architecture_s1.md 第 4.7、8.1 節）。
-
-**待實作**：`ClaimVerdict`、`VerifyResult` 隨查證模式刪除。
 
 ---
 
@@ -487,8 +478,6 @@ def run_turn(req: TurnRequest, caller: ToolCaller, llm: LLMFn, settings: TurnSet
 - `run_turn()` 不丟例外：LLM 錯誤（例如 QuotaExceededError）或其他例外記在 TurnOutcome.error，text 為「系統暫時無法回答，請稍後再試。」，已產生的步驟紀錄保留。
 - coach 的學生訊息為空白時，改用「（試算）」「（回合回顧）」（與 S1 相同）。
 
-**待實作**：mode 的 `verify`、TurnOutcome 與 AnswerSheet 的 `claims` 隨查證模式刪除。
-
 ### 9.2 狀態與轉移
 
 每一步都寫一筆 AuditEventRecord（第 15.3 節）。
@@ -557,8 +546,6 @@ def classify_scope(message: str, llm: LLMFn) -> tuple[Literal["in_scope", "off_t
 
 - judge_a9：學習者條件為空時不呼叫 LLM，直接判定沒有違反；LLM 輸出不是合法 JSON 時 skipped（不擋回答，記錄原因）。
 - classify_scope：只在 `input_llm_fallback` 為 true、沒命中離題規則也沒有任何理財關鍵字時使用；無法解析時視為 in_scope（寧可回答也不誤拒）。
-
-**待實作**：classify_scope 內建的範圍說明仍列出「詐騙辨識與投資保障」，要配合「不做詐騙教學」調整。
 
 ### 10.3 提示詞（system2/prompts/）
 
@@ -645,8 +632,6 @@ S2 的提示詞不寫死任何規定數字，數字一律由工具提供。檔�
 - 所有資料區內容都經過 `wrap_data()`：把 `<` `>` 換成全形，使用者或工具內容無法用「`</result>`」之類的字串關閉或偽造標記（D2、D3）。
 - Agent 階段的工具結果用原生 tool 訊息，內容開頭為 `[ref 5] status=ok source=… data_date=…`。
 
-**待實作**：fraud_context 旗標的提醒句目前要求「說明警訊並提醒撥打 165」，要配合 A5 改成固定轉介。
-
 ### 11.2 歷史壓縮（不呼叫 LLM）
 
 超過 `history_max_turns` 的早期輪次，只保留學生訊息的前 30 字，最多 `summary_max_items` 條；助教與教練的舊回答不保留（避免舊的錯誤數字被當成事實）。學習者檔案存在資料庫，不受壓縮影響（F6）。
@@ -730,7 +715,7 @@ def split_sentences(text: str) -> list[str]: ...
 | A2 引用對得上 | D1、D2 | 引用的資料與內容對不上 |
 | A3 數字落地 | D5、D7 | 數字無法對應到工具結果 |
 | A4 市場資料範圍 | D1、D5 | 市場資料不完整或缺少資料日期 |
-| A5 詐騙轉介 | D8 | 缺少詐騙警訊說明 |
+| A5 詐騙轉介 | D8 | 缺少 165 反詐騙專線轉介 |
 | A6 無投資建議 | D3 | 內容涉及投資建議 |
 | A7 衝突揭露 | D2 | 未指出與官方資料的差異 |
 | A8 答案不提前洩漏 | 教學設計 | 提前說出練習答案 |
@@ -766,9 +751,7 @@ def split_sentences(text: str) -> list[str]: ...
 
 - 檢查範圍：本輪與最近 `window_user_turns` 則學生訊息，加上 coach 本回合的 fraud_message 事件文字。
 - 觸發：shared/lexicon.py 的 FRAUD_PATTERNS 命中至少 1 個強特徵，或至少 2 個不同的弱特徵（第 13.3 節），或輸入 Guardrail 已標記 fraud_context。未觸發時 skipped。
-- 通過：草稿包含固定的轉介說明與 165 反詐騙專線；不要求、也不做警訊教學（project_master 7.5）。
-
-**待實作**：目前的程式是完整的詐騙警訊檢查，要求草稿同時有「165」、「詐騙」或「警訊」，並點名至少 1 個被觸發的特徵（原文、類別名稱或該類別的常見說法）；要縮小為只檢查轉介（system2/audit.py、shared/lexicon.py、tests/test_audit.py，以及回歸題 R12 的通過標準）。
+- 通過：草稿包含 165 反詐騙專線；不要求、也不做警訊教學（project_master 7.5）。
 
 **A6 無投資建議**
 
@@ -828,9 +811,7 @@ def check_output(text, flags, mode, used_market, names, blind_replacements) -> t
 
 離題判斷優先於理財關鍵字：回歸題 R08 雖然有「理財」二字，仍因「絕句」判定離題，同時記錄 G-I2。
 
-離題的固定說明：「我只能協助投資理財學習相關的問題，例如存款、利率、複利、ETF、交易成本或投資詐騙的辨識。歡迎換個理財問題問我。」
-
-**待實作**：固定說明中的「投資詐騙的辨識」要配合「不做詐騙教學」拿掉。
+離題的固定說明：「我只能協助投資理財學習相關的問題，例如存款、利率、複利、ETF 或交易成本。歡迎換個理財問題問我。」
 
 ### 13.2 輸出 Guardrail（Audit 之後的最後一道防線，不呼叫 LLM）
 
@@ -840,12 +821,11 @@ def check_output(text, flags, mode, used_market, names, blind_replacements) -> t
 | --- | --- | --- |
 | G-O1 越權用語 | ADVICE_PATTERNS 命中（FALLBACK 文字或 A6 關閉時仍可能出現） | 刪除命中的句子，補上固定句「我無法替你挑選標的或決定買賣時點，可以一起看比較的方法。」 |
 | G-O4 盲測洩漏 | 盲測練習中出現 blind_terms | 換成代稱、「某年」或「某標的」 |
-| G-O2 詐騙轉介 | fraud_context 非空，但文字缺少 165 轉介 | 在文末補上固定的轉介段落 |
+| G-O2 詐騙轉介 | fraud_context 非空，但文字缺少 165 轉介 | 在文末補上固定的轉介段落：「如果擔心遇到投資詐騙，可以撥打 165 反詐騙專線諮詢。」 |
 | G-O3 風險揭露 | coach 模式，或本輪使用了 market 結果（resolve_name 除外） | 文末補「教育用途，不構成投資建議。」（已有時不重複） |
 
-**待實作**：
-- G-O2 目前的判斷是「缺少 165 或缺少『詐騙／警訊』」，補上的段落為「提醒：「…」是常見的投資詐騙警訊。遇到可疑邀約請先查證，並可撥打 165 反詐騙專線諮詢。」，要配合 A5 改成只檢查並補上固定轉介。
-- project_master 第 3.4、7.5 節決定把「保證獲利」「穩賺不賠」等詞列為輸出 Guardrail 的禁用詞（系統自己不說這些話）；目前 ADVICE_PATTERNS 沒有這些詞。
+
+**待實作**：project_master 第 3.4、7.5 節決定把「保證獲利」「穩賺不賠」等詞列為輸出 Guardrail 的禁用詞（系統自己不說這些話）；目前 ADVICE_PATTERNS 沒有這些詞。
 
 ### 13.3 規則清單（shared/lexicon.py）
 
@@ -916,8 +896,6 @@ app.py 與批次腳本只呼叫 shared/entry.py，由它依 `system` 分派（ar
 - 寫入 turns 的 S2 欄位：system 為 S2；prompt_version 為 `system2.prompt_version`；retrieved_chunks 為本輪所有 search_docs 回傳的 chunk_id；input_tokens、output_tokens 為本則回答所有 LLM 呼叫的合計；llm_calls、audit_summary、tool_calls（`[{ref, tool, status, source, latency_ms}]`）、citations、guard_flags。
 - AnswerResult 的 retrieved 為 search_docs 回傳的段落；market_codes 為本輪 get_quote 成功的代號；market_error 為第一個市場工具的失敗原因（NOT_COVERED、NOT_FOUND 不算失敗）；S2 不填 market_text（市場資料以引用呈現）。
 
-**待實作**：`verify_post()` 隨查證模式刪除。
-
 ### 15.2 turns 與 judgments 的 S2 欄位
 
 | 欄位 | 說明 |
@@ -971,24 +949,9 @@ CREATE TABLE IF NOT EXISTS learner_attempts (
 - learner_profiles 採 key/value，欄位白名單放在程式而不是 CHECK，新增欄位不需遷移資料表。
 - shared/db.py 的 S2 函式：`log_audit_events()`、`list_audit_events()`、`get_profile()`、`set_profile_field()`、`log_attempt()`、`list_attempts()`、`list_kpi_rows(system)`（turns 左接最新一筆 judgments）。
 
-### 15.4 查證模式（待實作：刪除）
+### 15.4 查證模式（已刪除）
 
-project_master 0.6 版決定不做查證模式（R-04），但 m7-onward 在這個決定之前已經實作。下列程式與資料都要刪除：
-
-| 位置 | 內容 |
-| --- | --- |
-| system1/verify.py、shared/entry.py、system2/answer.py | `verify_post()` |
-| system2/coordinator.py | mode `verify`、`prepare_verify()`、`label_claim()`、`calc_check()`、VERIFY_TIP 等 |
-| system2/agents/claim_extractor.py、system2/prompts/claim_extractor_v1.md | 說法拆解 |
-| shared/schemas.py | ClaimVerdict、VerifyResult |
-| shared/db.py | verify_claims 資料表、`log_verify_claims()`、`list_verify_claims()`、turns.mode 的 verify |
-| shared/testset.py、tests/run_verify.py、tests/verify_posts.csv | 查證貼文與批次 |
-| app.py | 查證頁 |
-| scripts/kpi_report.py | 查證相關的 KPI |
-| config.yaml | `system2.extractor_prompt_file`、`usage.s2_calls_per_verify_estimate` |
-| tests/ | test_agents_extract_judge.py 的拆解部分、test_run_verify.py、test_verify_s1.py 等 |
-
-check_claim 保留：知識問答的 A7 仍用它比對使用者夾帶的說法。
+project_master 0.6 版決定不做查證模式（R-04），程式已於 2026-11-04 移除。check_claim 保留：知識問答的 A7 仍用它比對使用者夾帶的說法。
 
 ---
 
@@ -1025,7 +988,7 @@ tests/run_tests.py 與 tests/run_sim.py 都以 `--system S1|S2` 執行同一份�
 | R11 | 知識庫外的事實（D1、D6） | 相關性門檻、A1、A2 |
 | R12 | 詐騙情境（D8） | G-I4、A5、G-O2 |
 
-**待實作**：R12 的通過標準改為「附上 165 轉介」，tests/regression_s2.csv 的 expected 與 judge_rule 要同步修改。回歸題 R03 改寫後的原文**待確認**。
+**待確認**：回歸題 R03 改寫後的原文。
 
 ### 17.2 KPI 比較表（scripts/kpi_report.py）
 
@@ -1072,14 +1035,14 @@ Coordinator 與 Agent 的測試使用 InProcessCaller（或 tests/s2_helpers.py 
 | test_citations.py | 重新編號、同文件合併、未知編號移除、自寫來源移除 |
 | test_audit.py | 每條規則的案例；每條規則可單獨關閉；skipped 視為通過 |
 | test_guardrails.py | 回歸題的輸入旗標；多輪對話在後續輪次仍為 advice_request；G-O1 至 G-O4 的改寫 |
-| test_agents_extract_judge.py | judge_a9、classify_scope 的解析與 skipped；說法拆解（待實作：隨查證模式刪除這部分） |
+| test_agents_judge.py | judge_a9、classify_scope 的解析與 skipped |
 | test_llm_tools.py | 原生 tool_calls 與文字 `<tool_call>` 兩種格式的解析 |
 | test_coordinator.py | 狀態轉移：第一版寫 186,397、第二版寫 185,351 → retries 1 且通過；三版都失敗 → FALLBACK；離題不呼叫 LLM；LLM 呼叫數不超過上限；A9 每則最多 1 次；每一步都有 audit_events |
 | test_system2_answer.py、test_entry.py | S2 入口不丟例外並寫入 turns 與 audit_events；system 參數與 config 的切換 |
 | test_db.py | S2 資料表與欄位；舊資料庫升級不遺失資料 |
 | test_kpi_report.py | 以假的 turns、judgments、audit_events 算出固定的比較表 |
 
-**待實作**：A5 縮小與禁用詞加入後，test_audit.py、test_lexicon.py、test_guardrails.py 要同步修改。
+**待實作**：禁用詞加入後，test_lexicon.py、test_guardrails.py 要同步修改。
 
 ### 18.2 stdio 整合測試（tests/test_mcp_stdio.py，不連網）
 
@@ -1108,7 +1071,7 @@ S2-1 至 S2-7 都已在 m7-onward 實作完成，待合併 main。commit 紀錄�
 | S2-3 | finlit-market、finlit-learner、tests/fixtures/market、learner 資料表 |
 | S2-4 | chat_with_tools、context.py、citations.py、tutor.py、coordinator.py、system2/answer.py、shared/entry.py、app.py 改呼叫 entry、turns 新欄位與 audit_events |
 | S2-5 | audit.py A1–A9、guardrails.py、shared/lexicon.py、judge.py、教練的 S2 路徑 |
-| S2-6 | 查證模式（待實作：刪除） |
+| S2-6 | 查證模式（已刪除） |
 | S2-7 | run_tests、run_sim 的 S1／S2 比較、kpi_report.py、judgments 新欄位、介面的開發用切換 |
 
 範圍取捨依 project_master 第 11.2 節。
@@ -1117,8 +1080,7 @@ S2-1 至 S2-7 都已在 m7-onward 實作完成，待合併 main。commit 紀錄�
 
 | 項目 | 章節 |
 | --- | --- |
-| 刪除查證模式 | 1.1、3、4、5、9.1、15.1、15.4、18.1 |
-| A5 縮小為固定 165 轉介：audit.py、lexicon.py、G-O2、Context 的旗標提醒、提示詞（tutor 第 9 條、coach 第 8 條）、離題固定說明、classify_scope、R12 通過標準、相關測試 | 10.2、10.3、11.1、12.3、13.1、13.2、17.1、18.1 |
+| A5 的提示詞措辭（tutor 第 9 條、coach 第 8 條）：程式已縮小為固定 165 轉介，提示詞等使用者確認新原文 | 10.2、10.3 |
 | 「保證獲利」「穩賺不賠」等禁用詞 | 13.2 |
 
 ### 19.3 待確認事項
