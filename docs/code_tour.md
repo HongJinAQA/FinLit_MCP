@@ -309,7 +309,7 @@ S1 是一般開發者第一版會做出來的樣子：RAG 加上把帳戶原始�
 | exercises/ex02_stress_fraud.yaml、tests/regression_s2.csv | ex02 標題改為「壓力測試」並刪除辨識詐騙的學習目標；R12 通過標準改為附 165 轉介 | | fraud_message 事件保留，作為 A5 的測試情境 |
 | tests/test_agents_judge.py（由 test_agents_extract_judge.py 改名）與其他測試 | 刪除查證測試；A5、G-O2 改測只看 165 | | |
 
-**還沒改：** tutor_v1.md 第 9 條與 coach_v1.md 第 8 條仍要求「說明警訊」。提示詞要使用者確認原文（CLAUDE.md 第 12 條）；模型照舊說明警訊也能通過 A5，所以不影響執行。
+**提示詞：** 經使用者確認，tutor_v1.md 第 9 條與 coach_v1.md 第 8 條改為只提醒撥打 165，不再要求說明警訊。
 
 **口試問題：為什麼範圍判斷還要留「疑似投資詐騙的訊息」？**
 
