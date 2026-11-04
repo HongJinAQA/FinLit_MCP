@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 from pydantic import BaseModel
 
 from shared.config import PROJECT_ROOT, load_config
-from shared.schemas import AuditSummary, Citation, ClaimVerdict
+from shared.schemas import AuditSummary, Citation
 from shared.sim.models import (
     AccountState,
     DividendLine,
@@ -46,7 +46,7 @@ CREATE TABLE IF NOT EXISTS turns (
   run_no            INTEGER,                          -- 第幾次執行，1 至 3
   market_codes      TEXT,                             -- JSON 陣列，本題實際找到資料的代號
   market_error      TEXT,                             -- 市場資料抓取失敗原因；NULL 代表沒有錯誤
-  mode              TEXT,                             -- qa、coach 或 verify
+  mode              TEXT,                             -- qa 或 coach
   account_id        INTEGER,                          -- 練習帳戶，問答時為 NULL
   round_no          INTEGER,                          -- 回合，問答時為 NULL
   trigger           TEXT,                             -- chat、pre_trade、round_review
@@ -140,16 +140,6 @@ CREATE TABLE IF NOT EXISTS learner_attempts (
   turn_id     INTEGER,
   created_at  TEXT NOT NULL
 );
-
-CREATE TABLE IF NOT EXISTS verify_claims (
-  turn_id        INTEGER NOT NULL REFERENCES turns(id),
-  claim_no       INTEGER NOT NULL,
-  span           TEXT NOT NULL,
-  label          TEXT NOT NULL CHECK (label IN ('red','yellow','green')),
-  reasons_json   TEXT NOT NULL,
-  evidence_json  TEXT NOT NULL,
-  PRIMARY KEY (turn_id, claim_no)
-);
 """
 
 # 舊版資料庫沒有的欄位：欄位名稱 → 型別；_connect() 發現缺少時以 ALTER TABLE 補上
@@ -199,7 +189,7 @@ class TurnRecord(BaseModel):
     run_no: int | None = None
     market_codes: list[str] = []
     market_error: str | None = None
-    mode: Literal["qa", "coach", "verify"] | None = "qa"   # 舊版資料庫的列為 None
+    mode: Literal["qa", "coach"] | None = "qa"   # 舊版資料庫的列為 None
     account_id: int | None = None
     round_no: int | None = None
     trigger: Literal["chat", "pre_trade", "round_review"] | None = None
@@ -652,7 +642,7 @@ def find_sim_account(user_id: str, exercise_id: str, system: str) -> int | None:
     return row[0] if row and row[0] is not None else None
 
 
-# ---------- System 2：Audit 紀錄、學習者檔案、查證結果、KPI（架構書 v3 第 5.13 節） ----------
+# ---------- System 2：Audit 紀錄、學習者檔案、KPI（架構書 v3 第 5.13 節） ----------
 
 
 def log_audit_events(turn_id: int, events: list[AuditEventRecord]) -> None:
@@ -735,37 +725,6 @@ def list_attempts(user_id: str) -> list[dict]:
         data = dict(row)
         raw = data.pop("detail_json")
         data["detail"] = json.loads(raw) if raw else None
-        result.append(data)
-    return result
-
-
-def log_verify_claims(turn_id: int, claims: list[ClaimVerdict]) -> None:
-    """寫入查證模式的逐句標註；同一則回答的同一個 claim 編號重複寫入時覆寫。"""
-    with closing(_connect()) as conn, conn:
-        conn.executemany(
-            """
-            INSERT OR REPLACE INTO verify_claims (turn_id, claim_no, span, label, reasons_json, evidence_json)
-            VALUES (?, ?, ?, ?, ?, ?)
-            """,
-            [
-                (turn_id, c.id, c.span, c.label, json.dumps(c.reasons, ensure_ascii=False),
-                 json.dumps(c.evidence_refs))
-                for c in claims
-            ],
-        )
-
-
-def list_verify_claims(turn_id: int) -> list[dict]:
-    """列出某則回答的查證標註，依 claim_no 排序；reasons、evidence 還原成清單。"""
-    with closing(_connect()) as conn:
-        rows = conn.execute(
-            "SELECT * FROM verify_claims WHERE turn_id = ? ORDER BY claim_no", (turn_id,)
-        ).fetchall()
-    result = []
-    for row in rows:
-        data = dict(row)
-        data["reasons"] = json.loads(data.pop("reasons_json"))
-        data["evidence"] = json.loads(data.pop("evidence_json"))
         result.append(data)
     return result
 

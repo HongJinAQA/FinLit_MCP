@@ -1,4 +1,4 @@
-"""三個對外入口的 S1／S2 分派：app.py 與批次腳本只呼叫這裡（架構書 v3 第 5.12 節）。
+"""兩個對外入口的 S1／S2 分派：app.py 與批次腳本只呼叫這裡（架構書 v3 第 5.12 節）。
 
 system 為 None 時讀 config 的 system。S1 路徑呼叫 system1 的同名函式，S2 路徑呼叫 system2.answer；
 兩邊都在函式內才 import，切換時不載入另一邊的模組。
@@ -7,7 +7,7 @@ system 為 None 時讀 config 的 system。S1 路徑呼叫 system1 的同名函�
 from typing import Literal, Optional
 
 from shared.config import load_config
-from shared.schemas import AnswerResult, CoachResult, Turn, VerifyResult
+from shared.schemas import AnswerResult, CoachResult, Turn
 from shared.sim.models import Order
 
 SystemName = Literal["S1", "S2"]
@@ -63,21 +63,3 @@ def coach_reply(
 
     return s1_coach(user_id, session_id, account_id, trigger, message, history, pending_orders,
                     eval_target, test_case_id, run_no)
-
-
-def verify_post(
-    user_id: str,
-    post: str,
-    session_id: str,
-    test_case_id: Optional[str] = None,
-    run_no: Optional[int] = None,
-    system: Optional[SystemName] = None,
-) -> VerifyResult:
-    """查證模式；S1 只把貼文轉交 answer()，S2 逐句拆解查證。"""
-    if _system(system) == "S2":
-        from system2.answer import verify_post as s2_verify
-
-        return s2_verify(user_id, post, session_id, test_case_id, run_no)
-    from system1.verify import verify_post as s1_verify
-
-    return s1_verify(user_id, post, session_id, test_case_id, run_no)

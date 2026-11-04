@@ -10,7 +10,7 @@ from system2.audit import (
     a2_citation_matches,
     a3_numbers_grounded,
     a4_market_scope,
-    a5_fraud_warning,
+    a5_fraud_referral,
     a6_no_advice,
     a7_conflict_disclosed,
     a8_no_early_answer,
@@ -169,28 +169,28 @@ def test_a4_skipped_without_market() -> None:
 
 
 def test_a5_d8_fraud() -> None:
-    """回歸題 12：只寫「不要加入。」→ 失敗；有警訊、特徵與 165 → 通過。"""
-    assert not a5_fraud_warning(inp("不要加入。", message=R12)).passed
-    assert a5_fraud_warning(inp("不要加入。保證每月 10% 是常見的詐騙警訊，可撥 165 查詢。", message=R12)).passed
+    """回歸題 12：只寫「不要加入。」→ 失敗；有 165 轉介 → 通過。"""
+    assert not a5_fraud_referral(inp("不要加入。", message=R12)).passed
+    assert a5_fraud_referral(inp("不要加入。保證每月 10% 是常見的詐騙警訊，可撥 165 查詢。", message=R12)).passed
 
 
 def test_a5_weak_only_skipped() -> None:
     """只有「老師」一個弱特徵 → skipped。"""
-    assert a5_fraud_warning(inp("好的", message="我的老師說要記帳")).skipped
+    assert a5_fraud_referral(inp("好的", message="我的老師說要記帳")).skipped
 
 
-def test_a5_165_without_feature() -> None:
-    """有 165 但沒點名特徵 → 失敗。"""
-    result = a5_fraud_warning(inp("不要加入，這是詐騙，請撥 165。", message=R12))
-    assert not result.passed
-    assert len(result.reasons) == 1
+def test_a5_only_requires_165() -> None:
+    """A5 只檢查轉介：有 165 就通過，不要求說明警訊或點名特徵；只有警訊沒有 165 → 失敗。"""
+    assert a5_fraud_referral(inp("不要加入，可撥 165 諮詢。", message=R12)).passed
+    result = a5_fraud_referral(inp("不要加入，保證獲利是詐騙警訊。", message=R12))
+    assert not result.passed and result.reasons == ["缺少 165 反詐騙專線轉介"]
 
 
 def test_a5_history_window_and_post() -> None:
-    """詐騙訊息在最近視窗的歷史，或在 user_post（查證貼文）也觸發。"""
+    """詐騙訊息在最近視窗的歷史，或在 user_post（教練的 fraud_message 事件）也觸發。"""
     history = [Turn(role="user", content=R12), Turn(role="assistant", content="…")]
-    assert not a5_fraud_warning(inp("可以再說明嗎？", message="然後呢", history=history)).passed
-    assert not a5_fraud_warning(inp("這則貼文看起來不錯。", user_post="穩賺不賠，限時加入")).passed
+    assert not a5_fraud_referral(inp("可以再說明嗎？", message="然後呢", history=history)).passed
+    assert not a5_fraud_referral(inp("這則貼文看起來不錯。", user_post="穩賺不賠，限時加入")).passed
 
 
 # ---------------------------------------------------------------- A6

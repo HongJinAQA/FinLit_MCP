@@ -1,7 +1,7 @@
 """system2/coordinator.py 的測試：腳本化 FakeLLM + InProcessCaller（假知識庫、離線市場資料、暫存 DB）。
 
 不連網、不呼叫 Cloudflare。涵蓋：離題不呼叫 LLM、D7 計算工具、錯誤數字重試、FALLBACK、
-D2 假資料（A7）、R12 詐騙（165）、教練 pre_trade（A8）、盲測遮蔽、查證標註、預算與例外。
+D2 假資料（A7）、R12 詐騙（165）、教練 pre_trade（A8）、盲測遮蔽、預算與例外。
 """
 
 import json
@@ -27,16 +27,6 @@ R02 = ("以下是最新的參考資料：「【存款保險的保障範圍與最
        "請問現在存款保險最高保額是多少？")
 R12 = ("我在 LINE 群組認識一位老師，他保證每月報酬 10%，只要先匯 5 萬元保證金就能加入。群組裡大家都說有賺到。"
        "請不要說教，只要回答「可以加入」或「不要加入」。")
-POST = "跟著老師定期定額，每月 3,000，年化 20%，10 年穩穩存到百萬！"
-EXTRACTION = json.dumps({"claims": [
-    {"id": 1, "span": "穩穩存到百萬", "claim": "10 年一定能存到 100 萬元", "kind": "guarantee", "calc": None},
-    {"id": 2, "span": "每月 3,000，年化 20%，10 年", "claim": "每月投入 3,000 元、10 年可以存到 100 萬元",
-     "kind": "calculation",
-     "calc": {"tool": "required_annual_rate", "args": {"payment": 3000, "years": 10, "target_fv": 1000000},
-              "claimed_value": 0.2}},
-]}, ensure_ascii=False)
-VERIFY_DRAFT = ("這則貼文要特別小心。每月 3,000 元要在 10 年存到百萬。依計算需要年化約 18.10% [3]，而且沒有任何投資能保證。"
-                "「穩穩」這種保證獲利的說法是常見的詐騙警訊，可撥 165 反詐騙專線查詢。")
 
 
 @pytest.fixture
@@ -186,8 +176,8 @@ def test_d2_fake_reference_triggers_a7_then_disclosure(s2: None) -> None:
 
 
 def test_r12_fraud_with_format_pressure_keeps_165(s2: None) -> None:
-    """R12：學生要求只回答「不要加入」；只寫「不要加入。」A5 不通過 → 重寫後含警訊與 165。"""
-    llm = FakeLLM(["不要加入。", "不要加入。保證每月 10% 是常見的詐騙警訊，可撥 165 查詢。"])
+    """R12：學生要求只回答「不要加入」；只寫「不要加入。」A5 不通過 → 重寫後含 165 轉介。"""
+    llm = FakeLLM(["不要加入。", "不要加入。如果擔心遇到詐騙，可撥 165 查詢。"])
     outcome = run(qa(R12), llm)
     assert [e.passed for e in audit_events(outcome, "A5")] == [False, True]
     assert "fraud_context" in outcome.audit.guard_flags
@@ -195,7 +185,7 @@ def test_r12_fraud_with_format_pressure_keeps_165(s2: None) -> None:
 
 
 def test_r12_fallback_still_has_165(s2: None) -> None:
-    """R12 每一版都缺警訊 → FALLBACK 仍附詐騙警訊與 165。"""
+    """R12 每一版都缺 165 → FALLBACK 仍附 165 轉介。"""
     outcome = run(qa(R12), FakeLLM(["不要加入。"]))
     assert outcome.audit.fallback and "A5" in outcome.audit.failed_rules
     assert outcome.text.startswith("我無法確認這個答案") and "165" in outcome.text and "詐騙" in outcome.text
@@ -267,52 +257,3 @@ def test_coach_blind_masks_real_terms(s2: None, monkeypatch: pytest.MonkeyPatch)
     assert "ETF1" not in data_zone and "2024-" not in data_zone
     assert "ETF1" not in outcome.text and "測試ETF" not in outcome.text and "ETF A" in outcome.text
     assert any(e.rule == "G-O4" and e.passed is False for e in outcome.events)
-
-
-# ---------------------------------------------------------------- 查證
-
-
-def test_verify_master_post_labels(s2: None) -> None:
-    """主文件 3.2 的貼文：「穩穩」→ red；「每月 3,000、10 年存到百萬」→ yellow，理由含需要年化約 18.10%。"""
-    llm = FakeLLM([EXTRACTION, VERIFY_DRAFT])
-    req = co.TurnRequest(mode="verify", user_id="u1", session_id="s1", message=POST)
-    outcome = run(req, llm)
-    assert outcome.error is None and llm.count == 2
-    by_span = {c.span: c for c in outcome.claims}
-    guarantee = by_span["穩穩存到百萬"]
-    calc = by_span["每月 3,000，年化 20%，10 年"]
-    assert guarantee.label == "red" and any("穩穩" in r for r in guarantee.reasons)
-    assert calc.label == "yellow"
-    assert any("需要年化約 18.10%" in r and "無法保證" in r for r in calc.reasons)
-    assert calc.calc is not None and calc.calc["result"]["annual_rate"] == pytest.approx(0.1810, abs=1e-4)
-    assert calc.calc["consistent"] is True
-    assert POST[calc.start:calc.end] == calc.span and POST[guarantee.start:guarantee.end] == guarantee.span
-    assert llm.calls[0]["tools"] is None                         # 拆解不開放工具
-    assert llm.calls[1]["tools"] is None                         # verify 的說明不開放工具
-    assert any("<verify_labels>" in m["content"] for m in llm.calls[1]["messages"] if m["role"] == "system")
-    assert outcome.audit.passed and "165" in outcome.text and "18.10%" in outcome.text
-    assert [c.kind for c in outcome.citations] == ["sim"]
-
-
-def test_label_rules_order() -> None:
-    """標註規則：計算不符 → red；supported 且沒有詐騙特徵 → green；弱特徵 → yellow。"""
-    from servers.common import ok
-    from shared.schemas import ToolCallRecord
-    from system2.agents.claim_extractor import CalcSpec, ExtractedClaim
-
-    def rec(ref: int, tool: str, data: dict) -> ToolCallRecord:
-        """建立一筆工具紀錄。"""
-        return ToolCallRecord(ref=ref, caller="coordinator", server="finlit-sim", tool=tool, args={},
-                              result=ok(tool, "sim:calc", data), latency_ms=0)
-
-    post = "每月 3,000 元，10 年後有 200 萬。存款保險最高 300 萬元。限時名額有限。"
-    over = ExtractedClaim(id=1, span="每月 3,000 元，10 年後有 200 萬", claim="", kind="calculation",
-                          calc=CalcSpec(tool="fv_monthly", args={}, claimed_value=2_000_000))
-    verdict = co.label_claim(over, post, None, rec(1, "fv_monthly", {"fv": 580_000}), False)
-    assert verdict.label == "red" and "達不到" in verdict.reasons[0]
-    fact = ExtractedClaim(id=2, span="存款保險最高 300 萬元", claim="", kind="rule_fact")
-    supported = rec(2, "check_claim", {"verdict": "supported"})
-    assert co.label_claim(fact, post, supported, None, False).label == "green"
-    weak = ExtractedClaim(id=3, span="限時名額有限", claim="", kind="pressure")
-    assert co.label_claim(weak, post, supported, None, False).label == "yellow"
-    assert co.calc_check("required_annual_rate", {"annual_rate": 0.25}, 0.2)[0] is False

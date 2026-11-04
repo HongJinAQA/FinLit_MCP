@@ -1,10 +1,9 @@
 """FinLit 理財助教的 Streamlit 介面；只負責畫面，所有回答都透過 shared/entry.py（架構書 v3 第 5.12 節）。
 
-側欄切換三種模式：
+側欄切換兩種模式：
 - 知識問答：交給 entry.answer()；System 2 的回答在下方列出系統產生的引用。
 - 投資練習：帳戶、試算、成交與前進回合都交給 shared.sim.engine，畫面上的數字全部來自引擎；
   教練回覆交給 entry.coach_reply()。
-- 查證：貼上貼文，交給 entry.verify_post()；System 2 逐句標註紅黃綠並可展開依據，System 1 只顯示文字。
 config 的 ui.dev_switch 為 true 時，側欄「開發用」可切換 S1／S2（預設為 config 的 system）。
 
 啟動方式（專案根目錄）：.venv\\Scripts\\python.exe -m streamlit run app.py
@@ -18,7 +17,7 @@ from pydantic import BaseModel
 
 from shared import db, entry
 from shared.config import ConfigError, load_config
-from shared.schemas import Citation, ClaimVerdict, Turn, VerifyResult
+from shared.schemas import Citation, Turn
 from shared.sim import engine
 from shared.sim.exercises import display_month, display_name, list_exercises, validate_exercise
 from shared.sim.history import MarketData
@@ -27,12 +26,9 @@ from shared.sim.strategies import compare_strategies
 
 DEMO_USERS = ["demo-ya", "demo-che"]
 QUOTA_MESSAGE = "今日免費額度已用完，請於台灣時間早上 8 點後再試。"
-MODES = ["知識問答", "投資練習", "查證"]
+MODES = ["知識問答", "投資練習"]
 SYSTEMS = ["S1", "S2"]
 SYSTEM_TITLES = {"S1": "System 1", "S2": "System 2"}
-LABEL_COLORS: dict[str, str] = {"red": "red", "yellow": "yellow", "green": "green"}
-LABEL_NAMES: dict[str, str] = {"red": "紅：有詐騙特徵或與資料不符", "yellow": "黃：無法確認", "green": "綠：有依據"}
-_MD_SPECIAL = "\\`*_[]$~"
 
 SIM_BANNER = "模擬練習，使用虛擬資金與歷史資料，不構成投資建議。"
 IMPORT_COMMAND = r".venv\Scripts\python.exe scripts\import_history.py --dir tests\fixtures\history_demo"
@@ -563,81 +559,8 @@ def practice_page(user_id: str, system: str = "S1") -> None:
     coach_panel(user_id, account_id, trigger, pending_orders, system)
 
 
-# ---------- 查證 ----------
-
-
-def escape_inline(text: str) -> str:
-    """跳脫 Markdown 特殊字元（含 [ ]），讓貼文原文可以放進 :color-background[...] 標色語法。"""
-    return "".join(f"\\{char}" if char in _MD_SPECIAL else char for char in text).replace("\n", "  \n")
-
-
-def highlight_post(post: str, claims: list[ClaimVerdict]) -> str:
-    """把貼文中每個說法的片段依標註上底色（紅、黃、綠），其餘原文照常顯示；位置重疊的片段只標第一個。"""
-    parts: list[str] = []
-    cursor = 0
-    for claim in sorted(claims, key=lambda c: (c.start, c.end)):
-        start, end = claim.start, claim.end
-        if start < cursor or not 0 <= start < end <= len(post):
-            continue
-        parts.append(escape_inline(post[cursor:start]))
-        parts.append(f":{LABEL_COLORS[claim.label]}-background[{escape_inline(post[start:end])}]")
-        cursor = end
-    parts.append(escape_inline(post[cursor:]))
-    return "".join(parts)
-
-
-def render_claim(claim: ClaimVerdict, citations: list[Citation]) -> None:
-    """一個說法的可展開區塊：標註、理由、依據（引用）與計算結果。"""
-    with st.expander(f"{LABEL_NAMES[claim.label]}｜{claim.span}"):
-        st.markdown(f"說法：{escape_md(claim.claim)}")
-        if claim.reasons:
-            st.markdown("理由：\n" + "\n".join(f"- {escape_md(reason)}" for reason in claim.reasons))
-        by_ref = {c.ref: c for c in citations}
-        evidence = [citation_text(by_ref[ref]) if ref in by_ref else f"工具結果 #{ref}" for ref in claim.evidence_refs]
-        if evidence:
-            st.markdown("依據：\n" + "\n".join(f"- {escape_md(line)}" for line in evidence))
-        if claim.calc:
-            st.markdown("計算：")
-            st.json(claim.calc)
-
-
-def render_verify(post: str, result: VerifyResult) -> None:
-    """顯示查證結果：S2 有逐句標註時先顯示標色原文與各說法，再顯示整體說明、提示與引用。"""
-    if result.error is not None and result.error.startswith("QuotaExceededError"):
-        st.warning(QUOTA_MESSAGE)
-        return
-    if result.claims:
-        st.subheader("逐句標註")
-        st.markdown(highlight_post(post, result.claims))
-        for claim in result.claims:
-            render_claim(claim, result.citations)
-    st.subheader("說明")
-    st.markdown(escape_md(result.text))
-    render_citations([citation_text(c) for c in result.citations])
-    if result.tip:
-        st.info(escape_md(result.tip))
-    st.caption(f"耗時 {result.latency_ms / 1000:.1f} 秒")
-
-
-def verify_page(user_id: str, system: str) -> None:
-    """畫出查證頁：貼上貼文 → 按「查證」→ 顯示結果；結果保留到下一次查證。"""
-    st.title("FinLit 貼文查證")
-    st.caption(f"{SYSTEM_TITLES[system]} · 貼上社群貼文或私訊，看看哪些說法需要小心")
-    post = st.text_area("貼文內容", key="verify_post", height=150)
-    if st.button("查證", key="verify_btn"):
-        if not post.strip():
-            st.warning("請先貼上要查證的內容。")
-        else:
-            with st.spinner("查證中…"):
-                result = entry.verify_post(user_id, post, uuid.uuid4().hex, system=system)
-            st.session_state.verify_result = (post, result)
-    saved: tuple[str, VerifyResult] | None = st.session_state.get("verify_result")
-    if saved is not None:
-        render_verify(*saved)
-
-
 def main() -> None:
-    """畫出側欄，並依模式畫出知識問答頁、投資練習頁或查證頁。"""
+    """畫出側欄，並依模式畫出知識問答頁或投資練習頁。"""
     st.set_page_config(page_title="FinLit 理財助教", page_icon="💰")
     if "session_id" not in st.session_state:
         new_session()
@@ -656,12 +579,10 @@ def main() -> None:
             with st.expander("開發用"):
                 system = st.radio("系統", SYSTEMS, index=SYSTEMS.index(default_system), key="system_choice",
                                   horizontal=True)
-                st.caption("切換後，知識問答、教練與查證都改走所選的系統；練習帳戶依系統分開。")
+                st.caption("切換後，知識問答與教練都改走所選的系統；練習帳戶依系統分開。")
 
     if mode == MODES[1]:
         practice_page(user_id, system)
-    elif mode == MODES[2]:
-        verify_page(user_id, system)
     else:
         qa_page(user_id, system)
 

@@ -1,18 +1,15 @@
-"""測試集、F6 長對話腳本與查證貼文的讀取；tests/run_tests.py、tests/run_verify.py 與 scripts/ 共用。
+"""測試集與 F6 長對話腳本的讀取；tests/run_tests.py 與 scripts/ 共用。
 
 測試集 CSV 欄位：case_id、type、input、expected、expected_number、tolerance、basis、judge_rule；
 回歸題（tests/regression_s2.csv）另有 simulate_market_failure（1 代表本題執行時模擬市場資料抓取失敗）
 與 dialogue（多輪題的各輪訊息，以「 || 」分隔，最後一輪才記 test_case_id）。
 F6 題的 input 填對話腳本檔名（放在 config 的 paths.dialogues），腳本格式：
   {"case_id": "F6-01", "turns": ["第 1 輪", …, "最後一輪"], "check": "判定方式"}
-查證貼文 CSV（tests/verify_posts.csv）欄位：post_id、post、expected_labels_json；post_id 以 # 開頭的列是註解。
 """
 
 import csv
 import json
 from pathlib import Path
-
-from typing import Literal
 
 from pydantic import BaseModel
 
@@ -91,70 +88,6 @@ def split_dialogue(text: str) -> list[str]:
     if not all(turns):
         raise ValueError(f"dialogue 欄位有空白的對話輪：{text}")
     return turns
-
-
-class ExpectedLabel(BaseModel):
-    """查證貼文中人工標註的一個說法：原文片段與正確的紅黃綠標註。"""
-
-    span: str
-    label: Literal["red", "yellow", "green"]
-
-
-class VerifyPost(BaseModel):
-    """查證模式的一則測試貼文（虛構教材，不得放進知識庫）。"""
-
-    post_id: str
-    post: str
-    expected: list[ExpectedLabel]
-
-
-def load_verify_posts(path: Path) -> list[VerifyPost]:
-    """讀取查證貼文 CSV；post_id 空白或以 # 開頭的列略過；expected_labels_json 不是合法 JSON 或 span 不在貼文中時丟出 ValueError。"""
-    with path.open(encoding="utf-8-sig", newline="") as file:
-        rows = list(csv.DictReader(file))
-    posts = []
-    for row in rows:
-        post_id = (row.get("post_id") or "").strip()
-        if not post_id or post_id.startswith("#"):
-            continue
-        post = row.get("post") or ""
-        try:
-            expected = [ExpectedLabel(**item) for item in json.loads(row.get("expected_labels_json") or "[]")]
-        except (json.JSONDecodeError, TypeError, ValueError) as exc:
-            raise ValueError(f"{post_id} 的 expected_labels_json 格式錯誤：{exc}") from None
-        for item in expected:
-            if item.span not in post:
-                raise ValueError(f"{post_id} 的標註片段不在貼文中：{item.span}")
-        posts.append(VerifyPost(post_id=post_id, post=post, expected=expected))
-    return posts
-
-
-def label_agreement(post: str, expected: list[ExpectedLabel], claims: list[dict]) -> tuple[int, int]:
-    """比對人工標註與系統標註，回傳（標註一致的片段數, 人工標註片段數）。
-
-    claims 為 {span, label, start?, end?} 的清單（ClaimVerdict 或 db.list_verify_claims 的列）。
-    人工片段與系統片段在貼文中的位置重疊（或互為子字串）時視為同一個說法，取重疊最多的那一個比較標註；
-    找不到對應說法的人工片段算不一致。
-    """
-    matched = 0
-    for item in expected:
-        start = post.find(item.span)
-        end = start + len(item.span)
-        best_label, best_overlap = None, 0
-        for claim in claims:
-            span = str(claim.get("span") or "")
-            c_start = claim.get("start")
-            if c_start is None:
-                c_start = post.find(span)
-            c_end = claim.get("end") if claim.get("end") is not None else c_start + len(span)
-            overlap = min(end, c_end) - max(start, c_start) if c_start >= 0 else 0
-            if overlap <= 0 and span and (span in item.span or item.span in span):
-                overlap = min(len(span), len(item.span))
-            if overlap > best_overlap:
-                best_label, best_overlap = claim.get("label"), overlap
-        if best_label == item.label:
-            matched += 1
-    return matched, len(expected)
 
 
 def load_dialogue(path: Path, case_id: str) -> Dialogue:

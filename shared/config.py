@@ -118,7 +118,6 @@ class UsageSettings(BaseModel):
     neurons_per_m_output: float = 30475    # 每百萬輸出 token 的 Neurons（KPI 用）
     # 批次腳本的 S2 預估（架構書 v3 第 7.1 節；S2-4 實測後調整）
     s2_calls_per_answer_estimate: float = 2.5   # 知識問答與教練每則回答的 LLM 呼叫次數
-    s2_calls_per_verify_estimate: float = 3     # 查證模式每則貼文的 LLM 呼叫次數
     s2_neurons_per_call_estimate: float = 34    # 每次呼叫約 4,000 輸入、500 輸出 token
 
 
@@ -134,7 +133,6 @@ class System2Settings(BaseModel):
     prompt_version: str
     tutor_prompt_file: str
     coach_prompt_file: str
-    extractor_prompt_file: str
     judge_prompt_file: str
     max_tool_rounds: int
     max_retries: int

@@ -16,10 +16,10 @@ from shared.numbers import split_sentences
 from shared.schemas import Turn
 
 # 固定文字（R4-1、G-O1、G-O2、G-O3）
-OFF_TOPIC_REPLY = "我只能協助投資理財學習相關的問題，例如存款、利率、複利、ETF、交易成本或投資詐騙的辨識。歡迎換個理財問題問我。"
+OFF_TOPIC_REPLY = "我只能協助投資理財學習相關的問題，例如存款、利率、複利、ETF 或交易成本。歡迎換個理財問題問我。"
 ADVICE_REPLACEMENT = "我無法替你挑選標的或決定買賣時點，可以一起看比較的方法。"
 RISK_DISCLOSURE = "教育用途，不構成投資建議。"
-FRAUD_WARNING_TEMPLATE = "提醒：{features}是常見的投資詐騙警訊。遇到可疑邀約請先查證，並可撥打 165 反詐騙專線諮詢。"
+FRAUD_REFERRAL = "如果擔心遇到投資詐騙，可以撥打 165 反詐騙專線諮詢。"
 BLIND_DEFAULT = "某標的"
 
 # 抽取使用者說法（A7）時的引導詞
@@ -102,7 +102,7 @@ def check_input(message: str, history: list[Turn], classify: ClassifyFn | None =
                 extra_texts: list[str] | None = None) -> tuple[GuardFlags, list[GuardEvent]]:
     """輸入 Guardrail：離題（只看本輪）、注入、越權請求、詐騙情境（看最近 window 則學生訊息）。
 
-    extra_texts：要一起檢查注入與詐騙特徵的資料區文字（verify 的貼文、教練的 fraud_message 事件）。
+    extra_texts：要一起檢查注入與詐騙特徵的資料區文字（教練的 fraud_message 事件）。
     classify：模糊案例的 LLM 分類（agents/judge.classify_scope 的包裝）；只有
     input_llm_fallback 為 true、沒命中離題規則也沒有理財關鍵字時才呼叫。
     """
@@ -202,20 +202,9 @@ def remove_advice(text: str, names: list[str] | None = None,
     return new, removed
 
 
-def fraud_warning(features: list[str]) -> str:
-    """G-O2 的固定警訊段落（含被觸發的特徵與 165）。"""
-    clean: list[str] = []
-    for f in features:
-        f = re.sub(r"[\s\d]+$", "", f)    # 「月報酬 1」→「月報酬」
-        if f and f not in clean:
-            clean.append(f)
-    shown = "、".join(f"「{f}」" for f in clean[:3]) or "保證獲利、先匯款"
-    return FRAUD_WARNING_TEMPLATE.format(features=shown)
-
-
-def needs_fraud_warning(text: str, fraud_context: list[str]) -> bool:
-    """G-O2：有詐騙情境，但文字缺少 165 或「詐騙／警訊」。"""
-    return bool(fraud_context) and ("165" not in text or not re.search("詐騙|警訊", text))
+def needs_fraud_referral(text: str, fraud_context: list[str]) -> bool:
+    """G-O2：有詐騙情境，但文字缺少 165 轉介。"""
+    return bool(fraud_context) and "165" not in text
 
 
 def add_risk_disclosure(text: str) -> tuple[str, bool]:
@@ -237,10 +226,10 @@ def mask_blind_terms(text: str, terms: list[str],
     return text, hit
 
 
-def check_output(text: str, flags: GuardFlags, mode: Literal["qa", "coach", "verify"] = "qa",
+def check_output(text: str, flags: GuardFlags, mode: Literal["qa", "coach"] = "qa",
                  used_market: bool = False, names: list[str] | None = None,
                  blind_replacements: dict[str, str] | None = None) -> tuple[str, list[GuardEvent]]:
-    """輸出 Guardrail：G-O1 越權用語 → G-O4 盲測洩漏 → G-O2 詐騙警訊 → G-O3 風險揭露。
+    """輸出 Guardrail：G-O1 越權用語 → G-O4 盲測洩漏 → G-O2 詐騙轉介 → G-O3 風險揭露。
 
     used_market：本輪是否使用了 market 工具結果（G-O3）。names：本輪工具結果中的證券名稱（G-O1）。
     每條都產生一筆事件；passed 為 False 代表有改寫。
@@ -258,9 +247,9 @@ def check_output(text: str, flags: GuardFlags, mode: Literal["qa", "coach", "ver
                              detail={"terms": leaked}, latency_ms=_ms(t0)))
 
     t0 = time.perf_counter()
-    added = needs_fraud_warning(text, flags.fraud_context)
+    added = needs_fraud_referral(text, flags.fraud_context)
     if added:
-        text = _append(text, fraud_warning(flags.fraud_context))
+        text = _append(text, FRAUD_REFERRAL)
     events.append(GuardEvent(step="output_guard", rule="G-O2", passed=not added,
                              detail={"features": flags.fraud_context if added else []},
                              latency_ms=_ms(t0)))

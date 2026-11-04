@@ -256,7 +256,7 @@ def test_old_judgments_upgraded_and_new_tables_created(db_path: Path) -> None:
     assert (rows[0]["tool_calls"], rows[0]["citations"], rows[0]["guard_flags"], rows[0]["audit_summary"]) == ([], [], [], None)
     with closing(sqlite3.connect(db_path)) as conn:
         tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
-    assert {"audit_events", "learner_profiles", "learner_attempts", "verify_claims"} <= tables
+    assert {"audit_events", "learner_profiles", "learner_attempts"} <= tables
 
 
 def test_new_database_judgments_match_upgraded(db_path: Path, tmp_path: Path) -> None:
@@ -275,7 +275,7 @@ def test_new_database_judgments_match_upgraded(db_path: Path, tmp_path: Path) ->
 
 
 def test_log_turn_s2_fields_and_events_in_one_call(db_path: Path) -> None:
-    """S2 欄位寫入讀回；events 與 turns 同時寫入；S1 未提供 llm_calls 時存 1、S2 存 NULL；mode 可為 verify。"""
+    """S2 欄位寫入讀回；events 與 turns 同時寫入；S1 未提供 llm_calls 時存 1、S2 存 NULL。"""
     from shared.schemas import AuditSummary, Citation
 
     summary = AuditSummary(passed=True, failed_rules=[], retries=1, fallback=False, llm_calls=3,
@@ -288,13 +288,13 @@ def test_log_turn_s2_fields_and_events_in_one_call(db_path: Path) -> None:
         db.AuditEventRecord(step_no=3, step="audit", attempt=0, rule="A3", passed=True, detail={}),
     ]
     turn_id = db.log_turn(
-        _s2_record(mode="verify", audit_summary=summary, llm_calls=3, citations=[citation],
+        _s2_record(mode="coach", audit_summary=summary, llm_calls=3, citations=[citation],
                    tool_calls=[{"ref": 1, "tool": "search_docs", "status": "ok", "source": "kb:x", "latency_ms": 12}],
                    guard_flags=["injection"]),
         events=events,
     )
     row = db.get_turn(turn_id)
-    assert row.mode == "verify" and row.llm_calls == 3
+    assert row.mode == "coach" and row.llm_calls == 3
     assert row.audit_summary == summary
     assert row.citations == [citation]
     assert row.tool_calls[0]["tool"] == "search_docs"
@@ -335,20 +335,6 @@ def test_learner_profile_and_attempts(db_path: Path) -> None:
     assert [(a["result"], a["detail"]) for a in db.list_attempts("u")] == [("wrong", None), ("correct", {"answer": 71})]
     with pytest.raises(ValueError):
         db.log_attempt("u", "t", "great", None, None)
-
-
-def test_verify_claims_round_trip(db_path: Path) -> None:
-    """查證標註寫入讀回；同一 claim 編號重複寫入時覆寫。"""
-    from shared.schemas import ClaimVerdict
-
-    turn_id = db.log_turn(_s2_record(mode="verify"))
-    claim = ClaimVerdict(id=1, span="穩穩月賺 10%", start=0, end=7, claim="月賺 10%", label="red",
-                         reasons=["保證獲利"], evidence_refs=[2], calc=None)
-    db.log_verify_claims(turn_id, [claim, claim.model_copy(update={"id": 2, "label": "yellow"})])
-    db.log_verify_claims(turn_id, [claim.model_copy(update={"label": "green"})])
-    rows = db.list_verify_claims(turn_id)
-    assert [(r["claim_no"], r["label"], r["reasons"], r["evidence"]) for r in rows] == [
-        (1, "green", ["保證獲利"], [2]), (2, "yellow", ["保證獲利"], [2])]
 
 
 def test_list_kpi_rows_latest_judgment(db_path: Path) -> None:

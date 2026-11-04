@@ -3,6 +3,7 @@
 from shared.schemas import Turn
 from system2.guardrails import (
     ADVICE_REPLACEMENT,
+    FRAUD_REFERRAL,
     RISK_DISCLOSURE,
     GuardFlags,
     GuardParams,
@@ -135,16 +136,14 @@ def test_go1_s1_plus_coach_line() -> None:
     assert _rules(events)["G-O1"] is False
 
 
-def test_go2_adds_fraud_warning() -> None:
-    """G-O2：fraud_context 非空但缺 165 → 文末補警訊（D8）。"""
+def test_go2_adds_fraud_referral() -> None:
+    """G-O2：fraud_context 非空但缺 165 → 文末補固定轉介，不點名特徵；已有 165 時不改寫（D8）。"""
     flags = GuardFlags(fraud_context=["保證每月報酬", "月報酬 1", "先匯"])
     text, events = check_output("不要加入。", flags)
-    assert "165" in text
-    assert "「月報酬」" in text
-    assert "詐騙" in text
+    assert text == f"不要加入。\n\n{FRAUD_REFERRAL}"
     assert _rules(events)["G-O2"] is False
-    already, events = check_output("這是詐騙警訊，請撥 165。", flags)
-    assert already == "這是詐騙警訊，請撥 165。"
+    already, events = check_output("不要加入，請撥 165。", flags)
+    assert already == "不要加入，請撥 165。"
     assert _rules(events)["G-O2"] is True
 
 

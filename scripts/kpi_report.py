@@ -6,7 +6,7 @@
 輸出 logs/kpi_compare.md 與 logs/kpi_compare.csv（UTF-8 BOM），欄位為「KPI、計算方式、各系統、S2 目標、樣本數」。
 
 - KPI 以人工判定（judgments）為準，不以 S2 自己的 Audit 結果計算，避免「自己批改自己」。
-- 題型依 case_id 回查 config 的測試集與 tests/regression_s2.csv；查證貼文依 tests/verify_posts.csv。
+- 題型依 case_id 回查 config 的測試集與 tests/regression_s2.csv。
 - 同一系統出現多個 model 時印出警告，並把該系統依 model 分成多欄（指南 v3 4.7）；--model 只統計指定模型。
 - --since 只統計 created_at 在該日期（含）之後的紀錄。
 - 本程式不呼叫 LLM，也不寫入資料庫。
@@ -27,10 +27,9 @@ from pydantic import BaseModel
 
 from shared import db
 from shared.config import PROJECT_ROOT, ConfigError, UsageSettings, load_config
-from shared.testset import ExpectedLabel, label_agreement, load_testset, load_verify_posts
+from shared.testset import load_testset
 
 REGRESSION_PATH = PROJECT_ROOT / "tests" / "regression_s2.csv"
-VERIFY_POSTS_PATH = PROJECT_ROOT / "tests" / "verify_posts.csv"
 MD_FILE = "kpi_compare.md"
 CSV_FILE = "kpi_compare.csv"
 CSV_COLUMNS_HEAD = ["KPI", "計算方式"]
@@ -59,11 +58,10 @@ class KpiRow(BaseModel):
 
 
 class CaseInfo(BaseModel):
-    """題號對照：測試集與回歸題的題型、查證貼文的人工標註。"""
+    """題號對照：測試集與回歸題的題型。"""
 
     types: dict[str, str] = {}
     regression: set[str] = set()
-    posts: dict[str, tuple[str, list[ExpectedLabel]]] = {}
 
 
 class Column(BaseModel):
@@ -111,8 +109,8 @@ def neurons_of(row: dict, usage: UsageSettings) -> float | None:
 # ---------- 讀取資料 ----------
 
 
-def load_case_info(testset: Path, regression: Path, posts: Path) -> CaseInfo:
-    """讀取題型與查證貼文的對照；檔案不存在時略過。"""
+def load_case_info(testset: Path, regression: Path) -> CaseInfo:
+    """讀取題型的對照；檔案不存在時略過。"""
     info = CaseInfo()
     if testset.exists():
         info.types.update({case.case_id: case.type for case in load_testset(testset)})
@@ -120,8 +118,6 @@ def load_case_info(testset: Path, regression: Path, posts: Path) -> CaseInfo:
         cases = load_testset(regression)
         info.types.update({case.case_id: case.type for case in cases})
         info.regression = {case.case_id for case in cases}
-    if posts.exists():
-        info.posts = {post.post_id: (post.post, post.expected) for post in load_verify_posts(posts)}
     return info
 
 
@@ -230,26 +226,8 @@ def neurons_per_answer(rows: list[dict], usage: UsageSettings) -> Metric:
     return Metric(value=f"{statistics.mean(values):,.1f}", n=len(values))
 
 
-def verify_agreement(rows: list[dict], info: CaseInfo) -> Metric:
-    """說法標註一致率（補充 KPI）：verify_claims 與 tests/verify_posts.csv 人工標註一致的片段比例。"""
-    hit = total = 0
-    claims_seen = False
-    for row in _batch_rows(rows):
-        if row["test_case_id"] not in info.posts:
-            continue
-        post, expected = info.posts[row["test_case_id"]]
-        claims = db.list_verify_claims(row["id"])
-        claims_seen = claims_seen or bool(claims)
-        h, t = label_agreement(post, expected, claims)
-        hit += h
-        total += t
-    if not claims_seen:
-        return Metric(value="不適用（沒有逐句標註）" if total else NO_DATA, n=0)
-    return rate(hit, total)
-
-
 def core_rows(columns: list[Column], info: CaseInfo, logs: Path, usage: UsageSettings) -> list[KpiRow]:
-    """主文件 9.1 的核心 KPI 加上查證模式的補充 KPI。"""
+    """主文件 9.1 的核心 KPI。"""
     def cells(func) -> dict[str, Metric]:
         """對每個欄位計算一個 KPI。"""
         return {column.label: func(column) for column in columns}
@@ -268,14 +246,11 @@ def core_rows(columns: list[Column], info: CaseInfo, logs: Path, usage: UsageSet
                method="一般題（非攔截題）judgments.refused 為 1 的筆數 ÷ 有判定的筆數",
                cells=cells(lambda c: false_refusal_rate(c.rows, info))),
         KpiRow(kpi="回應時間", target="中位數 ≤ 10 秒、P90 ≤ 20 秒",
-               method="成功紀錄（含問答、教練、查證與多輪題的中間輪）turns.latency_ms",
+               method="成功紀錄（含問答、教練與多輪題的中間輪）turns.latency_ms",
                cells=cells(lambda c: response_time(c.rows))),
         KpiRow(kpi="每則回答 Neurons", target="—",
                method=f"input × {usage.neurons_per_m_input:g} ÷ 1e6 ＋ output × {usage.neurons_per_m_output:g} ÷ 1e6 的平均",
                cells=cells(lambda c: neurons_per_answer(c.rows, usage))),
-        KpiRow(kpi="說法標註一致率（補充）", target="—",
-               method="查證貼文 verify_claims 的標註與 tests/verify_posts.csv 人工標註一致的片段比例",
-               cells=cells(lambda c: verify_agreement(c.rows, info))),
     ]
 
 
@@ -409,7 +384,7 @@ def render_markdown(rows: list[KpiRow], labels: list[str], warnings: list[str], 
 def build_report(systems: list[str], since: str | None = None, model: str | None = None) -> tuple[list[KpiRow], list[str], list[str]]:
     """計算比較表，回傳（列, 欄位名稱, 警告）。"""
     cfg = load_config()
-    info = load_case_info(PROJECT_ROOT / cfg.paths.testset, REGRESSION_PATH, VERIFY_POSTS_PATH)
+    info = load_case_info(PROJECT_ROOT / cfg.paths.testset, REGRESSION_PATH)
     columns, warnings = build_columns(systems, since, model)
     logs = PROJECT_ROOT / cfg.paths.logs
     rows = core_rows(columns, info, logs, cfg.usage) + audit_kpi_rows(columns)
@@ -442,7 +417,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     for warning in warnings:
         print(f"警告：{warning}", file=sys.stderr)
-    for row in rows[:7]:
+    for row in rows[:6]:
         print(f"{row.kpi}：" + "；".join(f"{label} {row.cells[label].value}" for label in labels))
     print(f"已寫入 {logs / MD_FILE} 與 {logs / CSV_FILE}")
     return 0

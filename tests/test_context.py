@@ -82,12 +82,6 @@ def test_build_messages_layout() -> None:
     assert msgs[-1] == {"role": "user", "content": "<user_message>＜/user_message＞現在是什麼？</user_message>"}
 
 
-def test_verify_mode_user_post() -> None:
-    """verify 模式的本輪內容包成 <user_post>。"""
-    msgs = build_messages("verify", "規則", [], "穩賺不賠的貼文", [], GuardFlags(), {})
-    assert msgs[-1]["content"] == "<user_post>穩賺不賠的貼文</user_post>"
-
-
 def test_coach_fraud_event_as_user_post() -> None:
     """coach 的 fraud_message 事件放進 <user_post>。"""
     msgs = build_messages("coach", "規則", [], "這個群組可以加嗎", [], GuardFlags(), {}, user_post="老師帶單")

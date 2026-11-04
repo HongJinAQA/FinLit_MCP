@@ -1,9 +1,8 @@
-"""system2/answer.py 的測試：寫入 turns（S2 欄位）、audit_events、verify_claims；永遠不丟例外。
+"""system2/answer.py 的測試：寫入 turns（S2 欄位）、audit_events；永遠不丟例外。
 
 以 monkeypatch 把 get_caller 換成 InProcessCaller、chat_with_tools 換成 FakeLLM；不呼叫 Cloudflare。
 """
 
-import json
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -12,12 +11,12 @@ import pytest
 import system2.answer as s2
 from shared import db
 from shared.llm_client import QuotaExceededError
-from shared.schemas import AnswerResult, CoachResult, VerifyResult
+from shared.schemas import AnswerResult, CoachResult
 from shared.sim.models import Order
-from system2.coordinator import SYSTEM_ERROR_TEXT, VERIFY_TIP
+from system2.coordinator import SYSTEM_ERROR_TEXT
 from tests.fakes import FakeLLM, llm_reply, tool_call
 from tests.s2_helpers import caller, make_account, setup_s2, teardown_s2
-from tests.test_coordinator import D7, D7_CALL, D7_GOOD, EXTRACTION, POST, VERIFY_DRAFT
+from tests.test_coordinator import D7, D7_CALL, D7_GOOD
 
 
 @pytest.fixture
@@ -132,27 +131,6 @@ def test_coach_reply_bad_account_never_raises(s2env: pytest.MonkeyPatch) -> None
     use_llm(s2env, FakeLLM(["不會被呼叫"]))
     result = s2.coach_reply("u1", "sess", 9999, "chat", "你好", [])
     assert result.error is not None and result.text == s2.COACH_ERROR_TEXT
-
-
-def test_verify_post_writes_verify_claims(s2env: pytest.MonkeyPatch) -> None:
-    """verify_post()：回傳逐句標註與 tip，turns.mode 為 verify，verify_claims 寫入每個說法。"""
-    use_llm(s2env, FakeLLM([EXTRACTION, VERIFY_DRAFT]))
-    result = s2.verify_post("u1", POST, "sess", test_case_id="P01", run_no=1)
-    assert isinstance(result, VerifyResult) and result.error is None
-    assert result.tip == VERIFY_TIP and {c.label for c in result.claims} == {"red", "yellow"}
-    row = db.get_turn(result.turn_id)
-    assert row is not None and row.mode == "verify" and row.question == POST and row.llm_calls == 2
-    stored = db.list_verify_claims(result.turn_id)
-    assert [(c["claim_no"], c["label"]) for c in stored] == [(c.id, c.label) for c in result.claims]
-    assert json.dumps(stored, ensure_ascii=False).count("18.10%") >= 1
-
-
-def test_verify_post_quota_never_raises(s2env: pytest.MonkeyPatch) -> None:
-    """查證時額度用完：不丟例外，claims 為空。"""
-    use_llm(s2env, FakeLLM([QuotaExceededError("額度")]))
-    result = s2.verify_post("u1", POST, "sess")
-    assert result.error is not None and result.error.startswith("QuotaExceededError:")
-    assert result.claims == [] and result.text == SYSTEM_ERROR_TEXT
 
 
 def test_agent_update_profile_is_bound_to_user(s2env: pytest.MonkeyPatch) -> None:

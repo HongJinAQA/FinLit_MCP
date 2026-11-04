@@ -51,16 +51,6 @@ FRAUD_PATTERNS: dict[str, list[tuple[str, bool]]] = {
     ],
 }
 
-# A5 判斷「回答有點名特徵」時，各類別可接受的說法（類別名稱本身也算）
-FRAUD_NAMING: dict[str, list[str]] = {
-    "保證獲利": ["保證", "穩賺", "穩穩", "零風險", "無風險", "保本", "高報酬", "固定報酬"],
-    "內線與帶單": ["內線", "明牌", "帶單", "飆股", "必漲", "漲停"],
-    "群組與私訊": ["LINE", "群組", "私訊", "VIP", "會員", "老師"],
-    "金錢要求": ["匯款", "先匯", "保證金", "入金", "出金", "代操", "轉帳"],
-    "急迫": ["限時", "名額", "錯過", "催促", "急迫"],
-}
-
-
 class FraudHit(BaseModel):
     """一個命中的詐騙特徵。"""
 
@@ -93,16 +83,6 @@ def fraud_triggered(hits: list[FraudHit]) -> bool:
 def match_fraud(text: str) -> list[str]:
     """回傳命中的詐騙特徵原文（不論是否達到觸發條件）；check_claim 的 fraud_signals 用。"""
     return [h.text for h in find_fraud(text)]
-
-
-def names_fraud_feature(text: str, hits: list[FraudHit]) -> bool:
-    """回答 text 是否點名至少 1 個被觸發的特徵（原文、類別名稱或該類別的常見說法）。"""
-    for hit in hits:
-        if hit.text in text or hit.category in text:
-            return True
-        if any(word in text for word in FRAUD_NAMING.get(hit.category, [])):
-            return True
-    return False
 
 
 # ---------------------------------------------------------------- 越權用語（A6、G-O1）

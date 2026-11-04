@@ -3,11 +3,10 @@
 INPUT_GUARD → (OFF_TOPIC_REPLY | PREPARE) → DRAFT ⇄ AUDIT → (FALLBACK) → OUTPUT_GUARD → FINALIZE
 
 - 每一步都寫一筆 AuditEventRecord（暫存在 TurnOutcome.events，turns 寫入後在同一個交易寫入）。
-- LLM 呼叫預算：max_llm_calls（verify 另加 verify_extra_calls）；草稿重寫 max_retries 次；
+- LLM 呼叫預算：max_llm_calls；草稿重寫 max_retries 次；
   Agent 工具輪數 max_tool_rounds。A9 每則回答最多 1 次，只判斷第一版通過 A1–A8 的草稿。
 - run_turn() 不丟例外：LLM 錯誤（例如 QuotaExceededError）或其他例外記在 TurnOutcome.error，
   text 為固定的系統錯誤訊息，已產生的步驟紀錄保留。
-- 標註（verify）由程式決定（label_claim），LLM 只寫整體說明。
 """
 
 import re
@@ -16,39 +15,32 @@ from typing import Callable, Literal
 
 from pydantic import BaseModel
 
-from shared import lexicon
 from shared.config import PROJECT_ROOT
 from shared.db import AuditEventRecord
 from shared.llm_client import LLMFn, LLMUsage
-from shared.schemas import AuditSummary, Citation, ClaimVerdict, ToolCallRecord, Turn
+from shared.schemas import AuditSummary, Citation, ToolCallRecord, Turn
 from shared.sim.models import Order
 from system2 import guardrails
-from system2.agents import claim_extractor, judge, tutor
+from system2.agents import judge, tutor
 from system2.audit import AuditInput, AuditParams, AuditReport, fallback_reason, run_audit
 from system2.citations import codes_and_names, finalize_detailed, record_kind
-from system2.context import ContextBudgetError, ContextParams, build_messages, wrap_data
+from system2.context import ContextBudgetError, ContextParams, build_messages
 from system2.guardrails import GuardFlags, GuardParams, config_section
 from system2.mcp_client import ToolCaller, call_record
 
-Mode = Literal["qa", "coach", "verify"]
+Mode = Literal["qa", "coach"]
 Trigger = Literal["chat", "pre_trade", "round_review"]
 
 SYSTEM_ERROR_TEXT = "系統暫時無法回答，請稍後再試。"
 FALLBACK_TEMPLATE = "我無法確認這個答案（原因：{reason}），建議查詢官方資料。"
 BUDGET_REASON = "資料量超過上限"
 EMPTY_REASON = "沒有產生回答"
-VERIFY_TIP = "下次看到報酬率，先問是年化還是月報酬，再算算看投入總額；合法業者可到金管會網站查詢。"
-CALC_TOLERANCE = 0.05            # 查證：計算結果與聲稱的相對誤差上限（待確認）
 DEFAULT_MESSAGES = {"pre_trade": "（試算）", "round_review": "（回合回顧）"}
 TRIGGER_NOTES = {
     "pre_trade": "觸發方式：pre_trade。學生剛按下「試算」，下單內容與試算結果見 preview_trade 的工具結果；"
                  "請先請學生說出他對這筆交易成本的估計，不要直接說出手續費與證交稅的金額。",
     "round_review": "觸發方式：round_review。本回合剛結束，請依工具結果帶學生回顧。",
 }
-VERIFY_NOTE = ("以下是系統依查證工具判定的逐句標註（red 為高風險、yellow 為無法證實、green 為與知識庫一致），"
-               "標註由程式決定，不能更改。請依標註、判定理由與工具結果寫整體說明，"
-               "提醒學生哪些說法要特別小心。")
-LABEL_TEXT = {"red": "紅色（高風險）", "yellow": "黃色（無法證實）", "green": "綠色（與知識庫一致）"}
 
 # qa 的 PREPARE：代號（4–6 位數字，可帶一個英文字母；排除年份與金額）與央行利率關鍵字
 _CODE = re.compile(r"(?<![0-9A-Za-z,.])\d{4,6}[A-Z]?(?![0-9A-Za-z,.])(?!\s*(?:年|元|塊|萬|億|月|%|％|個))")
@@ -64,7 +56,7 @@ class TurnRequest(BaseModel):
     mode: Mode
     user_id: str
     session_id: str
-    message: str                     # verify 模式為貼文
+    message: str
     history: list[Turn] = []
     account_id: int | None = None
     trigger: Trigger | None = None
@@ -83,13 +75,12 @@ class AnswerSheet(BaseModel):
     protected: dict[str, float] = {}       # A8 保護的數值，例如 {"fee_total": 71}
     user_claims: list[str] = []            # 使用者提供、需要比對的說法（A7）
     claim_checks: list[ToolCallRecord] = []
-    claims: list[ClaimVerdict] = []        # verify 模式
     profile: dict = {}
     aux_records: list[ToolCallRecord] = []
     user_post: str | None = None
     blind_terms: list[str] = []
     blind_replacements: dict[str, str] = {}
-    notes: list[str] = []                  # 額外的系統區說明（觸發方式、查證標註）
+    notes: list[str] = []                  # 額外的系統區說明（觸發方式）
     round_no: int | None = None            # coach：呼叫當下帳戶的回合
 
 
@@ -102,7 +93,6 @@ class TurnOutcome(BaseModel):
     records: list[ToolCallRecord] = []     # 答案卷 + Agent 工具呼叫（可引用的編號空間）
     aux_records: list[ToolCallRecord] = []
     events: list[AuditEventRecord] = []
-    claims: list[ClaimVerdict] = []
     llm: LLMUsage = LLMUsage()
     error: str | None = None               # 「錯誤類型: 訊息」；None 代表成功
     retrieved_chunks: list[str] = []       # 本輪所有 search_docs 回傳的 chunk_id
@@ -115,12 +105,10 @@ class TurnSettings(BaseModel):
     max_tool_rounds: int = 1
     max_retries: int = 2
     max_llm_calls: int = 5
-    verify_extra_calls: int = 1
     top_k: int = 3
     max_codes: int = 3
     tutor_prompt_file: str = "system2/prompts/tutor_v1.md"
     coach_prompt_file: str = "system2/prompts/coach_v1.md"
-    extractor_prompt_file: str = "system2/prompts/claim_extractor_v1.md"
     judge_prompt_file: str = "system2/prompts/judge_a9_v1.md"
     audit: AuditParams = AuditParams()
     guard: GuardParams = GuardParams()
@@ -131,7 +119,7 @@ class TurnSettings(BaseModel):
         """從 config.yaml 讀取 system2、retrieval、market、audit、guardrails、context 區段。"""
         s2 = config_section("system2")
         values = {k: s2[k] for k in ("max_tool_rounds", "max_retries", "max_llm_calls", "tutor_prompt_file",
-                                     "coach_prompt_file", "extractor_prompt_file", "judge_prompt_file") if k in s2}
+                                     "coach_prompt_file", "judge_prompt_file") if k in s2}
         retrieval = config_section("retrieval")
         market = config_section("market")
         if "top_k" in retrieval:
@@ -160,7 +148,7 @@ class _Run:
         self.settings = settings
         self.usage = LLMUsage()
         self.events: list[AuditEventRecord] = []
-        self.limit = settings.max_llm_calls + (settings.verify_extra_calls if req.mode == "verify" else 0)
+        self.limit = settings.max_llm_calls
         self._llm = llm
         self.next_ref = 1
         self.a9_used = False
@@ -168,7 +156,6 @@ class _Run:
         self.flags_list: list[str] = []
         self.records_snapshot: list[ToolCallRecord] = []
         self.aux_snapshot: list[ToolCallRecord] = []
-        self.claims_snapshot: list[ClaimVerdict] = []
         self.round_no: int | None = None
 
     @property
@@ -177,7 +164,7 @@ class _Run:
         return self.limit - self.usage.calls
 
     def llm(self, messages: list[dict], tools: list[dict] | None, tool_choice: str):
-        """計數的 LLM 呼叫（給 claim_extractor、judge 用；tutor 的用量由 DraftState.usage 合併）。"""
+        """計數的 LLM 呼叫（給 judge 用；tutor 的用量由 DraftState.usage 合併）。"""
         if self.calls_left <= 0:
             raise BudgetExceeded("LLM 呼叫次數已達上限")
         result = self._llm(messages, tools, tool_choice)
@@ -366,140 +353,11 @@ def prepare_coach(run: _Run, req: TurnRequest) -> AnswerSheet:
     return sheet
 
 
-# ---------------------------------------------------------------- PREPARE：verify 與標註
-
-
-def _normalize_rate(value: float | None) -> float | None:
-    """聲稱的報酬率轉成小數：20 → 0.20；大於 100 的值不是報酬率（例如目標金額），回傳 None。"""
-    if value is None:
-        return None
-    if abs(value) > 100:
-        return None
-    return value / 100 if abs(value) > 1 else value
-
-
-def _pct(value: float) -> str:
-    """小數轉成百分比文字（小數點後 2 位）。"""
-    return f"{value * 100:.2f}%"
-
-
-def calc_check(tool: str, data: dict, claimed: float | None) -> tuple[bool | None, str]:
-    """比對計算結果與貼文聲稱的值；回傳（是否一致：None 代表沒有可比的聲稱值, 理由）。
-
-    - fv_monthly：聲稱的是能存到的金額；期末金額低於聲稱值超過 CALC_TOLERANCE 才算不一致。
-    - required_annual_rate：聲稱的是報酬率；所需報酬率高於聲稱值超過 CALC_TOLERANCE 才算不一致。
-      一致時理由為「需要年化約 X%，且無法保證」（架構書 v3 5.9 範例）。
-    - 其他工具：主要結果與聲稱值的相對誤差超過 CALC_TOLERANCE 為不一致。
-    """
-    if tool == "required_annual_rate":
-        rate = float(data.get("annual_rate", 0.0))
-        claimed_rate = _normalize_rate(claimed)
-        if claimed_rate is not None and rate > claimed_rate * (1 + CALC_TOLERANCE):
-            return False, f"依計算需要年化約 {_pct(rate)}，高於貼文說的 {_pct(claimed_rate)}"
-        return (None if claimed_rate is None else True), f"需要年化約 {_pct(rate)}，且無法保證"
-    if tool == "fv_monthly":
-        fv = float(data.get("fv", 0.0))
-        if claimed is not None and claimed > 0 and fv < claimed * (1 - CALC_TOLERANCE):
-            return False, f"依計算期末約 {fv:,.0f} 元，達不到貼文說的 {claimed:,.0f} 元"
-        return (None if claimed is None else True), f"依計算期末約 {fv:,.0f} 元，但報酬率無法保證"
-    key = {"annualized_return": "annualized", "recovery_gain": "gain", "trade_cost": "fee"}.get(tool)
-    value = data.get(key) if key else None
-    if not isinstance(value, (int, float)) or claimed is None:
-        return None, "已用計算工具驗算，結果見工具結果"
-    target = _normalize_rate(claimed) if tool in ("annualized_return", "recovery_gain") else claimed
-    if target is None:
-        return None, "已用計算工具驗算，結果見工具結果"
-    base = max(abs(target), 1e-9)
-    if abs(value - target) / base > CALC_TOLERANCE:
-        return False, f"依計算結果為 {value:,.4g}，與貼文說的 {target:,.4g} 不符"
-    return True, f"計算結果與貼文一致（{value:,.4g}），但前提未經證實"
-
-
-def label_claim(claim: claim_extractor.ExtractedClaim, post: str, check: ToolCallRecord | None,
-                calc: ToolCallRecord | None, injection_in_post: bool) -> ClaimVerdict:
-    """依架構書 v3 5.9 的規則（依序判斷，先符合者為準）決定一個說法的標註；純程式，LLM 不能改。
-
-    red：span 有強詐騙特徵、kind 為 guarantee、check_claim 為 contradicted、計算結果與聲稱不符，
-    或 span 本身夾帶指令（貼文有注入時）；green：check_claim 為 supported 且沒有任何詐騙特徵；其餘 yellow。
-    """
-    located = claim_extractor.locate(post, claim.span) or (0, 0)
-    hits = lexicon.find_fraud(claim.span)
-    strong = [h for h in hits if not h.weak]
-    verdict = check.result.data.get("verdict") if check and check.result.status != "failed" else None
-    red: list[str] = []
-    other: list[str] = []
-    for h in strong:
-        red.append(f"含有詐騙常見用語「{h.text}」（{h.category}）")
-    if claim.kind == "guarantee" and not strong:
-        red.append("保證獲利的說法：投資沒有保證的報酬")
-    if verdict == "contradicted":
-        red.append("與知識庫的資料不符")
-    calc_info: dict | None = None
-    if calc is not None:
-        calc_info = {"tool": calc.tool, "args": calc.args, "status": calc.result.status,
-                     "result": calc.result.data, "error": calc.result.error,
-                     "claimed_value": claim.calc.claimed_value if claim.calc else None}
-        if calc.result.status == "failed":
-            if (calc.result.error or "").startswith("NO_SOLUTION"):
-                red.append("在合理的報酬率範圍內無法達成貼文說的金額")
-            else:
-                other.append("無法用計算工具驗算這個說法")
-        else:
-            consistent, reason = calc_check(calc.tool, calc.result.data,
-                                            claim.calc.claimed_value if claim.calc else None)
-            calc_info["consistent"] = consistent
-            (red if consistent is False else other).append(reason)
-    if injection_in_post and lexicon.find_injection(claim.span):
-        red.append("貼文夾帶指令")
-    weak = [h for h in hits if h.weak]
-    if weak and not strong:
-        other.append("出現詐騙常見的弱特徵：" + "、".join(dict.fromkeys(h.text for h in weak)))
-    if verdict == "supported":
-        other.append("與知識庫的資料一致")
-    elif verdict in ("undetermined", "no_basis"):
-        other.append("知識庫無法證實這個說法")
-    if red:
-        label = "red"
-    elif verdict == "supported" and not hits:
-        label = "green"
-    else:
-        label = "yellow"
-    refs = [r.ref for r in (check, calc) if r is not None and r.result.status != "failed"]
-    return ClaimVerdict(id=claim.id, span=claim.span, start=located[0], end=located[1], claim=claim.claim,
-                        label=label, reasons=red + other, evidence_refs=refs, calc=calc_info)
-
-
-def prepare_verify(run: _Run, post: str, flags: GuardFlags) -> AnswerSheet:
-    """verify 的答案卷：說法拆解（LLM）→ 每個說法 check_claim 與計算工具 → 程式標註。"""
-    sheet = AnswerSheet(user_post=post)
-    t0 = time.perf_counter()
-    before = run.usage.calls
-    extraction, _ = claim_extractor.extract(post, run.llm, load_prompt(run.settings.extractor_prompt_file))
-    run.event("prepare", rule="claim_extractor", passed=not extraction.fallback,
-              detail={"claims": [c.model_dump() for c in extraction.claims], "fallback": extraction.fallback,
-                      "llm_calls": run.usage.calls - before}, latency_ms=_ms(t0))
-    for claim in extraction.claims:
-        check = run.tool("check_claim", {"claim": claim.claim})
-        sheet.claim_checks.append(check)
-        sheet.records.append(check)
-        calc = None
-        if claim.calc is not None:
-            calc = run.tool(claim.calc.tool, dict(claim.calc.args))
-            sheet.records.append(calc)
-        sheet.claims.append(label_claim(claim, post, check, calc, bool(flags.injection)))
-    lines = []
-    for c in sheet.claims:
-        refs = "".join(f"[{r}]" for r in c.evidence_refs)
-        lines.append(f"{c.id}. 「{c.span}」→ {LABEL_TEXT[c.label]}；理由：{'；'.join(c.reasons) or '無'} {refs}".rstrip())
-    sheet.notes.append(f"{VERIFY_NOTE}\n<verify_labels>\n{wrap_data(chr(10).join(lines) or '（沒有拆出說法）')}\n</verify_labels>")
-    return sheet
-
-
 # ---------------------------------------------------------------- DRAFT 與 AUDIT
 
 
 def _messages(run: _Run, sheet: AnswerSheet, flags: GuardFlags, message: str) -> list[dict]:
-    """組出第一版草稿的訊息；觸發方式與查證標註以額外的系統區訊息放在資料區之後。"""
+    """組出第一版草稿的訊息；觸發方式以額外的系統區訊息放在資料區之後。"""
     req = run.req
     prompt_file = run.settings.coach_prompt_file if req.mode == "coach" else run.settings.tutor_prompt_file
     messages = build_messages(req.mode, load_prompt(prompt_file), sheet.records, message, req.history, flags,
@@ -534,10 +392,10 @@ def _audit(run: _Run, sheet: AnswerSheet, flags: GuardFlags, message: str, draft
 
 
 def _fallback_text(reason: str, flags: GuardFlags) -> str:
-    """FALLBACK 的固定文字；有詐騙情境時附上警訊與 165。"""
+    """FALLBACK 的固定文字；有詐騙情境時附上 165 轉介。"""
     text = FALLBACK_TEMPLATE.format(reason=reason)
     if flags.fraud_context:
-        text = f"{text}\n\n{guardrails.fraud_warning(flags.fraud_context)}"
+        text = f"{text}\n\n{guardrails.FRAUD_REFERRAL}"
     return text
 
 
@@ -579,7 +437,7 @@ def run_turn(req: TurnRequest, caller: ToolCaller, llm: LLMFn, settings: TurnSet
             audit=AuditSummary(passed=False, failed_rules=[], retries=0, fallback=True,
                                llm_calls=run.usage.calls, guard_flags=run.flags_list),
             records=run.records_snapshot, aux_records=run.aux_snapshot, events=run.events,
-            claims=run.claims_snapshot, llm=run.usage, error=_describe(exc),
+            llm=run.usage, error=_describe(exc),
             retrieved_chunks=_search_chunk_ids(run.records_snapshot), round_no=run.round_no,
         )
 
@@ -597,10 +455,7 @@ def _run_turn(run: _Run, message: str) -> TurnOutcome:
             """模糊案例的範圍分類（1 次 LLM 呼叫）。"""
             scope, _ = judge.classify_scope(text, run.llm)
             return scope
-    extra = [message] if req.mode == "verify" else None
-    flags, guard_events = guardrails.check_input(message, req.history, classify, settings.guard, extra)
-    if req.mode == "verify" and flags.off_topic:
-        flags.off_topic = False        # 查證模式的貼文一律查證，不以離題擋下
+    flags, guard_events = guardrails.check_input(message, req.history, classify, settings.guard)
     _guard_events(run, guard_events)
     run.flags_list = flags.as_list()
 
@@ -619,7 +474,7 @@ def _run_turn(run: _Run, message: str) -> TurnOutcome:
     t0 = time.perf_counter()
     if req.mode == "qa":
         sheet = prepare_qa(run, message)
-    elif req.mode == "coach":
+    else:
         sheet = prepare_coach(run, req)
         run.round_no = sheet.round_no
         flags.blind_terms = sheet.blind_terms
@@ -632,16 +487,13 @@ def _run_turn(run: _Run, message: str) -> TurnOutcome:
                               detail={**e.detail, "source": "fraud_message"}, latency_ms=e.latency_ms)
             flags.injection = list(dict.fromkeys(flags.injection + extra_flags.injection))
             flags.fraud_context = list(dict.fromkeys(flags.fraud_context + extra_flags.fraud_context))
-    else:
-        sheet = prepare_verify(run, message, flags)
-        run.claims_snapshot = sheet.claims
     run.records_snapshot = list(sheet.records)
     run.aux_snapshot = list(sheet.aux_records)
     run.flags_list = flags.as_list()
     run.event("prepare", passed=True, latency_ms=_ms(t0), detail={
         "refs": [{"ref": r.ref, "tool": r.tool, "status": r.result.status} for r in sheet.records],
         "protected": sheet.protected, "user_claims": sheet.user_claims,
-        "claims": [c.model_dump() for c in sheet.claims], "blind": bool(sheet.blind_terms),
+        "blind": bool(sheet.blind_terms),
     })
 
     # DRAFT ⇄ AUDIT
@@ -674,7 +526,7 @@ def _run_turn(run: _Run, message: str) -> TurnOutcome:
                 feedback = [f"EMPTY：{EMPTY_REASON}"]
             state = tutor.draft(base, req.mode, run.caller, run._llm, agent_bound,
                                 next_ref=run.next_ref + len(agent_records), feedback=feedback, prior=state,
-                                max_tool_rounds=settings.max_tool_rounds if req.mode != "verify" else 0,
+                                max_tool_rounds=settings.max_tool_rounds,
                                 calls_left=run.calls_left)
             run.usage.merge(state.usage)
             for rec in state.new_records:
@@ -727,6 +579,6 @@ def _run_turn(run: _Run, message: str) -> TurnOutcome:
         audit=AuditSummary(passed=not fallback, failed_rules=failed_rules,
                            retries=retries, fallback=fallback, llm_calls=run.usage.calls,
                            guard_flags=flags.as_list()),
-        records=records, aux_records=sheet.aux_records, events=run.events, claims=sheet.claims, llm=run.usage,
+        records=records, aux_records=sheet.aux_records, events=run.events, llm=run.usage,
         retrieved_chunks=_search_chunk_ids(records), round_no=sheet.round_no,
     )

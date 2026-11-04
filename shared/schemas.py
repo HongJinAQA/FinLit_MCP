@@ -129,34 +129,3 @@ class CoachResult(BaseModel):
     error: str | None      # None 代表成功
     citations: list[Citation] = []
     audit: AuditSummary | None = None
-
-
-class ClaimVerdict(BaseModel):
-    """查證模式中一個說法的判定結果。"""
-
-    id: int
-    span: str                   # 貼文中的原文片段
-    start: int                  # span 在貼文中的位置，供介面標色
-    end: int
-    claim: str
-    label: Literal["red", "yellow", "green"]
-    reasons: list[str]          # 由程式產生的判定理由
-    evidence_refs: list[int]
-    calc: dict | None           # 計算工具的輸入與結果
-
-
-class VerifyResult(BaseModel):
-    """verify_post() 的回傳結果；error 為 None 代表成功。"""
-
-    text: str                   # 整體說明（S2 經過 Audit）
-    claims: list[ClaimVerdict]  # S1 為空清單
-    tip: str                    # 「你可以自己去哪裡查」的固定提示；S1 為空字串
-    citations: list[Citation] = []
-    model: str
-    prompt_version: str
-    latency_ms: int
-    input_tokens: int | None
-    output_tokens: int | None
-    turn_id: int | None
-    error: str | None
-    audit: AuditSummary | None = None

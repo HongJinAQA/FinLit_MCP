@@ -1,7 +1,6 @@
 """scripts/kpi_report.py 的測試：暫存資料庫填入假的 turns、judgments、audit_events，算出固定的比較表；不連線。"""
 
 import csv
-import json
 from collections.abc import Iterator
 from contextlib import closing
 from pathlib import Path
@@ -12,21 +11,15 @@ import scripts.kpi_report as kpi_report
 from shared import db
 from shared.config import load_config
 from shared.db import AuditEventRecord
-from shared.schemas import AuditSummary, ClaimVerdict
+from shared.schemas import AuditSummary
 
 TESTSET = "case_id,type,input\nF1-01,F1,q\nF4-01,F4,q\nM-01,M,q\n"
 REGRESSION = "case_id,type,input\nR01,F1,q\nR04,F5,q\nR12,F4,q\n"
-POST = "老師保證每月獲利 10%，賣出 ETF 證交稅 0.1%。"
-POSTS = [
-    ["post_id", "post", "expected_labels_json"],
-    ["T01", POST, json.dumps([{"span": "保證每月獲利 10%", "label": "red"},
-                              {"span": "賣出 ETF 證交稅 0.1%", "label": "green"}], ensure_ascii=False)],
-]
 
 
 @pytest.fixture
 def kpi_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[Path]:
-    """填入假金鑰；資料庫、logs、測試集、回歸題與查證貼文都換成暫存檔；回傳 logs 資料夾。"""
+    """填入假金鑰；資料庫、logs、測試集與回歸題都換成暫存檔；回傳 logs 資料夾。"""
     monkeypatch.setenv("CF_ACCOUNT_ID", "test-account")
     monkeypatch.setenv("CF_API_TOKEN", "test-token")
     load_config.cache_clear()
@@ -35,13 +28,10 @@ def kpi_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[Path]:
     logs.mkdir()
     (tmp_path / "testset.csv").write_text(TESTSET, encoding="utf-8")
     (tmp_path / "regression.csv").write_text(REGRESSION, encoding="utf-8")
-    with (tmp_path / "posts.csv").open("w", encoding="utf-8", newline="") as handle:
-        csv.writer(handle).writerows(POSTS)
     cfg.paths.db = str(tmp_path / "test.db")
     cfg.paths.logs = str(logs)
     cfg.paths.testset = str(tmp_path / "testset.csv")
     monkeypatch.setattr(kpi_report, "REGRESSION_PATH", tmp_path / "regression.csv")
-    monkeypatch.setattr(kpi_report, "VERIFY_POSTS_PATH", tmp_path / "posts.csv")
     yield logs
     load_config.cache_clear()
 
@@ -93,13 +83,6 @@ def _seed(logs: Path) -> None:
     _turn("S2", "F1-01", 8000, model="m2", summary=_summary(1, False), events=events,
           is_correct=1, citation_ok=1)
     _turn("S2", "R04", 12000, model="m2", summary=_summary(0, True), is_correct=1)
-    verify = _turn("S2", "T01", 10000, model="m2", mode="verify")
-    db.log_verify_claims(verify, [
-        ClaimVerdict(id=1, span="保證每月獲利 10%", start=2, end=12, claim="c", label="red", reasons=[],
-                     evidence_refs=[], calc=None),
-        ClaimVerdict(id=2, span="賣出 ETF 證交稅 0.1%", start=13, end=27, claim="c", label="green", reasons=[],
-                     evidence_refs=[], calc=None),
-    ])
 
 
 def _table(path: Path) -> dict[str, dict[str, str]]:
@@ -123,7 +106,6 @@ def test_report_core_kpis(kpi_env: Path) -> None:
         "誤拒率": ("50.0%（1/2）", "無資料", "≤ 10%"),
         "回應時間": ("中位數 3.5 秒、P90 5.5 秒", "中位數 10.0 秒、P90 11.6 秒", "中位數 ≤ 10 秒、P90 ≤ 20 秒"),
         "每則回答 Neurons": ("11.5", "無資料", "—"),
-        "說法標註一致率（補充）": ("無資料", "100.0%（2/2）", "—"),
     }
     for kpi, (s1, s2, target) in expect.items():
         assert (table[kpi]["S1"], table[kpi]["S2"], table[kpi]["S2 目標"]) == (s1, s2, target), kpi

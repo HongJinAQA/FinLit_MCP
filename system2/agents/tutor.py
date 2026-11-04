@@ -22,7 +22,7 @@ from shared.schemas import ToolCallRecord
 from system2.context import render_tool_message
 from system2.mcp_client import ToolCaller, call_record
 
-Mode = Literal["qa", "coach", "verify"]
+Mode = Literal["qa", "coach"]
 MAX_TOOL_CALLS_PER_ROUND = 4
 FEEDBACK_HEAD = "上一版草稿未通過檢查："
 FEEDBACK_TAIL = "請修正以上問題，重新寫出完整的回答；不要提到這段檢查說明。"
@@ -35,7 +35,6 @@ MODE_TOOLS: dict[str, list[str]] = {
            "recovery_gain", "trade_cost", "resolve_name", "get_quote", "get_valuation", "get_policy_rate",
            "update_profile"],
     "coach": ["get_snapshot", "preview_trade", "trade_cost", "recovery_gain", "search_docs", "update_profile"],
-    "verify": [],
 }
 
 

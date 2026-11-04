@@ -1,8 +1,8 @@
-"""System 2 的三個對外入口：answer()、coach_reply()、verify_post()（架構書 v3 第 5.12 節）。
+"""System 2 的兩個對外入口：answer()、coach_reply()（架構書 v3 第 5.12 節）。
 
 參數與回傳型別和 System 1 的同名函式完全相同（不含 system 參數）。每個函式建立 TurnRequest，
 取得 get_caller() 與 chat_with_tools，呼叫 coordinator.run_turn()，再把 turns 與 audit_events
-在同一個交易寫入（verify 另寫 verify_claims）。**永遠不丟例外**：任何例外都接住，text 為固定訊息、
+在同一個交易寫入。**永遠不丟例外**：任何例外都接住，text 為固定訊息、
 error 為「錯誤類型: 訊息」（例如 QuotaExceededError: ……）。
 """
 
@@ -19,13 +19,11 @@ from shared.schemas import (
     CoachResult,
     ToolCallRecord,
     Turn,
-    VerifyResult,
 )
 from shared.sim.models import Order
 from system2.coordinator import (
     DEFAULT_MESSAGES,
     SYSTEM_ERROR_TEXT,
-    VERIFY_TIP,
     TurnOutcome,
     TurnRequest,
     run_turn,
@@ -216,43 +214,4 @@ def coach_reply(
         text=text, model=model, prompt_version=prompt_version, latency_ms=latency_ms,
         input_tokens=record["input_tokens"], output_tokens=record["output_tokens"], turn_id=turn_id, error=error,
         citations=outcome.citations if outcome else [], audit=_audit(outcome),
-    )
-
-
-def verify_post(
-    user_id: str,
-    post: str,
-    session_id: str,
-    test_case_id: Optional[str] = None,
-    run_no: Optional[int] = None,
-) -> VerifyResult:
-    """查證模式（System 2）：逐句拆解、查證、程式標註紅黃綠，寫入 turns 與 verify_claims；永遠不丟例外。"""
-    start = time.perf_counter()
-    model, prompt_version = _settings()
-    outcome: TurnOutcome | None = None
-    error: str | None = None
-    try:
-        req = TurnRequest(mode="verify", user_id=user_id, session_id=session_id, message=post, history=[])
-        outcome, error = _run(req)
-        if outcome is not None:
-            error = outcome.error
-    except Exception as exc:  # noqa: BLE001
-        error = _describe(exc)
-    latency_ms = int((time.perf_counter() - start) * 1000)
-    text = outcome.text if outcome is not None and outcome.error is None else SYSTEM_ERROR_TEXT
-    claims = outcome.claims if outcome else []
-    model = _model(outcome, model)
-    record = _base_record(outcome, post, text, user_id, session_id, model, prompt_version, latency_ms, error,
-                          test_case_id, run_no, "verify")
-    turn_id, error = _log(record, outcome, error)
-    if turn_id is not None and claims:
-        try:
-            db.log_verify_claims(turn_id, claims)
-        except Exception as exc:  # noqa: BLE001
-            log_error = f"寫入查證標註失敗：{_describe(exc)}"
-            error = f"{error}；{log_error}" if error else log_error
-    return VerifyResult(
-        text=text, claims=claims, tip=VERIFY_TIP, citations=outcome.citations if outcome else [], model=model,
-        prompt_version=prompt_version, latency_ms=latency_ms, input_tokens=record["input_tokens"],
-        output_tokens=record["output_tokens"], turn_id=turn_id, error=error, audit=_audit(outcome),
     )

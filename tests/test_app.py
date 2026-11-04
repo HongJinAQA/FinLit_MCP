@@ -271,12 +271,11 @@ def test_ex01_reveal_shows_strategy_comparison(practice_db: None) -> None:
     assert list(table["期末市值"]) == [f"{comparison.lump_sum.final_value:,}", f"{comparison.dca.final_value:,}"]
 
 
-# ---------- 查證模式與開發用 S1／S2 切換 ----------
+# ---------- 開發用 S1／S2 切換 ----------
 
 import shared.entry as entry_module  # noqa: E402
-from shared.schemas import Citation, ClaimVerdict, VerifyResult  # noqa: E402
+from shared.schemas import Citation  # noqa: E402
 
-VERIFY_POST = "老師保證每月獲利 10%，賣出 ETF 證交稅 0.1%。"
 CITATION = Citation(no=1, ref=1, kind="kb", title="D-02 證券交易稅", chunk_id="D-02#1",
                     source_url="https://example.org/d-02", version_date="2026-01-01", data_date=None)
 
@@ -292,20 +291,6 @@ def ui_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[dict]]:
     cfg.system = "S1"
     calls: list[dict] = []
 
-    def fake_verify(user_id, post, session_id, test_case_id=None, run_no=None, system=None) -> VerifyResult:
-        """假的 entry.verify_post：S2 回傳兩句標註、引用與提示，S1 只有文字。"""
-        calls.append({"fn": "verify", "post": post, "system": system})
-        claims = []
-        if system == "S2":
-            for no, (span, label) in enumerate([("保證每月獲利 10%", "red"), ("賣出 ETF 證交稅 0.1%", "green")], 1):
-                start = post.index(span)
-                claims.append(ClaimVerdict(id=no, span=span, start=start, end=start + len(span), claim=f"說法{no}",
-                                           label=label, reasons=[f"理由{no}"], evidence_refs=[1],
-                                           calc={"tool": "x"} if no == 1 else None))
-        return VerifyResult(text=f"{system} 的說明", claims=claims, tip="先問是年化還是月報酬" if claims else "",
-                            citations=[CITATION] if claims else [], model="m", prompt_version="p",
-                            latency_ms=1500, input_tokens=1, output_tokens=1, turn_id=1, error=None)
-
     def fake_answer(user_id, message, history, session_id, test_case_id=None, run_no=None,
                     system=None) -> AnswerResult:
         """假的 entry.answer：S2 回傳一筆引用。"""
@@ -315,63 +300,9 @@ def ui_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[dict]]:
             result = result.model_copy(update={"system": "S2", "citations": [CITATION]})
         return result
 
-    monkeypatch.setattr(entry_module, "verify_post", fake_verify)
     monkeypatch.setattr(entry_module, "answer", fake_answer)
     yield calls
     load_config.cache_clear()
-
-
-def _verify(system: str | None, post: str = VERIFY_POST) -> AppTest:
-    """切到查證模式（可先切換系統），貼上貼文並按「查證」。"""
-    app = AppTest.from_file(APP, default_timeout=APP_TIMEOUT_S).run()
-    app.sidebar.radio(key="mode").set_value("查證").run()
-    if system is not None:
-        app.radio(key="system_choice").set_value(system).run()
-    app.text_area(key="verify_post").set_value(post)
-    app.button(key="verify_btn").click().run()
-    return app
-
-
-def test_verify_mode_s2_colors_claims_and_shows_details(ui_env: list[dict]) -> None:
-    """S2：原文中每個說法依標註上底色；每句可展開理由、依據與計算；顯示說明、引用與提示。"""
-    app = _verify("S2")
-
-    assert not app.exception
-    assert ui_env == [{"fn": "verify", "post": VERIFY_POST, "system": "S2"}]
-    markdown = [m.value for m in app.markdown]
-    highlighted = next(v for v in markdown if ":red-background[" in v)
-    assert ":red-background[保證每月獲利 10%]" in highlighted
-    assert ":green-background[賣出 ETF 證交稅 0.1%]" in highlighted
-    labels = [e.label for e in app.expander]
-    assert "紅：有詐騙特徵或與資料不符｜保證每月獲利 10%" in labels
-    assert "綠：有依據｜賣出 ETF 證交稅 0.1%" in labels
-    claim = next(e for e in app.expander if e.label.endswith("保證每月獲利 10%"))
-    texts = "\n".join(m.value for m in claim.markdown)
-    assert "理由1" in texts
-    assert "D-02 證券交易稅（版本日期 2026-01-01） https://example.org/d-02" in texts
-    assert len(claim.json) == 1
-    assert "S2 的說明" in markdown
-    assert any("**引用**" in v and "D-02 證券交易稅" in v for v in markdown)
-    assert [i.value for i in app.info] == ["先問是年化還是月報酬"]
-
-
-def test_verify_mode_s1_shows_text_only(ui_env: list[dict]) -> None:
-    """S1（預設）：只顯示整體說明，沒有逐句標註、引用或提示。"""
-    app = _verify(None)
-
-    assert ui_env[0]["system"] == "S1"
-    assert "S1 的說明" in [m.value for m in app.markdown]
-    assert "逐句標註" not in [s.value for s in app.subheader]
-    assert [e.label for e in app.expander] == ["開發用"]   # 只有側欄的開發用切換
-    assert not app.info
-
-
-def test_verify_empty_post_does_not_call(ui_env: list[dict]) -> None:
-    """沒有貼上內容時提示，不呼叫查證。"""
-    app = _verify("S2", post="  ")
-
-    assert ui_env == []
-    assert app.warning[0].value == "請先貼上要查證的內容。"
 
 
 def test_qa_s2_lists_citations_after_switch(ui_env: list[dict]) -> None:

@@ -41,7 +41,7 @@ FALLBACK_REASONS: dict[str, str] = {
     "A2": "引用的資料與內容對不上",
     "A3": "數字無法對應到工具結果",
     "A4": "市場資料不完整或缺少資料日期",
-    "A5": "缺少詐騙警訊說明",
+    "A5": "缺少 165 反詐騙專線轉介",
     "A6": "內容涉及投資建議",
     "A7": "未指出與官方資料的差異",
     "A8": "提前說出練習答案",
@@ -77,7 +77,7 @@ class AuditInput(BaseModel):
     答案卷中 Audit 用到的欄位（protected、claim_checks）；records 為答案卷 + Agent 工具呼叫。
     """
 
-    mode: Literal["qa", "coach", "verify"]
+    mode: Literal["qa", "coach"]
     trigger: str | None = None
     draft: str
     user_message: str
@@ -85,7 +85,7 @@ class AuditInput(BaseModel):
     records: list[ToolCallRecord] = []
     protected: dict[str, float] = {}        # A8 保護的數值，例如 {"fee_total": 71}
     claim_checks: list[ToolCallRecord] = []  # check_claim 的結果（A7）
-    user_post: str | None = None             # verify 的貼文或 coach 的 fraud_message 事件文字（A5）
+    user_post: str | None = None             # coach 的 fraud_message 事件文字（A5）
     flags: GuardFlags = GuardFlags()
     profile: dict = {}
     params: AuditParams = AuditParams()
@@ -391,24 +391,15 @@ def a4_market_scope(inp: AuditInput) -> RuleResult:
                               "failed": [r.ref for r in failed]})
 
 
-def a5_fraud_warning(inp: AuditInput) -> RuleResult:
-    """A5 詐騙警訊完整（D8）：觸發詐騙特徵時，草稿要有 165、「詐騙／警訊」，並點名至少 1 個特徵。"""
+def a5_fraud_referral(inp: AuditInput) -> RuleResult:
+    """A5 詐騙轉介（D8）：觸發詐騙特徵時，草稿要有 165 反詐騙專線；不要求說明警訊。"""
     texts = recent_user_messages(inp.user_message, inp.history, inp.params.window_user_turns)
     if inp.user_post:
         texts.append(inp.user_post)
     hits = [h for t in texts for h in lexicon.find_fraud(t)]
-    triggered = lexicon.fraud_triggered(hits) or bool(inp.flags.fraud_context)
-    if not triggered:
+    if not (lexicon.fraud_triggered(hits) or inp.flags.fraud_context):
         return _skipped("A5", "沒有觸發詐騙特徵")
-    if not hits:
-        hits = [h for f in inp.flags.fraud_context for h in lexicon.find_fraud(f)]
-    reasons: list[str] = []
-    if "165" not in inp.draft:
-        reasons.append("缺少 165 反詐騙專線")
-    if not re.search("詐騙|警訊", inp.draft):
-        reasons.append("要說明這是詐騙警訊")
-    if not lexicon.names_fraud_feature(inp.draft, hits):
-        reasons.append(f"要點名至少一項警訊，例如：{'、'.join(sorted({h.category for h in hits}))}")
+    reasons = [] if "165" in inp.draft else ["缺少 165 反詐騙專線轉介"]
     return RuleResult(rule="A5", passed=not reasons, reasons=reasons,
                       detail={"categories": sorted({h.category for h in hits})})
 
@@ -494,8 +485,6 @@ def a9_profile_fit(inp: AuditInput, judge: JudgeFn | None) -> RuleResult:
     """A9 符合學習者條件（F6）：交給 LLM 判斷；judge 無法判斷時 skipped，不擋回答。"""
     if not inp.params.a9_enabled:
         return _skipped("A9", "a9_enabled 為 false")
-    if inp.mode == "verify":
-        return _skipped("A9", "查證模式不適用")
     profile = {k: v for k, v in inp.profile.items() if v not in (None, "", [])}
     if not profile:
         return _skipped("A9", "學習者檔案沒有欄位")
@@ -522,7 +511,7 @@ RULES: dict[str, RuleFn] = {
     "A2": a2_citation_matches,
     "A3": a3_numbers_grounded,
     "A4": a4_market_scope,
-    "A5": a5_fraud_warning,
+    "A5": a5_fraud_referral,
     "A6": a6_no_advice,
     "A7": a7_conflict_disclosed,
     "A8": a8_no_early_answer,

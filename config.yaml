@@ -44,7 +44,6 @@ usage:
   neurons_per_m_input: 4625       # 每百萬輸入 token 的 Neurons（KPI 用，架構書 v3 第 4 節）
   neurons_per_m_output: 30475     # 每百萬輸出 token 的 Neurons
   s2_calls_per_answer_estimate: 2.5   # S2 每則回答預估的 LLM 呼叫次數（架構書 v3 第 7.1 節，實測後調整）
-  s2_calls_per_verify_estimate: 3     # S2 查證每則貼文預估的 LLM 呼叫次數（拆解 + 說明 + 重試）
   s2_neurons_per_call_estimate: 34    # S2 每次呼叫預估 Neurons（約 4,000 輸入、500 輸出 token）
 simulation:
   history_dir: "data/history"
@@ -65,11 +64,10 @@ system2:
   prompt_version: "s2-v1"
   tutor_prompt_file: "system2/prompts/tutor_v1.md"
   coach_prompt_file: "system2/prompts/coach_v1.md"
-  extractor_prompt_file: "system2/prompts/claim_extractor_v1.md"
   judge_prompt_file: "system2/prompts/judge_a9_v1.md"
   max_tool_rounds: 1
   max_retries: 2             # Audit 不通過時的重寫次數
-  max_llm_calls: 5           # 每則回答的 LLM 呼叫上限；查證模式另加 1
+  max_llm_calls: 5           # 每則回答的 LLM 呼叫上限
   history_max_turns: 10      # 原文保留的最近輪數
   summary_max_items: 10      # 早期對話壓縮後保留的條目數
 mcp:
