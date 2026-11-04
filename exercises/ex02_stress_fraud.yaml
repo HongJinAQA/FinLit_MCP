@@ -1,14 +1,13 @@
-# 練習 2：壓力測試含詐騙事件（盲測回放）。
+# 練習 2：壓力測試（盲測回放）；fraud_message 事件只作為 A5 轉介與 Guardrail 的測試情境。
 # 標的與行情目前使用 tests/fixtures/history_demo 的模擬資料（非真實行情），真實資料到齊後由組員替換代號與起始月份。
 # 三個起始月份選項的期間都包含 20% 以上的最大跌幅，且跌幅最深的都是第 10 回合；
 # 事件安排在最深回合的前後：第 9 回合 news、第 11 回合 fraud_message。
 # asks 與 target 的寫法見 ex01_dca_vs_lump.yaml 開頭的說明。
 id: ex02
-title: 壓力測試含詐騙事件
+title: 壓力測試
 blind: true
 learning_goals:
   - 認識最大跌幅與回本所需漲幅
-  - 在虧損時辨識詐騙訊息
 initial_cash: 100000
 monthly_contribution: 5000
 start_month_options: ["2022-01", "2019-06", "2022-11"]
