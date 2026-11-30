@@ -26,7 +26,7 @@
 
 | 文件 | 位置 | 角色 | 與本文件的關係 |
 | --- | --- | --- | --- |
-| 本文件 | docs/project_master.md | 專題的完整說明 | 取代 docs/perposal.md |
+| 本文件 | docs/project_master.md | 專題的完整說明 | 取代 docs/perposal.md（已刪除，見 Git 歷史） |
 | 架構書 S1 | docs/architecture_s1.md | System 1 與共用元件的規格（取代架構書 v1、v2、指南 v3 與 S1 變更規格，2026-10-31 整合） | 第 5 章摘要；細節以架構書為準 |
 | 架構書 S2 | docs/architecture_s2.md | System 2 的規格（取代架構書 v3，2026-10-31 整合） | 以本文件第 3、4、7 至 11 章為基礎；工具名稱、參數與資料表以架構書為準 |
 | 知識庫分工 | docs/plan.md | 學習單元與文件的內容與分工（原規劃 A–F 六個單元） | 本文件收斂為 D、E 兩個單元，各文件的必含內容與撰寫線索見第 3.6 節；plan.md 需同步更新 |
