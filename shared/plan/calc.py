@@ -390,7 +390,7 @@ def priority_check(profile: PlanProfile, rules: PlanRules) -> CalcResult:
         items["high_interest_debt"] = {
             "status": "urgent",
             "reason": f"有 {s['high_interest_count']} 筆年利率至少 {pct(rules.high_interest_rate)} 的負債，"
-                      f"共 {fmt(s['high_interest_debt'])} 元，每月利息約 {fmt(s['high_interest_monthly_interest'])} 元",
+                      f"每月利息約 {fmt(s['high_interest_monthly_interest'])} 元",
         }
     else:
         items["high_interest_debt"] = {"status": "na", "reason": "沒有高利負債"}

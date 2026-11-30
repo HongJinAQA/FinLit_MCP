@@ -103,6 +103,7 @@ def chat(messages: list[dict]) -> LLMResult:
             messages=messages,
             temperature=cfg.llm.temperature,
             max_tokens=cfg.llm.max_tokens,
+            extra_body=cfg.llm.extra_body or None,
         )
     )
     latency_ms = int((time.perf_counter() - start) * 1000)
@@ -193,6 +194,7 @@ def chat_with_tools(
             messages=messages,
             temperature=cfg.llm.temperature,
             max_tokens=cfg.llm.max_tokens,
+            extra_body=cfg.llm.extra_body or None,
             **extra,
         )
     )

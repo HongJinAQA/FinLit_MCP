@@ -26,7 +26,7 @@ from shared.schemas import ToolCallRecord, Turn
 from system2.citations import citable_refs, codes_and_names, find_markers, find_self_sources, record_kind
 from system2.guardrails import GuardFlags, config_section, recent_user_messages
 
-RULE_ORDER = ["A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8", "A9"]
+RULE_ORDER = ["A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8", "A9", "A10"]
 CONSTANTS = (0.0, 1.0, 12.0, 100.0)
 _CHECKED_UNITS = ("money", "percent", "plain")
 _FAILED_TERMS = re.compile("無法取得|暫時無法|取得失敗|查不到")
@@ -46,13 +46,15 @@ FALLBACK_REASONS: dict[str, str] = {
     "A7": "未指出與官方資料的差異",
     "A8": "提前說出練習答案",
     "A9": "與你提供的條件不符",
+    "A10": "提前說出優先順序的答案",
 }
+A10_MIN_ITEMS = 3
 
 
 class AuditParams(BaseModel):
     """Audit 參數；預設值等於架構書 v3 第 4 節的 config（audit 與 guardrails 區段）。"""
 
-    enabled_rules: list[str] = list(RULE_ORDER)
+    enabled_rules: list[str] = list(RULE_ORDER[:9])   # A10 只在 plan 模式由 plan.audit_rules 啟用
     a9_enabled: bool = True
     rel_tol: float = 0.001
     money_abs_tol: float = 1.0
@@ -77,7 +79,7 @@ class AuditInput(BaseModel):
     答案卷中 Audit 用到的欄位（protected、claim_checks）；records 為答案卷 + Agent 工具呼叫。
     """
 
-    mode: Literal["qa", "coach"]
+    mode: Literal["qa", "coach", "plan"]
     trigger: str | None = None
     draft: str
     user_message: str
@@ -89,6 +91,8 @@ class AuditInput(BaseModel):
     flags: GuardFlags = GuardFlags()
     profile: dict = {}
     params: AuditParams = AuditParams()
+    # A10（plan 模式）：使用者還沒送出排序時，依建議順序排列的各項目關鍵字；空清單代表不適用
+    hidden_order: list[list[str]] = []
 
 
 class RuleResult(BaseModel):
@@ -275,12 +279,28 @@ def a2_citation_matches(inp: AuditInput) -> RuleResult:
                 values += numbers_in_data(rec.result.data)
             if rec.result.data_date:
                 source_dates.append(rec.result.data_date)
-        bad = [m.raw for m in numbers if not _is_small_count(m) and not _any_match(m, values, p)]
+        bad = [m for m in numbers if not _is_small_count(m) and not _any_match(m, values, p)]
+        if inp.mode == "plan" and bad:
+            bad = _plan_a2_relax(bad, values, inp, p)
+        bad = [m.raw for m in bad]
         bad += [d for d in dates if not any(date_matches(d, s) for s in source_dates)]
         for raw in bad:
             reasons.append(f"「{raw}」在引用的 [{', '.join(map(str, refs))}] 中找不到")
         checked.append({"refs": refs, "unmatched": bad})
     return RuleResult(rule="A2", passed=not reasons, reasons=reasons, detail={"sentences": checked})
+
+
+def _plan_a2_relax(bad: list[NumberMention], values: list[float], inp: AuditInput,
+                   p: AuditParams) -> list[NumberMention]:
+    """plan 模式的 A2 放寬（決策 D-15）：被引用句子中的數字若是使用者自己說的，或可由「使用者的數字」與
+    被引用結果的數值做一次四則運算得到（例如「想投資 1 萬元，比結餘 8,000 元多 2,000 元」），也算對得上。
+
+    不接受只由被引用結果自己的兩個數值湊出的數字（例如 4,500 + 4,500），以免錯的數字碰巧被湊出來。
+    """
+    user_vals = _user_values(inp)
+    head = values[:_MAX_COMBO_VALUES]
+    combos = _ValueIndex(_combos(user_vals, head) + _combos(head, user_vals))
+    return [m for m in bad if not (_any_match(m, user_vals, p) or combos.hit(m, p))]
 
 
 def _kb_dates(data: object) -> list[str]:
@@ -505,6 +525,22 @@ def a9_profile_fit(inp: AuditInput, judge: JudgeFn | None) -> RuleResult:
                       detail={"field": field, "reason": reason})
 
 
+def a10_plan_order_hidden(inp: AuditInput) -> RuleResult:
+    """A10 規劃答案不提前洩漏（docs/architecture_plan.md 第 7.3 節）：使用者還沒送出優先順序時，
+    草稿不得依建議順序寫出至少 3 個項目（以各項目關鍵字第一次出現的位置判斷先後）。"""
+    if inp.mode != "plan" or not inp.hidden_order:
+        return _skipped("A10", "不是 plan 模式，或使用者已送出排序")
+    positions: list[tuple[int, int]] = []          # (在草稿中的位置, 建議名次)
+    for rank, keywords in enumerate(inp.hidden_order):
+        found = [inp.draft.find(k) for k in keywords if k and k in inp.draft]
+        if found:
+            positions.append((min(found), rank))
+    ranks_in_text = [rank for _, rank in sorted(positions)]
+    leaked = len(ranks_in_text) >= A10_MIN_ITEMS and ranks_in_text == sorted(ranks_in_text)
+    reasons = ["使用者還沒送出排序，不要依序列出五個項目的建議順序，請用提問引導他思考"] if leaked else []
+    return RuleResult(rule="A10", passed=not leaked, reasons=reasons, detail={"ranks_in_text": ranks_in_text})
+
+
 RuleFn = Callable[[AuditInput], RuleResult]
 RULES: dict[str, RuleFn] = {
     "A1": a1_citation_exists,
@@ -516,6 +552,8 @@ RULES: dict[str, RuleFn] = {
     "A7": a7_conflict_disclosed,
     "A8": a8_no_early_answer,
 }
+# A9 依賴 LLM 判斷，排在 A1–A8 之後；A10 是 plan 模式的純函式規則
+POST_RULES: dict[str, RuleFn] = {"A10": a10_plan_order_hidden}
 
 
 def _timed(rule: str, fn: Callable[[], RuleResult]) -> RuleResult:
@@ -538,6 +576,7 @@ def run_audit(inp: AuditInput, enabled: list[str] | None = None,
     """
     enabled = list(inp.params.enabled_rules if enabled is None else enabled)
     results = [_timed(rule, lambda fn=fn: fn(inp)) for rule, fn in RULES.items() if rule in enabled]
+    results += [_timed(rule, lambda fn=fn: fn(inp)) for rule, fn in POST_RULES.items() if rule in enabled]
     if "A9" in enabled and all(r.passed for r in results):
         results.append(_timed("A9", lambda: a9_profile_fit(inp, judge)))
     return AuditReport(passed=all(r.passed for r in results), results=results)

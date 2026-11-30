@@ -1,0 +1,201 @@
+"""finlit-profile MCP Server：理財檔案的摘要、試算、檢查、原始金額與變更提議（docs/architecture_plan.md 第 6.4 節）。
+
+- cap（能力憑證）與 caller 是綁定參數：由 Coordinator 注入，LLM 看不到也改不了。工具沒有 profile_id 參數，
+  只從憑證取得，所以 LLM 無法讀取別人的資料。
+- 權限等級：D 讀取衍生數值；R 讀取原始金額（使用者同意時憑證才有 R）；W 只能提出變更（待使用者確認）。
+- 每次呼叫都寫一筆存取紀錄（plan_access_log）。
+- 計算一律呼叫 shared/plan（與畫面同一套）；資料庫操作經 shared/plan/service 與 shared/db。
+
+啟動：.venv\\Scripts\\python.exe -m servers.finlit_profile
+"""
+
+from typing import Literal
+
+from fastmcp import FastMCP
+
+from servers.common import failed, ok, register_tools, run_stdio, tool_function
+from servers.plan_common import CapabilityError, authorize, derived_summary, formulas_view, has_raw, log_access
+from shared.plan import calc, service
+from shared.plan.models import Allocation
+from shared.schemas import ToolResult
+
+SERVER_NAME = "finlit-profile"
+SOURCE = "plan:profile"
+Caller = Literal["agent", "coordinator"]
+RawField = Literal["income", "expenses", "assets", "debts"]
+SUMMARY_ROWS = (3, 6, 12)
+DERIVED_FORMULAS = ("每月結餘", "儲蓄率", "預備金月數", "每月還款負擔", "高利負債月息")
+
+
+def _forbidden(tool: str, exc: CapabilityError) -> ToolResult:
+    """憑證問題一律回傳 FORBIDDEN。"""
+    return failed(tool, SOURCE, str(exc) if str(exc).startswith("FORBIDDEN") else f"FORBIDDEN: {exc}")
+
+
+@tool_function(SOURCE)
+def get_plan_summary(cap: str = "", caller: Caller = "agent") -> ToolResult:
+    """讀取使用者的財務健檢摘要：每月結餘、儲蓄率、緊急預備金月數與差額、每月還款負擔、高利負債月息、各指標燈號。
+
+    沒有原始金額權限時只回傳衍生數值與比率。
+
+    Args:
+        cap: 能力憑證（由系統綁定）
+        caller: 呼叫者（由系統綁定）
+    """
+    try:
+        capability = authorize(cap, "D")
+    except CapabilityError as exc:
+        return _forbidden("get_plan_summary", exc)
+    profile = service.require_profile(capability.pid)
+    result = service.summary(profile)
+    raw = has_raw(capability)
+    data = dict(result.data) if raw else derived_summary(result.data)
+    formulas = result.formulas if raw else [f for f in result.formulas if f.name in DERIVED_FORMULAS]
+    data.update({"detail_level": "raw" if raw else "derived", "calc_id": result.calc_id,
+                 "rule_version": result.rule_version, "formulas": formulas_view(formulas, raw)})
+    log_access(capability, "get_plan_summary", "R" if raw else "D", ["summary"], None, caller)
+    return ok("get_plan_summary", SOURCE, data)
+
+
+@tool_function(SOURCE)
+def get_plan_priorities(cap: str = "", caller: Caller = "agent") -> ToolResult:
+    """讀取五個項目（還清高利負債、存緊急預備金、補足基本保障、為目標儲蓄、開始投資）的狀態、理由與建議順序。
+
+    Args:
+        cap: 能力憑證（由系統綁定）
+        caller: 呼叫者（由系統綁定）
+    """
+    try:
+        capability = authorize(cap, "D")
+    except CapabilityError as exc:
+        return _forbidden("get_plan_priorities", exc)
+    result = service.priorities(service.require_profile(capability.pid))
+    log_access(capability, "get_plan_priorities", "D", ["priorities"], None, caller)
+    return ok("get_plan_priorities", SOURCE, {**result.data, "calc_id": result.calc_id,
+                                              "rule_version": result.rule_version})
+
+
+@tool_function(SOURCE)
+def try_allocation(debt_extra: int = 0, emergency: int = 0, insurance: int = 0, goal: int = 0, invest: int = 0,
+                   months: int = 12, cap: str = "", caller: Caller = "agent") -> ToolResult:
+    """試算一種每月結餘分配（額外還債、存預備金、保費、目標儲蓄、投資，單位：元／月）在 months 個月後的結果。
+
+    分配合計不得超過每月結餘。投資以投入本金計算，不假設任何報酬。
+
+    Args:
+        debt_extra: 每月額外還債金額
+        emergency: 每月存入預備金的金額
+        insurance: 每月保費
+        goal: 每月為目標儲蓄的金額
+        invest: 每月投資金額
+        months: 試算月數（1–60）
+        cap: 能力憑證（由系統綁定）
+        caller: 呼叫者（由系統綁定）
+    """
+    try:
+        capability = authorize(cap, "D")
+    except CapabilityError as exc:
+        return _forbidden("try_allocation", exc)
+    if not 1 <= months <= 60:
+        raise ValueError("months 必須介於 1 與 60")
+    allocation = Allocation(debt_extra=debt_extra, emergency=emergency, insurance=insurance, goal=goal,
+                            invest=invest)
+    profile = service.require_profile(capability.pid)
+    result = calc.simulate(profile, allocation, months, service.rules())
+    d = result.data
+    data = {
+        "allocation": d["allocation"], "months": months, "interest_paid_total": d["interest_paid_total"],
+        "high_interest_free_month": d["high_interest_free_month"], "debt_free_month": d["debt_free_month"],
+        "emergency_months_end": d["emergency_months_end"], "net_worth_change": d["net_worth_end"] - d["net_worth_start"],
+        "unallocated": d["unallocated"], "calc_id": result.calc_id, "rule_version": result.rule_version,
+    }
+    raw = has_raw(capability)
+    if raw:
+        data["rows"] = [r for r in d["rows"] if r["month"] in SUMMARY_ROWS or r["month"] == months]
+        data["net_worth_end"] = d["net_worth_end"]
+    log_access(capability, "try_allocation", "R" if raw else "D", ["allocation"], None, caller)
+    return ok("try_allocation", SOURCE, data)
+
+
+@tool_function(SOURCE)
+def validate_plan_profile(cap: str = "", caller: Caller = "agent") -> ToolResult:
+    """檢查使用者的理財資料是否完整、有沒有可疑的數字（完整度、缺少的項目、需要確認的異常值）。
+
+    Args:
+        cap: 能力憑證（由系統綁定）
+        caller: 呼叫者（由系統綁定）
+    """
+    try:
+        capability = authorize(cap, "D")
+    except CapabilityError as exc:
+        return _forbidden("validate_plan_profile", exc)
+    data = service.validate(service.require_profile(capability.pid)).data
+    log_access(capability, "validate_plan_profile", "D", ["completeness"], None, caller)
+    return ok("validate_plan_profile", SOURCE, data)
+
+
+@tool_function(SOURCE)
+def get_plan_raw(fields: list[RawField], purpose: str, cap: str = "", caller: Caller = "agent") -> ToolResult:
+    """讀取使用者的原始金額明細（收入、支出、資產、負債的每一項）。只有在使用者同意時可用，並且會記錄用途。
+
+    Args:
+        fields: 要讀取的項目：income、expenses、assets、debts
+        purpose: 為什麼需要原始金額（2 到 100 字，使用者看得到）
+        cap: 能力憑證（由系統綁定）
+        caller: 呼叫者（由系統綁定）
+    """
+    try:
+        capability = authorize(cap, "R")
+    except CapabilityError as exc:
+        return _forbidden("get_plan_raw", exc)
+    text = purpose.strip()
+    if not 2 <= len(text) <= 100:
+        raise ValueError("purpose 必須是 2 到 100 字")
+    if not fields:
+        raise ValueError("fields 至少要一項")
+    profile = service.require_profile(capability.pid)
+    mapping = {"income": "incomes", "expenses": "expenses", "assets": "assets", "debts": "debts"}
+    data = {f: [item.model_dump() for item in getattr(profile, mapping[f])] for f in dict.fromkeys(fields)}
+    log_access(capability, "get_plan_raw", "R", list(data), text, caller)
+    return ok("get_plan_raw", SOURCE, data)
+
+
+@tool_function(SOURCE)
+def propose_plan_update(field: str, value: float, reason: str, cap: str = "", caller: Caller = "agent") -> ToolResult:
+    """提出修改使用者資料的建議。不會直接修改：畫面會顯示確認卡，使用者按「確認」後才生效。
+
+    Args:
+        field: 要修改的欄位：income:名稱、expense:名稱、asset:名稱，或 debt:名稱:balance、debt:名稱:annual_rate、
+            debt:名稱:min_payment（名稱必須是使用者資料中已有的項目）
+        value: 新的值（金額為元；annual_rate 為小數，例如 0.15）
+        reason: 修改理由（2 到 100 字，使用者看得到）
+        cap: 能力憑證（由系統綁定）
+        caller: 呼叫者（由系統綁定）
+    """
+    try:
+        capability = authorize(cap, "W")
+    except CapabilityError as exc:
+        return _forbidden("propose_plan_update", exc)
+    text = reason.strip()
+    if not 2 <= len(text) <= 100:
+        raise ValueError("reason 必須是 2 到 100 字")
+    stored = value if field.endswith(":annual_rate") else int(round(value))
+    pending_id = service.propose_change(capability.pid, field, stored, text)
+    log_access(capability, "propose_plan_update", "W", [field], text, caller)
+    return ok("propose_plan_update", SOURCE, {"pending_id": pending_id, "field": field, "value": stored,
+                                              "status": "pending", "note": "使用者在畫面上按「確認」後才會生效"})
+
+
+TOOLS = [get_plan_summary, get_plan_priorities, try_allocation, validate_plan_profile, get_plan_raw,
+         propose_plan_update]
+
+
+def build_server() -> FastMCP:
+    """建立 finlit-profile 的 FastMCP Server；不提供任何個人資料的 Resource（URI 無法綁定使用者）。"""
+    mcp = FastMCP(SERVER_NAME)
+    register_tools(mcp, TOOLS)
+    return mcp
+
+
+if __name__ == "__main__":
+    run_stdio(build_server(), SERVER_NAME)

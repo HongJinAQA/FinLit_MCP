@@ -25,6 +25,7 @@ from shared.plan.models import (
     PlanProfile,
 )
 from shared.plan.personas import list_personas
+from shared.schemas import Turn
 
 DISCLOSURE = ("理財規劃練習室是教育用的練習工具，不是投資顧問服務，也不推薦任何金融商品、保險商品或個股。"
               "畫面上的數字由系統的計算服務產生；AI 教練負責解釋與追問，回答中的數字都經過查核。")
@@ -298,6 +299,7 @@ def step3(pid: str, profile: PlanProfile, state: flow.StepState) -> None:
                 st.error(str(exc))
             else:
                 st.session_state["plan_s3_comment"] = comment
+                ask_coach("step_feedback", f"我覺得最大的問題是：{answer.strip()}")
                 st.rerun()
         return
     st.markdown(f"你的回答：「{state.problem_answer}」")
@@ -333,6 +335,7 @@ def step4(pid: str, profile: PlanProfile, state: flow.StepState) -> None:
                 st.error(str(exc))
             else:
                 st.session_state["plan_s4_result"] = result
+                ask_coach("step_feedback", "我的排序：" + " → ".join(PRIORITY_LABELS[k] for k in ordered))
                 st.rerun()
     result = st.session_state.get("plan_s4_result")
     if result:
@@ -428,11 +431,14 @@ def step6(pid: str, profile: PlanProfile, state: flow.StepState) -> None:
                           key="plan_s6_reason", max_chars=1000)
     if st.button("送出理由", key="plan_s6_go", type="primary"):
         try:
+            if len(reason.strip()) < flow.MIN_REASON_CHARS:
+                raise flow.StepError(f"理由至少要 {flow.MIN_REASON_CHARS} 個字")
             grade = grade_reason(pid, reason)
             flow.submit_reason(pid, reason, grade)
         except flow.StepError as exc:
             st.error(str(exc))
         else:
+            ask_coach("step_feedback", f"我的理由：{reason.strip()}")
             st.rerun()
     if state.reason_grade:
         g = state.reason_grade
@@ -557,10 +563,114 @@ def privacy_page(pid: str) -> None:
 # ---------------------------------------------------------------- 主畫面
 
 
+COACH_DISCLOSURE = "教育用途，非投資建議。"
+QUOTA_PREFIX = "QuotaExceededError"
+
+
+def ask_coach(trigger: str, message: str) -> None:
+    """請教練在下一次重新執行時回覆（步驟送出作答後呼叫）。"""
+    st.session_state["plan_coach_trigger"] = {"trigger": trigger, "message": message}
+
+
+def _history(messages: list[dict]) -> list[Turn]:
+    """教練對話轉成歷史（只保留回答成功的一問一答）。"""
+    turns: list[Turn] = []
+    for question, answer in zip(messages[::2], messages[1::2]):
+        if answer.get("ok", True):
+            turns.append(Turn(role="user", content=question["content"]))
+            turns.append(Turn(role="assistant", content=answer["content"]))
+    return turns
+
+
+def _coach_message(reply) -> dict:
+    """把教練回覆轉成畫面暫存的訊息。"""
+    return {"role": "assistant", "content": reply.text, "ok": reply.error is None or reply.fallback,
+            "checked": reply.checked, "numbers": reply.numbers, "fallback": reply.fallback,
+            "formulas": [f.model_dump() for f in reply.formulas],
+            "citations": [f"[{c.no}] {c.title}" for c in reply.citations]}
+
+
+def _render_message(msg: dict) -> None:
+    """畫出一則對話；教練的回答附上「數字已查核」與固定揭露。"""
+    with st.chat_message(msg["role"]):
+        st.markdown(msg["content"].replace("$", "\\$"))
+        if msg["role"] != "assistant":
+            return
+        if msg.get("numbers"):
+            label = f"✓ 數字已查核 {msg['checked']}/{msg['numbers']}"
+            with st.expander(label if msg["checked"] == msg["numbers"] else f"⚠️ {label}"):
+                for f in msg.get("formulas") or []:
+                    line = f"- **{f['name']}** = {f['formula']}"
+                    if f.get("substituted"):
+                        line += f" = {f['substituted']}"
+                    st.markdown(line)
+                if not msg.get("formulas"):
+                    st.caption("數字來自你提供的資料或本輪的計算工具。")
+        for cite in msg.get("citations") or []:
+            st.caption(f"📖 {cite}")
+        st.caption(COACH_DISCLOSURE)
+
+
+def _pending_cards(pid: str) -> None:
+    """AI 提出、等待使用者確認的資料變更。"""
+    for change in service.pending_changes(pid):
+        with st.container(border=True):
+            st.markdown(f"**教練建議修改** `{change['field']}` → **{change['value']:,}**")
+            st.caption(f"理由：{change['reason']}")
+            c1, c2 = st.columns(2)
+            if c1.button("確認", key=f"plan_change_ok_{change['id']}", type="primary"):
+                try:
+                    service.decide_change(pid, change["id"], True)
+                except (KeyError, ValueError, VersionConflict) as exc:
+                    st.error(str(exc))
+                else:
+                    st.rerun()
+            if c2.button("不要", key=f"plan_change_no_{change['id']}"):
+                service.decide_change(pid, change["id"], False)
+                st.rerun()
+
+
+def _call_coach(pid: str, step: int, trigger: str, message: str, messages: list[dict]) -> None:
+    """呼叫教練並把問答加入對話。"""
+    from shared import entry
+
+    label = message if trigger == "chat" else {"step_opening": "（請教練說明這一步）",
+                                               "step_feedback": f"（送出作答）{message}"}.get(trigger, message)
+    session_id = st.session_state.setdefault("plan_session_id", uuid.uuid4().hex)
+    with st.spinner("教練思考中…"):
+        reply = entry.plan_reply(pid, session_id, step, trigger, message, _history(messages))
+    if reply.superseded:
+        return
+    messages.append({"role": "user", "content": label})
+    if reply.error and reply.error.startswith(QUOTA_PREFIX):
+        messages.append({"role": "assistant", "content": "今日免費額度已用完，請於台灣時間早上 8 點後再試。", "ok": False})
+        return
+    messages.append(_coach_message(reply))
+
+
 def coach_panel(pid: str, profile: PlanProfile, state: flow.StepState) -> None:
-    """AI 教練面板（P4 接上）。"""
-    st.subheader("AI 教練")
-    st.caption("教練會在下一個版本加入。")
+    """AI 教練面板：待確認的變更、對話與輸入框。"""
+    st.subheader("🤖 AI 教練")
+    messages: list[dict] = st.session_state.setdefault(f"plan_chat_{pid}", [])
+    _pending_cards(pid)
+    pending = st.session_state.pop("plan_coach_trigger", None)
+    question = st.chat_input("問教練…", key="plan_chat_input")
+    if st.button("請教練說明這一步", key="plan_coach_opening"):
+        _call_coach(pid, state.step, "step_opening", "", messages)
+    if pending:
+        _call_coach(pid, state.step, pending["trigger"], pending["message"], messages)
+    if question:
+        _call_coach(pid, state.step, "chat", question, messages)
+    for msg in messages[-20:]:
+        _render_message(msg)
+    if any(m.get("role") == "assistant" for m in messages):
+        _pending_cards_hint(pid)
+
+
+def _pending_cards_hint(pid: str) -> None:
+    """本輪有新的待確認變更時，提醒使用者在上方確認。"""
+    if service.pending_changes(pid):
+        st.info("教練提出了資料變更，請在上方確認或拒絕。")
 
 
 def render() -> None:

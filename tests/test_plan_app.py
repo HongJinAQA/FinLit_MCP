@@ -86,3 +86,30 @@ def test_month_advance_from_ui() -> None:
     _button(app, "前進一個月").click().run()
     assert not app.exception
     assert len(flow.db.list_plan_months(pid)) == 1
+
+
+def test_coach_panel_shows_checked_numbers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """教練回答下方顯示「數字已查核 n/n」與固定揭露；待確認的變更以確認卡呈現，按確認後才套用。"""
+    import system2.plan_answer as plan_answer
+
+    pid = service.create_profile("persona", "plan_xiaochen").profile_id
+    flow.complete_scope(pid, True)
+    flow.complete_data(pid)
+    change = service.propose_change(pid, "expense:餐飲", 6000, "想少吃外食")
+
+    def fake_reply(profile_id, session_id, step, trigger, message, history, caller=None, llm=None):
+        """假的教練回覆。"""
+        return plan_answer.PlanReply(text="你的每月結餘是 8,000 元 [1]。", checked=1, numbers=1,
+                                     formulas=[plan_answer.FormulaView(name="每月結餘", formula="收入 − 支出")])
+
+    monkeypatch.setattr(plan_answer, "plan_reply", fake_reply)
+    app = _plan_app(pid)
+    app.chat_input(key="plan_chat_input").set_value("我的狀況如何").run()
+    assert not app.exception
+    assert any("數字已查核 1/1" in e.label for e in app.expander)
+    assert any("教育用途，非投資建議" in c.value for c in app.caption)
+    _button(app, "確認").click().run()
+    assert not app.exception
+    assert service.require_profile(pid).expenses[1].monthly == 6000
+    assert not service.pending_changes(pid)
+    assert change

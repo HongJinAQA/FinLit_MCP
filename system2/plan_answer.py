@@ -1,0 +1,231 @@
+"""理財規劃練習室的對外入口：plan_reply()、plan_grade_reason()（docs/architecture_plan.md 第 7.6、8.4 節）。
+
+- 每則訊息先經速率限制（每個 profile）與斷路器（LLM 連續失敗時直接回覆模板，不呼叫 LLM）。
+- TurnGate：同一個 profile 同時有兩輪時，較舊的一輪結果標成 superseded，畫面不顯示。
+- turns 存遮蔽個資後的訊息；永遠不丟例外。
+"""
+
+import threading
+import time
+from typing import Literal
+
+from pydantic import BaseModel
+
+from shared import db
+from shared.config import load_config
+from shared.llm_client import LLMFn, chat_with_tools
+from shared.numbers import extract_numbers
+from shared.plan import service
+from shared.plan.resilience import CircuitBreaker, RateLimiter, TurnGate
+from shared.schemas import AuditSummary, Citation, ToolCallRecord, Turn
+from system2 import guardrails, plan_prepare
+from system2.agents.plan_grader import ReasonGrade, grade_reason
+from system2.answer import _base_record, _describe, _log
+from system2.coordinator import TurnOutcome, TurnRequest, run_turn
+from system2.mcp_client import ToolCaller, get_caller
+
+PlanTrigger = Literal["chat", "step_opening", "step_feedback"]
+ERROR_TEXT = "教練暫時無法回覆，請稍後再試。"
+RATE_LIMIT_TEXT = "訊息有點多，先休息一下，一分鐘後再問我。"
+QUOTA_TEXT = "今日免費額度已用完，請於台灣時間早上 8 點後再試。"
+_LLM_ERRORS = ("LLMError", "QuotaExceededError", "APIConnectionError", "Timeout")
+
+
+class FormulaView(BaseModel):
+    """「數字已查核」展開時顯示的一個計算式。"""
+
+    name: str
+    formula: str
+    substituted: str | None = None
+    value: float | None = None
+
+
+class PlanReply(BaseModel):
+    """plan_reply() 的結果。"""
+
+    text: str
+    citations: list[Citation] = []
+    audit: AuditSummary | None = None
+    checked: int = 0                  # 查核通過的數字數
+    numbers: int = 0                  # 回答中需要查核的數字數
+    formulas: list[FormulaView] = []
+    fallback: bool = False
+    error: str | None = None
+    latency_ms: int = 0
+    turn_id: int | None = None
+    superseded: bool = False          # 已有較新的一輪，畫面不必顯示
+    pending_changes: list[dict] = []  # 本輪 AI 提出、等待使用者確認的變更
+
+
+class _Guards:
+    """行程內共用的速率限制、斷路器與 TurnGate（依 config 建立）。"""
+
+    def __init__(self) -> None:
+        """讀取設定建立。"""
+        try:
+            plan = load_config().plan
+            limit, threshold, cooldown = plan.rate_limit_per_min, plan.breaker_threshold, plan.breaker_cooldown_s
+        except Exception:  # noqa: BLE001
+            limit, threshold, cooldown = 10, 3, 30
+        self.rate = RateLimiter(limit, 60)
+        self.breaker = CircuitBreaker(threshold, cooldown)
+        self.gate = TurnGate()
+
+
+_guards: _Guards | None = None
+_guards_lock = threading.Lock()
+
+
+def guards() -> _Guards:
+    """取得（必要時建立）共用的保護元件。"""
+    global _guards
+    with _guards_lock:
+        if _guards is None:
+            _guards = _Guards()
+        return _guards
+
+
+def reset_guards() -> None:
+    """重設保護元件（測試或設定變更時使用）。"""
+    global _guards
+    with _guards_lock:
+        _guards = None
+
+
+def _prompt_version() -> str:
+    """plan 的提示詞版本。"""
+    try:
+        return load_config().plan.prompt_version
+    except Exception:  # noqa: BLE001
+        return "plan-v1"
+
+
+def _model() -> str:
+    """模型 ID（讀不到設定時為空字串）。"""
+    try:
+        return load_config().llm.model
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def checked_numbers(text: str, audit: AuditSummary | None, events: list) -> tuple[int, int]:
+    """回答中需要查核的數字數，以及通過查核的數字數（最後一版草稿 A3 的 ungrounded 不算通過）。"""
+    mentions = [m for m in extract_numbers(text) if m.unit in ("money", "percent", "plain")
+                and not (m.unit == "plain" and m.value <= 10 and float(m.value).is_integer())]
+    total = len(mentions)
+    if audit is None:
+        return 0, total
+    if audit.fallback:
+        return total, total            # 模板回覆的數字直接來自工具結果
+    a3 = [e for e in events if getattr(e, "step", None) == "audit" and getattr(e, "rule", None) == "A3"]
+    ungrounded = len(a3[-1].detail.get("detail", {}).get("ungrounded", [])) if a3 else 0
+    return max(0, total - ungrounded), total
+
+
+def formulas_for(records: list[ToolCallRecord], citations: list[Citation]) -> list[FormulaView]:
+    """回答引用到的工具結果中的計算式（沒有引用時用全部 plan 工具結果的計算式）。"""
+    cited = {c.ref for c in citations}
+    chosen = [r for r in records if r.ref in cited] or records
+    views: list[FormulaView] = []
+    for rec in chosen:
+        if rec.result.status == "failed":
+            continue
+        for f in rec.result.data.get("formulas") or []:
+            if isinstance(f, dict) and f.get("name"):
+                views.append(FormulaView(**{k: f.get(k) for k in ("name", "formula", "substituted", "value")}))
+    return views
+
+
+def _template_reply(profile_id: str) -> str:
+    """不呼叫 LLM 的模板回覆（斷路器開啟時）：直接用 service 算出的摘要。"""
+    try:
+        summary = service.summary(service.require_profile(profile_id))
+    except Exception:  # noqa: BLE001
+        return ERROR_TEXT
+    fake = ToolCallRecord.model_validate({
+        "ref": 1, "caller": "coordinator", "server": "finlit-profile", "tool": "get_plan_summary", "args": {},
+        "latency_ms": 0, "result": {"tool": "get_plan_summary", "status": "ok", "source": "plan:profile",
+                                    "retrieved_at": "", "data_date": None, "data": summary.data, "error": None},
+    })
+    return plan_prepare.fallback_text([fake])
+
+
+def plan_reply(profile_id: str, session_id: str, step: int, trigger: PlanTrigger, message: str,
+               history: list[Turn], caller: ToolCaller | None = None, llm: LLMFn | None = None) -> PlanReply:
+    """理財規劃教練（不串流）；永遠不丟例外。caller、llm 省略時用正式的 MCP Client 與 Cloudflare。"""
+    start = time.perf_counter()
+    g = guards()
+    masked_question, _ = guardrails.mask_pii(message)
+    if not g.rate.allow(profile_id):
+        return PlanReply(text=RATE_LIMIT_TEXT, error="RATE_LIMITED", latency_ms=_ms(start))
+    token = g.gate.begin(profile_id)
+    if not g.breaker.allow():
+        text = _template_reply(profile_id)
+        return PlanReply(text=text, fallback=True, error="CIRCUIT_OPEN", latency_ms=_ms(start),
+                         checked=checked_numbers(text, None, [])[1], numbers=checked_numbers(text, None, [])[1])
+    outcome: TurnOutcome | None = None
+    error: str | None = None
+    try:
+        req = TurnRequest(mode="plan", user_id=profile_id, session_id=session_id, message=message, history=history,
+                          trigger=trigger, plan_step=step)
+        outcome = run_turn(req, caller or get_caller(), llm or chat_with_tools)
+        error = outcome.error
+    except Exception as exc:  # noqa: BLE001 — 例如 MCP Server 無法啟動
+        error = _describe(exc)
+    if error and any(name in error for name in _LLM_ERRORS):
+        g.breaker.failure()
+    elif outcome is not None and outcome.llm.calls:
+        g.breaker.success()
+    latency_ms = _ms(start)
+    if outcome is not None and outcome.error is None:
+        text = outcome.text
+    elif error and error.startswith("QuotaExceededError"):
+        text = QUOTA_TEXT
+    else:
+        text = ERROR_TEXT
+    question = (outcome.masked_message if outcome and outcome.masked_message else masked_question) \
+        or plan_prepare.DEFAULT_MESSAGES.get(trigger, "")
+    record = _base_record(outcome, question, text, profile_id, session_id,
+                          outcome.llm.model if outcome and outcome.llm.model else _model(), _prompt_version(),
+                          latency_ms, error, None, None, "plan")
+    record["trigger"] = trigger
+    turn_id, error = _log(record, outcome, error)
+    audit = outcome.audit if outcome else None
+    ok_count, total = checked_numbers(text, audit, outcome.events if outcome else [])
+    pending = []
+    try:
+        pending = service.pending_changes(profile_id)
+    except Exception:  # noqa: BLE001
+        pending = []
+    return PlanReply(
+        text=text, citations=outcome.citations if outcome else [], audit=audit, checked=ok_count, numbers=total,
+        formulas=formulas_for(outcome.records, outcome.citations) if outcome else [],
+        fallback=bool(audit and audit.fallback), error=error, latency_ms=latency_ms, turn_id=turn_id,
+        superseded=not g.gate.is_latest(profile_id, token), pending_changes=pending,
+    )
+
+
+def plan_grade_reason(profile_id: str, reason: str, llm: LLMFn | None = None) -> dict | None:
+    """第 6 步的理由評分；LLM 無法使用或輸出無法解析時回傳 None（畫面改用規則評分）。"""
+    g = guards()
+    if not g.breaker.allow():
+        return None
+    try:
+        profile = service.require_profile(profile_id)
+        summary = service.summary(profile).data
+        brief = {k: summary[k] for k in ("surplus", "savings_rate", "emergency_months",
+                                         "high_interest_monthly_interest")}
+        brief["recommended"] = service.priorities(profile).data["recommended_labels"]
+        masked, _ = guardrails.mask_pii(reason)
+        grade, _usage = grade_reason(brief, masked, llm or chat_with_tools)
+    except Exception as exc:  # noqa: BLE001
+        if any(name in type(exc).__name__ for name in _LLM_ERRORS):
+            g.breaker.failure()
+        return None
+    g.breaker.success()
+    return grade.model_dump() if isinstance(grade, ReasonGrade) else None
+
+
+def _ms(start: float) -> int:
+    """從 start 到現在的毫秒數。"""
+    return int((time.perf_counter() - start) * 1000)

@@ -4,7 +4,6 @@
 """
 
 import json
-import re
 from typing import Literal
 
 from pydantic import BaseModel, ValidationError
@@ -31,11 +30,12 @@ class A9Judgment(BaseModel):
 
 def _json_object(text: str) -> dict:
     """取出文字中的第一個 JSON 物件；失敗時丟出 ValueError。"""
-    match = re.search(r"\{.*\}", text, re.DOTALL)
-    if match is None:
+    start = text.find("{")
+    if start < 0:
         raise ValueError("輸出中沒有 JSON 物件")
     try:
-        value = json.loads(match.group(0))
+        # raw_decode 只解析第一個完整的物件，容許後面多出的字元（例如模型多寫一個「}」）
+        value, _ = json.JSONDecoder().raw_decode(text[start:])
     except json.JSONDecodeError as exc:
         raise ValueError(str(exc)) from exc
     if not isinstance(value, dict):

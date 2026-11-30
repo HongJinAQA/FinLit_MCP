@@ -32,6 +32,9 @@ class LLMSettings(BaseModel):
     max_tokens: int
     timeout_s: float
     max_retries: int
+    # 送給端點的額外參數（OpenAI SDK 的 extra_body），例如推理型模型關閉推理：
+    # {"chat_template_kwargs": {"enable_thinking": false}}；預設為空，不改變任何行為（決策 D-14）
+    extra_body: dict = {}
 
 
 class EmbeddingSettings(BaseModel):

@@ -63,3 +63,21 @@ def coach_reply(
 
     return s1_coach(user_id, session_id, account_id, trigger, message, history, pending_orders,
                     eval_target, test_case_id, run_no)
+
+
+# ---------------------------------------------------------------- 理財規劃練習室（只有 System 2）
+
+
+def plan_reply(profile_id: str, session_id: str, step: int, trigger: str, message: str,
+               history: list[Turn]):
+    """理財規劃教練（docs/architecture_plan.md 第 7.6 節）；回傳 system2.plan_answer.PlanReply，永遠不丟例外。"""
+    from system2.plan_answer import plan_reply as s2_plan_reply
+
+    return s2_plan_reply(profile_id, session_id, step, trigger, message, history)  # type: ignore[arg-type]
+
+
+def plan_grade_reason(profile_id: str, reason: str) -> dict | None:
+    """第 6 步的理由評分；LLM 無法使用時回傳 None（由畫面改用規則評分）。"""
+    from system2.plan_answer import plan_grade_reason as s2_grade
+
+    return s2_grade(profile_id, reason)
