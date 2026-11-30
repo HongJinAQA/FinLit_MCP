@@ -6,6 +6,7 @@
 """
 
 import os
+import time
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -64,3 +65,22 @@ def test_live_grade_reason() -> None:
     grade = plan_answer.plan_grade_reason(pid, "先還卡債，因為利率 15% 很高；之後把預備金存到 3 個月，避免突發支出又刷卡。")
     print("\n--- grade ---\n", grade)
     assert grade is None or {"priority", "numbers", "tradeoff", "feedback"} <= set(grade)
+
+
+def test_live_plan_stream() -> None:
+    """真實模型的逐句查核串流：有逐句事件、最後的回答通過查核（或降級成模板），第一句的時間點記錄下來。"""
+    from system2 import plan_stream
+
+    pid = _xiaochen_step3()
+    t0 = time.perf_counter()
+    first = None
+    events = []
+    for event in plan_stream.plan_reply_stream(pid, "live", 3, "chat", "我最需要先注意什麼？", [],
+                                               caller=InProcessCaller()):
+        if event.type == "sentence" and first is None:
+            first = time.perf_counter() - t0
+        events.append(event)
+    reply = events[-1].reply
+    print("\n--- stream ---\n", [e.type for e in events], f"first sentence {first}s", reply.text, reply.audit)
+    assert events[-1].type == "done" and reply.error is None
+    assert reply.checked == reply.numbers

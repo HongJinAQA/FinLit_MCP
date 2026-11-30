@@ -97,12 +97,16 @@ def test_coach_panel_shows_checked_numbers(monkeypatch: pytest.MonkeyPatch) -> N
     flow.complete_data(pid)
     change = service.propose_change(pid, "expense:餐飲", 6000, "想少吃外食")
 
-    def fake_reply(profile_id, session_id, step, trigger, message, history, caller=None, llm=None):
-        """假的教練回覆。"""
-        return plan_answer.PlanReply(text="你的每月結餘是 8,000 元 [1]。", checked=1, numbers=1,
-                                     formulas=[plan_answer.FormulaView(name="每月結餘", formula="收入 − 支出")])
+    import system2.plan_stream as plan_stream
 
-    monkeypatch.setattr(plan_answer, "plan_reply", fake_reply)
+    def fake_stream(profile_id, session_id, step, trigger, message, history, caller=None, llm=None, stream=None):
+        """假的串流回覆：一句通過查核的句子，最後是完整回答。"""
+        reply = plan_answer.PlanReply(text="你的每月結餘是 8,000 元 [1]。", checked=1, numbers=1,
+                                      formulas=[plan_answer.FormulaView(name="每月結餘", formula="收入 − 支出")])
+        yield plan_stream.PlanStreamEvent(type="sentence", text="你的每月結餘是 8,000 元 [1]。")
+        yield plan_stream.PlanStreamEvent(type="done", reply=reply)
+
+    monkeypatch.setattr(plan_stream, "plan_reply_stream", fake_stream)
     app = _plan_app(pid)
     app.chat_input(key="plan_chat_input").set_value("我的狀況如何").run()
     assert not app.exception

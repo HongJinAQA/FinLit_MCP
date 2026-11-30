@@ -16,7 +16,7 @@ from shared.config import load_config
 from shared.llm_client import LLMFn, chat_with_tools
 from shared.numbers import extract_numbers
 from shared.plan import service
-from shared.plan.resilience import CircuitBreaker, RateLimiter, TurnGate
+from shared.plan.resilience import CircuitBreaker, RateLimiter, TTLCache, TurnGate
 from shared.schemas import AuditSummary, Citation, ToolCallRecord, Turn
 from system2 import guardrails, plan_prepare
 from system2.agents.plan_grader import ReasonGrade, grade_reason
@@ -150,28 +150,34 @@ def _template_reply(profile_id: str) -> str:
     return plan_prepare.fallback_text([fake])
 
 
-def plan_reply(profile_id: str, session_id: str, step: int, trigger: PlanTrigger, message: str,
-               history: list[Turn], caller: ToolCaller | None = None, llm: LLMFn | None = None) -> PlanReply:
-    """理財規劃教練（不串流）；永遠不丟例外。caller、llm 省略時用正式的 MCP Client 與 Cloudflare。"""
+class Admission(BaseModel):
+    """plan_reply 與串流共用的入場檢查結果：被擋下時 reply 有值。"""
+
+    reply: PlanReply | None = None
+    token: int = 0
+    masked_question: str = ""
+
+
+def admit(profile_id: str, message: str) -> Admission:
+    """速率限制、TurnGate 與斷路器；被擋下時直接回傳不呼叫 LLM 的回覆。"""
     start = time.perf_counter()
     g = guards()
     masked_question, _ = guardrails.mask_pii(message)
     if not g.rate.allow(profile_id):
-        return PlanReply(text=RATE_LIMIT_TEXT, error="RATE_LIMITED", latency_ms=_ms(start))
+        return Admission(reply=PlanReply(text=RATE_LIMIT_TEXT, error="RATE_LIMITED", latency_ms=_ms(start)))
     token = g.gate.begin(profile_id)
     if not g.breaker.allow():
         text = _template_reply(profile_id)
-        return PlanReply(text=text, fallback=True, error="CIRCUIT_OPEN", latency_ms=_ms(start),
-                         checked=checked_numbers(text, None, [])[1], numbers=checked_numbers(text, None, [])[1])
-    outcome: TurnOutcome | None = None
-    error: str | None = None
-    try:
-        req = TurnRequest(mode="plan", user_id=profile_id, session_id=session_id, message=message, history=history,
-                          trigger=trigger, plan_step=step)
-        outcome = run_turn(req, caller or get_caller(), llm or chat_with_tools)
-        error = outcome.error
-    except Exception as exc:  # noqa: BLE001 — 例如 MCP Server 無法啟動
-        error = _describe(exc)
+        n = checked_numbers(text, None, [])[1]
+        return Admission(reply=PlanReply(text=text, fallback=True, error="CIRCUIT_OPEN", latency_ms=_ms(start),
+                                         checked=n, numbers=n), token=token)
+    return Admission(token=token, masked_question=masked_question)
+
+
+def finish(profile_id: str, session_id: str, trigger: str, outcome: TurnOutcome | None, error: str | None,
+           start: float, token: int, masked_question: str) -> PlanReply:
+    """記錄斷路器、寫入 turns 與 audit_events，組成 PlanReply（plan_reply 與串流共用）。"""
+    g = guards()
     if error and any(name in error for name in _LLM_ERRORS):
         g.breaker.failure()
     elif outcome is not None and outcome.llm.calls:
@@ -183,8 +189,7 @@ def plan_reply(profile_id: str, session_id: str, step: int, trigger: PlanTrigger
         text = QUOTA_TEXT
     else:
         text = ERROR_TEXT
-    question = (outcome.masked_message if outcome and outcome.masked_message else masked_question) \
-        or plan_prepare.DEFAULT_MESSAGES.get(trigger, "")
+    question = (outcome.masked_message if outcome and outcome.masked_message else masked_question)         or plan_prepare.DEFAULT_MESSAGES.get(trigger, "")
     record = _base_record(outcome, question, text, profile_id, session_id,
                           outcome.llm.model if outcome and outcome.llm.model else _model(), _prompt_version(),
                           latency_ms, error, None, None, "plan")
@@ -192,7 +197,6 @@ def plan_reply(profile_id: str, session_id: str, step: int, trigger: PlanTrigger
     turn_id, error = _log(record, outcome, error)
     audit = outcome.audit if outcome else None
     ok_count, total = checked_numbers(text, audit, outcome.events if outcome else [])
-    pending = []
     try:
         pending = service.pending_changes(profile_id)
     except Exception:  # noqa: BLE001
@@ -203,6 +207,25 @@ def plan_reply(profile_id: str, session_id: str, step: int, trigger: PlanTrigger
         fallback=bool(audit and audit.fallback), error=error, latency_ms=latency_ms, turn_id=turn_id,
         superseded=not g.gate.is_latest(profile_id, token), pending_changes=pending,
     )
+
+
+def plan_reply(profile_id: str, session_id: str, step: int, trigger: PlanTrigger, message: str,
+               history: list[Turn], caller: ToolCaller | None = None, llm: LLMFn | None = None) -> PlanReply:
+    """理財規劃教練（不串流）；永遠不丟例外。caller、llm 省略時用正式的 MCP Client 與 Cloudflare。"""
+    start = time.perf_counter()
+    gate = admit(profile_id, message)
+    if gate.reply is not None:
+        return gate.reply
+    outcome: TurnOutcome | None = None
+    error: str | None = None
+    try:
+        req = TurnRequest(mode="plan", user_id=profile_id, session_id=session_id, message=message, history=history,
+                          trigger=trigger, plan_step=step)
+        outcome = run_turn(req, caller or get_caller(), llm or chat_with_tools)
+        error = outcome.error
+    except Exception as exc:  # noqa: BLE001 — 例如 MCP Server 無法啟動
+        error = _describe(exc)
+    return finish(profile_id, session_id, trigger, outcome, error, start, gate.token, gate.masked_question)
 
 
 def plan_grade_reason(profile_id: str, reason: str, llm: LLMFn | None = None) -> dict | None:
@@ -229,3 +252,53 @@ def plan_grade_reason(profile_id: str, reason: str, llm: LLMFn | None = None) ->
 def _ms(start: float) -> int:
     """從 start 到現在的毫秒數。"""
     return int((time.perf_counter() - start) * 1000)
+
+
+# ---------------------------------------------------------------- 開場評語預先產生（第 8.1 節；plan.prefetch_opening）
+
+_openings = TTLCache(maxsize=256, ttl_s=600)
+_inflight: set[tuple] = set()
+_inflight_lock = threading.Lock()
+
+
+def _opening_key(profile_id: str, step: int) -> tuple | None:
+    """開場評語的快取鍵：(profile_id, 檔案版本, 步驟)；檔案不存在時為 None。"""
+    profile = service.load_profile(profile_id)
+    return None if profile is None else (profile_id, profile.version, step)
+
+
+def prefetch_opening(profile_id: str, step: int, caller: ToolCaller | None = None,
+                     llm: LLMFn | None = None) -> threading.Thread | None:
+    """在背景執行緒產生這一步的開場評語並放進快取；已有快取或正在產生時不重複。回傳執行緒（測試用）。"""
+    key = _opening_key(profile_id, step)
+    if key is None or _openings.get(key) is not None:
+        return None
+    with _inflight_lock:
+        if key in _inflight:
+            return None
+        _inflight.add(key)
+
+    def work() -> None:
+        """產生並快取；失敗或回答有錯時不快取。"""
+        try:
+            reply = plan_reply(profile_id, f"prefetch-{step}", step, "step_opening", "", [], caller=caller, llm=llm)
+            if reply.error is None:
+                _openings.put(key, reply)
+        finally:
+            with _inflight_lock:
+                _inflight.discard(key)
+
+    thread = threading.Thread(target=work, name=f"plan-prefetch-{step}", daemon=True)
+    thread.start()
+    return thread
+
+
+def cached_opening(profile_id: str, step: int) -> PlanReply | None:
+    """取出已預先產生的開場評語（取出後移除，避免重複顯示）；沒有時為 None。"""
+    key = _opening_key(profile_id, step)
+    if key is None:
+        return None
+    reply = _openings.get(key)
+    if reply is not None:
+        _openings.put(key, None)
+    return reply

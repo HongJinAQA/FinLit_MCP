@@ -630,28 +630,70 @@ def _pending_cards(pid: str) -> None:
                 st.rerun()
 
 
+def _stream_reply(pid: str, session_id: str, step: int, trigger: str, message: str, history: list[Turn]):
+    """以逐句查核串流顯示教練回答（第 8.3 節）；回傳最後的 PlanReply。"""
+    from shared import entry
+
+    final: dict = {}
+
+    def sentences():
+        """把串流事件轉成畫面上的文字：通過查核的句子，以及「正在修正數字…」。"""
+        for event in entry.plan_reply_stream(pid, session_id, step, trigger, message, history):
+            if event.type == "sentence":
+                yield event.text.replace("$", "\\$")
+            elif event.type == "status":
+                yield f"\n\n_（{event.text}）_\n\n"
+            elif event.type == "done":
+                final["reply"] = event.reply
+
+    with st.chat_message("assistant"):
+        st.write_stream(sentences())
+    return final.get("reply")
+
+
 def _call_coach(pid: str, step: int, trigger: str, message: str, messages: list[dict]) -> None:
-    """呼叫教練並把問答加入對話。"""
+    """呼叫教練並把問答加入對話；串流結束後重新整理畫面，以查核後的全文與「數字已查核」取代串流內容。"""
     from shared import entry
 
     label = message if trigger == "chat" else {"step_opening": "（請教練說明這一步）",
                                                "step_feedback": f"（送出作答）{message}"}.get(trigger, message)
     session_id = st.session_state.setdefault("plan_session_id", uuid.uuid4().hex)
-    with st.spinner("教練思考中…"):
-        reply = entry.plan_reply(pid, session_id, step, trigger, message, _history(messages))
-    if reply.superseded:
+    reply = entry.plan_cached_opening(pid, step) if trigger == "step_opening" else None
+    if reply is None:
+        with st.chat_message("user"):
+            st.markdown(label)
+        reply = _stream_reply(pid, session_id, step, trigger, message, _history(messages))
+    if reply is None or reply.superseded:
         return
     messages.append({"role": "user", "content": label})
     if reply.error and reply.error.startswith(QUOTA_PREFIX):
         messages.append({"role": "assistant", "content": "今日免費額度已用完，請於台灣時間早上 8 點後再試。", "ok": False})
         return
     messages.append(_coach_message(reply))
+    st.rerun()
+
+
+def _prefetch(pid: str, step: int) -> None:
+    """config 的 plan.prefetch_opening 為 true 時，第一次看到某一步就在背景預先產生開場評語。"""
+    try:
+        from shared.config import load_config
+
+        enabled = load_config().plan.prefetch_opening
+    except Exception:  # noqa: BLE001
+        enabled = False
+    key = f"plan_prefetched_{step}"
+    if enabled and not st.session_state.get(key):
+        from shared import entry
+
+        st.session_state[key] = True
+        entry.plan_prefetch_opening(pid, step)
 
 
 def coach_panel(pid: str, profile: PlanProfile, state: flow.StepState) -> None:
     """AI 教練面板：待確認的變更、對話與輸入框。"""
     st.subheader("🤖 AI 教練")
     messages: list[dict] = st.session_state.setdefault(f"plan_chat_{pid}", [])
+    _prefetch(pid, state.step)
     _pending_cards(pid)
     pending = st.session_state.pop("plan_coach_trigger", None)
     question = st.chat_input("問教練…", key="plan_chat_input")
