@@ -61,10 +61,17 @@ def _set_pid(pid: str | None) -> None:
         del st.session_state[key]
 
 
+NAV_KEY = "plan_page_radio"
+NAV_RESET = "plan_nav_reset"
+
+
 def _reset_nav() -> None:
-    """讓側欄回到目前的步驟（完成一步後呼叫）。"""
-    st.session_state.pop("plan_page", None)
-    st.session_state.pop("plan_page_radio", None)
+    """讓側欄回到目前的步驟（完成一步後呼叫）。
+
+    只刪掉選單的值不夠：選單以 key 辨認（Streamlit 1.66），瀏覽器會在下一次互動時送回舊的選項，
+    畫面因此跳回舊步驟、按鈕的點擊也會遺失。所以這裡只做標記，由 sidebar 在建立選單前明確設定新值。
+    """
+    st.session_state[NAV_RESET] = True
 
 
 def _flash(kind: str, text: str) -> None:
@@ -136,11 +143,10 @@ def sidebar(profile: PlanProfile, state: flow.StepState) -> str:
             marks.append(f"{mark} {n} {t}")
         st.markdown("  \n".join(marks))
         current = f"{state.step}. {flow.STEP_TITLES[state.step]}"
-        default = st.session_state.get("plan_page", current)
-        if default not in options:
-            default = current
-        page = st.radio("前往", options, index=options.index(default), key="plan_page_radio")
-        st.session_state["plan_page"] = page
+        # 在建立選單前設定 session_state，Streamlit 會把這個值送到瀏覽器，覆蓋瀏覽器記住的舊選項
+        if st.session_state.pop(NAV_RESET, False) or st.session_state.get(NAV_KEY) not in options:
+            st.session_state[NAV_KEY] = current
+        page = st.radio("前往", options, key=NAV_KEY)
         if state.badges:
             st.markdown("**徽章**  \n" + "  \n".join(flow.BADGE_LABELS[b] for b in state.badges))
         if st.button("換一個角色或重新開始", key="plan_restart"):

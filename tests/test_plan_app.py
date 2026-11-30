@@ -50,6 +50,32 @@ def test_start_page_creates_persona_profile() -> None:
     assert any("界定範圍" in h.value for h in app.header)
 
 
+def test_step_buttons_advance_and_set_nav(monkeypatch: pytest.MonkeyPatch) -> None:
+    """照按鈕從第 1 步走到第 3 步；每完成一步，側欄選單的值由程式明確設定為新步驟。
+
+    瀏覽器會記住選單的舊選項；只刪掉 session_state 的值時，下一次互動會被送回舊步驟（第 2 步按完跳回第 1 步）。
+    """
+    import shared.entry as entry
+    import ui.plan_page as plan_page
+
+    monkeypatch.setattr(entry, "plan_prefetch_opening", lambda *a, **k: None)
+    monkeypatch.setattr(entry, "plan_cached_opening", lambda *a, **k: None)
+    app = _plan_app()
+    _button(app, "用這個角色練習").click().run()
+    app.checkbox(key="plan_s1_accept").check().run()
+    _button(app, "確認範圍，下一步").click().run()
+    assert not app.exception
+    assert app.session_state[plan_page.NAV_KEY] == "2. 蒐集資料"
+    assert plan_page.NAV_RESET not in app.session_state
+    _button(app, "資料完成，下一步").click().run()
+    assert not app.exception
+    assert app.sidebar.radio(key=plan_page.NAV_KEY).value == "3. 財務健檢"
+    assert any("財務健檢" in h.value for h in app.header)
+    pid = app.query_params["pid"]
+    pid = pid[0] if isinstance(pid, list) else pid
+    assert flow.load_state(pid)[1].completed == [1, 2]
+
+
 def test_steps_render_for_persona_without_llm() -> None:
     """走到第 7 步後，每一頁都能畫出來（不需要 LLM）。"""
     pid = service.create_profile("persona", "plan_xiaochen").profile_id
