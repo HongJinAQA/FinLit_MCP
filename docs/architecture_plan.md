@@ -72,7 +72,7 @@ SQLite（只透過 shared/db.py）
 
 ```text
 rules/plan_rules_2026.yaml        # 規則檔（有版本號）
-exercises/plan_*.yaml             # 三個練習角色
+exercises/plan/plan_*.yaml        # 三個練習角色（放在子資料夾，避免投資練習的載入器讀到）
 shared/plan/
   models.py                       # PlanProfile 等資料結構（pydantic）
   rules.py                        # 讀取規則檔
@@ -102,7 +102,7 @@ plan:
   coach_prompt_file: "system2/prompts/plan_coach_v1.md"
   grader_prompt_file: "system2/prompts/plan_grader_v1.md"
   rules_file: "rules/plan_rules_2026.yaml"
-  personas_dir: "exercises"
+  personas_dir: "exercises/plan"
   months: 12                  # 方案試算與練習的月數
   audit_rules: ["A1", "A2", "A3", "A5", "A6", "A10"]
   max_llm_calls: 4
@@ -259,7 +259,7 @@ plan_access_log(id INTEGER PRIMARY KEY, profile_id TEXT, tool TEXT, level TEXT, 
 - **刪除**：`delete_plan_data(profile_id)` 刪除上述所有資料表中該 profile 的資料，以及 turns（user_id 相同）與其 audit_events。
 - **保存期限**：`purge_plan_logs(days)` 刪除超過期限的 plan 對話（turns 的 mode 為 plan）、audit_events 與 plan_access_log；介面啟動時呼叫。
 
-### 6.2 練習角色（exercises/plan_*.yaml）
+### 6.2 練習角色（exercises/plan/plan_*.yaml）
 
 | id | 角色 | 重點 |
 | --- | --- | --- |

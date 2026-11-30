@@ -456,3 +456,41 @@ def months_to_target(gap: int, monthly: int) -> int | None:
     if monthly <= 0:
         return None
     return math.ceil(gap / monthly)
+
+
+# ---------------------------------------------------------------- 資料檢查
+
+
+def validate_profile(profile: PlanProfile, rules: PlanRules) -> CalcResult:
+    """檢查檔案是否完整與有沒有異常值（步驟 2 的完成條件；第 7.1 節）。
+
+    完整度 = 五個檢查項目中已滿足的比例：收入、支出、資產、負債（或勾選沒有負債）、三種保險都已回答。
+    """
+    checks = {
+        "income": bool(profile.incomes),
+        "expenses": bool(profile.expenses),
+        "assets": bool(profile.assets),
+        "debts": bool(profile.debts) or profile.no_debt_confirmed,
+        "insurance": None not in (profile.insurance.medical, profile.insurance.accident, profile.insurance.life),
+    }
+    labels = {"income": "至少一筆收入", "expenses": "至少一筆生活支出", "assets": "至少一筆資產（例如活存）",
+              "debts": "負債清單，或勾選「我沒有負債」", "insurance": "醫療、意外、壽險三題都要回答"}
+    missing = [labels[k] for k, ok in checks.items() if not ok]
+    anomalies: list[str] = []
+    income = sum(i.monthly for i in profile.incomes)
+    living = sum(e.monthly for e in profile.expenses)
+    for d in profile.debts:
+        if d.annual_rate > 0.2:
+            anomalies.append(f"{d.name} 的年利率 {pct(d.annual_rate)} 偏高，請確認是不是把百分比填成小數")
+        if d.balance > 0 and d.min_payment <= money(d.balance * d.annual_rate / 12):
+            anomalies.append(f"{d.name} 的每月還款不超過利息，照這樣付永遠還不完")
+        if d.min_payment > d.balance > 0:
+            anomalies.append(f"{d.name} 的每月還款大於餘額")
+    if income > 0 and living > income * 3:
+        anomalies.append("生活支出超過收入的 3 倍，請確認金額是否填錯（例如多一個 0）")
+    for i in profile.incomes:
+        if i.monthly > 2_000_000:
+            anomalies.append(f"{i.name} 每月 {fmt(i.monthly)} 元，請確認是不是填成年收入")
+    completeness = ratio(sum(checks.values()) / len(checks))
+    data = {"completeness": completeness, "checks": checks, "missing": missing, "anomalies": anomalies}
+    return _result("validate", _profile_payload(profile) | {"no_debt": profile.no_debt_confirmed}, rules, data, [])

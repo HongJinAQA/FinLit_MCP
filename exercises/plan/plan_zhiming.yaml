@@ -1,0 +1,32 @@
+# 理財規劃練習角色：志明（docs/architecture_plan.md 第 6.2 節）。數字為虛構。
+id: plan_zhiming
+title: 志明｜35 歲雙薪家庭
+summary: 夫妻月收入合計 90,000 元，有房貸和一個小孩，家裡沒有任何商業保險。
+learning_goals:
+  - 有扶養人口時，保障缺口和預備金比投資優先
+  - 房貸利率低，不必急著提前還
+profile:
+  display_name: 志明
+  age: 35
+  dependents: 1
+  incomes:
+    - {name: 志明薪資, monthly: 52000}
+    - {name: 配偶薪資, monthly: 38000}
+  expenses:
+    - {name: 生活費, monthly: 25000}
+    - {name: 育兒, monthly: 15000}
+    - {name: 交通, monthly: 5000}
+    - {name: 休閒, monthly: 3000, essential: false}
+  assets:
+    - {name: 存款, value: 150000, liquid: true}
+    - {name: 自住房屋, value: 8000000, liquid: false}
+  debts:
+    - {name: 房貸, balance: 6000000, annual_rate: 0.022, min_payment: 22000, kind: mortgage}
+  insurance: {medical: false, accident: false, life: false}
+  goal_invest_monthly: 10000
+event_rate: 0.35
+events:
+  - {id: kid_sick, type: expense_shock, amount: -15000, text: 小孩住院自費 15,000 元。}
+  - {id: car, type: expense_shock, amount: -20000, text: 汽車保養與換輪胎 20,000 元。}
+  - {id: bonus, type: income_bonus, amount: 45000, text: 兩人的年終獎金合計 45,000 元。}
+  - {id: raise, type: raise, amount: 3000, text: 志明調薪，月收入增加 3,000 元。}

@@ -1,0 +1,31 @@
+# 理財規劃練習角色：小陳（docs/architecture_plan.md 第 5.5、6.2 節）。數字為虛構。
+id: plan_xiaochen
+title: 小陳｜24 歲社會新鮮人
+summary: 第一份工作月薪 36,000 元，有卡債和學貸，想每月拿 10,000 元買 ETF。
+learning_goals:
+  - 先處理高利負債，再補預備金，最後才是投資
+  - 想投資的金額不能超過每月結餘
+profile:
+  display_name: 小陳
+  age: 24
+  dependents: 0
+  incomes:
+    - {name: 薪資, monthly: 36000}
+  expenses:
+    - {name: 房租, monthly: 9000}
+    - {name: 餐飲, monthly: 8000}
+    - {name: 交通, monthly: 2500}
+    - {name: 通訊娛樂, monthly: 4000, essential: false}
+  assets:
+    - {name: 活存, value: 50000, liquid: true}
+  debts:
+    - {name: 卡債, balance: 40000, annual_rate: 0.15, min_payment: 2000, kind: credit_card}
+    - {name: 學貸, balance: 300000, annual_rate: 0.0175, min_payment: 2500, kind: student_loan}
+  insurance: {medical: false, accident: false, life: false}
+  goal_invest_monthly: 10000
+event_rate: 0.35
+events:
+  - {id: scooter, type: expense_shock, amount: -30000, text: 機車大修，花了 30,000 元。}
+  - {id: wedding, type: expense_shock, amount: -6000, text: 朋友結婚包紅包與交通，多花 6,000 元。}
+  - {id: bonus, type: income_bonus, amount: 18000, text: 公司發了半個月的績效獎金 18,000 元。}
+  - {id: phone, type: expense_shock, amount: -12000, text: 手機摔壞，換新手機花了 12,000 元。}

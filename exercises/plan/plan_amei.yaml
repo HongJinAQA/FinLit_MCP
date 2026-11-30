@@ -1,0 +1,32 @@
+# 理財規劃練習角色：阿美（docs/architecture_plan.md 第 6.2 節）。數字為虛構。
+id: plan_amei
+title: 阿美｜26 歲月光族
+summary: 月薪 45,000 元、每月花 44,000 元，存款只有 20,000 元，沒有負債。
+learning_goals:
+  - 從收支表找出可以調整的彈性支出
+  - 緊急預備金不到 1 個月時，先提高儲蓄率
+profile:
+  display_name: 阿美
+  age: 26
+  dependents: 0
+  incomes:
+    - {name: 薪資, monthly: 45000}
+  expenses:
+    - {name: 房租, monthly: 12000}
+    - {name: 餐飲, monthly: 10000}
+    - {name: 交通, monthly: 3000}
+    - {name: 購物, monthly: 9000, essential: false}
+    - {name: 娛樂, monthly: 6000, essential: false}
+    - {name: 其他, monthly: 4000, essential: false}
+  assets:
+    - {name: 活存, value: 20000, liquid: true}
+  debts: []
+  no_debt_confirmed: true
+  insurance: {medical: true, accident: true, life: false}
+  goal_invest_monthly: 5000
+event_rate: 0.35
+events:
+  - {id: dentist, type: expense_shock, amount: -8000, text: 看牙醫自費 8,000 元。}
+  - {id: sale, type: expense_shock, amount: -5000, text: 換季特賣忍不住多買了 5,000 元。}
+  - {id: raise, type: raise, amount: 2000, text: 年度調薪，月薪增加 2,000 元。}
+  - {id: bonus, type: income_bonus, amount: 22500, text: 年終獎金半個月 22,500 元。}

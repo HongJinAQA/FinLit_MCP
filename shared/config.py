@@ -204,7 +204,7 @@ class PlanSettings(BaseModel):
     coach_prompt_file: str = "system2/prompts/plan_coach_v1.md"
     grader_prompt_file: str = "system2/prompts/plan_grader_v1.md"
     rules_file: str = "rules/plan_rules_2026.yaml"
-    personas_dir: str = "exercises"
+    personas_dir: str = "exercises/plan"
     months: int = 12
     audit_rules: list[str] = ["A1", "A2", "A3", "A5", "A6", "A10"]
     max_llm_calls: int = 4
