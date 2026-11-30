@@ -100,3 +100,23 @@ learner:
   fields: ["horizon_months", "investable_amount", "monthly_budget", "risk_preference", "completed_exercises"]
 ui:
   dev_switch: true           # true 時側欄「開發用」顯示 S1／S2 切換（只在展示與測試時開啟，主文件 7.7）
+# ---------- 理財規劃練習室（docs/architecture_plan.md 第 4 節） ----------
+plan:
+  prompt_version: "plan-v1"
+  coach_prompt_file: "system2/prompts/plan_coach_v1.md"
+  grader_prompt_file: "system2/prompts/plan_grader_v1.md"
+  rules_file: "rules/plan_rules_2026.yaml"
+  personas_dir: "exercises"
+  months: 12                  # 方案試算與練習的月數
+  audit_rules: ["A1", "A2", "A3", "A5", "A6", "A10"]
+  max_llm_calls: 4
+  max_retries: 2
+  stream: true                # 不需要工具的回答以逐句查核串流輸出
+  tool_timeout_s: 2.0         # 預先呼叫的單一工具時間預算
+  search_timeout_s: 3.0       # 知識檢索（含 Cloudflare embedding）時間預算，逾時略過
+  rate_limit_per_min: 10      # 每個 profile 每分鐘最多教練訊息數
+  breaker_threshold: 3        # LLM 連續失敗幾次後斷路
+  breaker_cooldown_s: 30
+  cap_ttl_s: 60               # 能力憑證有效秒數
+  retention_days: 90          # 對話與工具紀錄保存天數
+  prefetch_opening: false     # true 時進入步驟就在背景預先產生教練開場評語（會消耗額度）

@@ -197,6 +197,29 @@ class LearnerSettings(BaseModel):
     fields: list[str]
 
 
+class PlanSettings(BaseModel):
+    """理財規劃練習室（System 2 的 plan 模式）的設定（docs/architecture_plan.md 第 4 節）；預設值等於 config.yaml。"""
+
+    prompt_version: str = "plan-v1"
+    coach_prompt_file: str = "system2/prompts/plan_coach_v1.md"
+    grader_prompt_file: str = "system2/prompts/plan_grader_v1.md"
+    rules_file: str = "rules/plan_rules_2026.yaml"
+    personas_dir: str = "exercises"
+    months: int = 12
+    audit_rules: list[str] = ["A1", "A2", "A3", "A5", "A6", "A10"]
+    max_llm_calls: int = 4
+    max_retries: int = 2
+    stream: bool = True
+    tool_timeout_s: float = 2.0
+    search_timeout_s: float = 3.0
+    rate_limit_per_min: int = 10
+    breaker_threshold: int = 3
+    breaker_cooldown_s: float = 30
+    cap_ttl_s: int = 60
+    retention_days: int = 90
+    prefetch_opening: bool = False
+
+
 class Config(BaseModel):
     """全專案設定：config.yaml 的內容加上 .env 的金鑰。"""
 
@@ -221,6 +244,7 @@ class Config(BaseModel):
     context: ContextSettings
     learner: LearnerSettings
     ui: UISettings = UISettings()
+    plan: PlanSettings = PlanSettings()
     cf_account_id: str
     cf_api_token: SecretStr
 
