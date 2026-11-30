@@ -673,8 +673,26 @@ def _pending_cards_hint(pid: str) -> None:
         st.info("教練提出了資料變更，請在上方確認或拒絕。")
 
 
+_purged = False
+
+
+def purge_once() -> None:
+    """每個行程啟動後清理一次超過保存期限的對話與存取紀錄（config 的 plan.retention_days）。"""
+    global _purged
+    if _purged:
+        return
+    _purged = True
+    try:
+        from shared.config import load_config
+
+        flow.db.purge_plan_logs(load_config().plan.retention_days)
+    except Exception:  # noqa: BLE001 — 清理失敗不影響使用
+        pass
+
+
 def render() -> None:
     """理財規劃練習室的進入點（app.py 呼叫）。"""
+    purge_once()
     pid = _pid()
     if pid is None:
         start_page()
