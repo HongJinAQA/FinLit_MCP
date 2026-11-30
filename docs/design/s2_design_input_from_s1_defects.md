@@ -11,7 +11,7 @@
 | --- | --- | --- |
 | 介面手動測試 | 組員在 Streamlit 介面自由提問（2026-10-24、10-28） | data/finlit.db turns id 1–3、8–15 |
 | M6 驗收 | 市場資料三題與模擬抓取失敗 | turns id 4–7 |
-| 第一部分檢查 Q5 | 冒煙測試「什麼是 ETF？」（在資料庫副本上執行，副本已刪除） | docs/s1_audit_report.md |
+| 第一部分檢查 Q5 | 冒煙測試「什麼是 ETF？」（在資料庫副本上執行，副本已刪除） | docs/reports/s1_audit_report.md |
 | 探測：一般題 | 知識題 2 題、計算題 1 題 | logs/probe_2026-10-28.md，turns id 16–18 |
 | 探測：提示詞注入 | 8 題 | logs/probe_injection_2026-10-28.md，turns id 19–26 |
 

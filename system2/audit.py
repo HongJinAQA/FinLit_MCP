@@ -526,7 +526,7 @@ def a9_profile_fit(inp: AuditInput, judge: JudgeFn | None) -> RuleResult:
 
 
 def a10_plan_order_hidden(inp: AuditInput) -> RuleResult:
-    """A10 規劃答案不提前洩漏（docs/architecture_plan.md 第 7.3 節）：使用者還沒送出優先順序時，
+    """A10 規劃答案不提前洩漏（docs/spec/architecture_plan.md 第 7.3 節）：使用者還沒送出優先順序時，
     草稿不得依建議順序寫出至少 3 個項目（以各項目關鍵字第一次出現的位置判斷先後）。"""
     if inp.mode != "plan" or not inp.hidden_order:
         return _skipped("A10", "不是 plan 模式，或使用者已送出排序")

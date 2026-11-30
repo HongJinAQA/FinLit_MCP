@@ -1,4 +1,4 @@
-"""規劃書評分員：依評分表評估使用者在第 6 步寫下的理由（docs/architecture_plan.md 第 7.1、7.5 節）。
+"""規劃書評分員：依評分表評估使用者在第 6 步寫下的理由（docs/spec/architecture_plan.md 第 7.1、7.5 節）。
 
 輸出不是合法 JSON 或分數超出範圍時回傳 None，由畫面改用規則評分（shared/plan/flow.rule_grade_reason）。
 """

@@ -1,4 +1,4 @@
-"""理財規劃練習室的畫面（docs/architecture_plan.md 第 9 節）；只負責畫面。
+"""理財規劃練習室的畫面（docs/spec/architecture_plan.md 第 9 節）；只負責畫面。
 
 - 步驟、評分與月份推進：shared/plan/flow.py；數字：shared/plan/service.py 與 calc.py（與 MCP 工具同一套計算）。
 - AI 教練：shared/entry.plan_reply_stream() / plan_reply()（右側面板）。

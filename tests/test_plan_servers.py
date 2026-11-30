@@ -1,4 +1,4 @@
-"""finlit-profile、finlit-plan、finlit-practice 的權限與隱私（docs/architecture_plan.md 第 6.3–6.5 節）。
+"""finlit-profile、finlit-plan、finlit-practice 的權限與隱私（docs/spec/architecture_plan.md 第 6.3–6.5 節）。
 
 直接呼叫 Server 的普通函式，以及 stdio 子行程整合；不連網、不呼叫 Cloudflare。
 """

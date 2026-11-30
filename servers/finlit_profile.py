@@ -1,4 +1,4 @@
-"""finlit-profile MCP Server：理財檔案的摘要、試算、檢查、原始金額與變更提議（docs/architecture_plan.md 第 6.4 節）。
+"""finlit-profile MCP Server：理財檔案的摘要、試算、檢查、原始金額與變更提議（docs/spec/architecture_plan.md 第 6.4 節）。
 
 - cap（能力憑證）與 caller 是綁定參數：由 Coordinator 注入，LLM 看不到也改不了。工具沒有 profile_id 參數，
   只從憑證取得，所以 LLM 無法讀取別人的資料。

@@ -1,4 +1,4 @@
-"""短效能力憑證（docs/architecture_plan.md 第 6.3 節；決策 D-11）。
+"""短效能力憑證（docs/spec/architecture_plan.md 第 6.3 節；決策 D-11）。
 
 - Coordinator 每一輪簽發一張憑證，綁定 profile_id、允許的權限等級、步驟與到期時間；
   finlit-profile 與 finlit-practice 只從憑證取得 profile_id，LLM 無法指定要讀誰的資料。

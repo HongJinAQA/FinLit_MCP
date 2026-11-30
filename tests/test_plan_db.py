@@ -1,4 +1,4 @@
-"""理財規劃的資料表、角色與檔案服務（docs/architecture_plan.md 第 6 節；只用暫存的 SQLite）。"""
+"""理財規劃的資料表、角色與檔案服務（docs/spec/architecture_plan.md 第 6 節；只用暫存的 SQLite）。"""
 
 from collections.abc import Iterator
 from datetime import datetime, timedelta

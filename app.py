@@ -4,7 +4,7 @@
 - 知識問答：交給 entry.answer()；System 2 的回答在下方列出系統產生的引用。
 - 投資練習：帳戶、試算、成交與前進回合都交給 shared.sim.engine，畫面上的數字全部來自引擎；
   教練回覆交給 entry.coach_reply()。
-- 理財規劃練習：畫面在 ui/plan_page.py（docs/architecture_plan.md），只有 System 2。
+- 理財規劃練習：畫面在 ui/plan_page.py（docs/spec/architecture_plan.md），只有 System 2。
 config 的 ui.dev_switch 為 true 時，側欄「開發用」可切換 S1／S2（預設為 config 的 system）。
 
 啟動方式（專案根目錄）：.venv\\Scripts\\python.exe -m streamlit run app.py
@@ -574,7 +574,7 @@ def main() -> None:
         st.header("設定")
         mode = st.radio("模式", MODES, key="mode")
     if mode == PLAN_MODE:
-        # 理財規劃練習室：匿名 profile 放在網址，不使用展示帳號；只有 System 2（docs/architecture_plan.md）
+        # 理財規劃練習室：匿名 profile 放在網址，不使用展示帳號；只有 System 2（docs/spec/architecture_plan.md）
         plan_page.render()
         return
     with st.sidebar:

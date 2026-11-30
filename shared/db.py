@@ -140,7 +140,7 @@ CREATE TABLE IF NOT EXISTS learner_attempts (
   turn_id     INTEGER,
   created_at  TEXT NOT NULL
 );
--- 理財規劃練習室（docs/architecture_plan.md 第 6.1 節）
+-- 理財規劃練習室（docs/spec/architecture_plan.md 第 6.1 節）
 CREATE TABLE IF NOT EXISTS plan_profiles (
   profile_id  TEXT PRIMARY KEY,
   version     INTEGER NOT NULL,
@@ -813,7 +813,7 @@ def list_kpi_rows(system: str) -> list[dict]:
     return [_row_data(row) for row in rows]
 
 
-# ---------------------------------------------------------------- 理財規劃練習室（docs/architecture_plan.md 第 6.1 節）
+# ---------------------------------------------------------------- 理財規劃練習室（docs/spec/architecture_plan.md 第 6.1 節）
 
 
 class VersionConflict(Exception):

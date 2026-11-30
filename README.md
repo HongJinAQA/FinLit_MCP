@@ -2,7 +2,7 @@
 
 協助台灣大學生學習「第一次投資」的聊天助教。System 1 是快速原型：用 Cloudflare Workers AI 的免費額度回答問題，搭配知識庫檢索（naive RAG）與證交所、央行的市場資料，每一輪問答都記錄在 SQLite，作為之後 System 2 的比較基準。
 
-完整規格見 [docs/architecture_s1.md](docs/architecture_s1.md)（System 1 與共用元件）與 [docs/architecture_s2.md](docs/architecture_s2.md)（System 2），開發規則見 [CLAUDE.md](CLAUDE.md)。
+完整規格見 [docs/spec/architecture_s1.md](docs/spec/architecture_s1.md)（System 1 與共用元件）與 [docs/spec/architecture_s2.md](docs/spec/architecture_s2.md)（System 2），開發規則見 [CLAUDE.md](CLAUDE.md)。
 
 ## 需要準備
 
@@ -131,7 +131,7 @@ CF_API_TOKEN=你的 API Token
 
 ## 理財規劃練習室
 
-側欄「模式」切到「理財規劃練習」。照 CFP 理財規劃的步驟練習管理現金流、負債與緊急預備金；只有 System 2 版本。規格見 `docs/architecture_plan.md`。
+側欄「模式」切到「理財規劃練習」。照 CFP 理財規劃的步驟練習管理現金流、負債與緊急預備金；只有 System 2 版本。規格見 `docs/spec/architecture_plan.md`。
 
 - **開始**：選一個練習角色（小陳、阿美、志明，數字為虛構），或「用我自己的數字」從空白開始。你的規劃以網址中的 `?pid=` 辨認，請不要分享網址。
 - **七個步驟**：① 界定範圍 → ② 蒐集資料 → ③ 財務健檢（先寫下你認為最大的問題，再看儀表板）→ ④ 自己排出五個項目的優先順序 → ⑤ 用滑桿試算兩個方案並選定一個 → ⑥ 規劃書與理由（可下載 Markdown）→ ⑦ 每月追蹤（事件卡、計畫與實際的差異、解鎖投資練習）。沒有 AI 也能走完全部步驟。
@@ -139,7 +139,7 @@ CF_API_TOKEN=你的 API Token
 - **資料與隱私**：開關「允許 AI 教練讀取我的原始金額」（自己的數字模式預設關閉）、查看 AI 讀過哪些資料、匯出或刪除全部資料。
 - 設定在 `config.yaml` 的 `plan` 區段；規則（高利負債門檻、預備金月數等）在 `rules/plan_rules_2026.yaml`。
 
-**模型（2026-11 更換）**：原本的 `@cf/qwen/qwen3-30b-a3b-fp8` 已被 Cloudflare 停用，`config.yaml` 改用 `@cf/zai-org/glm-4.7-flash`（見 `docs/s2_decisions.md` D-19）。它是可切換推理的模型，`llm` 區段要保留：
+**模型（2026-11 更換）**：原本的 `@cf/qwen/qwen3-30b-a3b-fp8` 已被 Cloudflare 停用，`config.yaml` 改用 `@cf/zai-org/glm-4.7-flash`（見 `docs/design/s2_decisions.md` D-19）。它是可切換推理的模型，`llm` 區段要保留：
 
 ```yaml
   extra_body:

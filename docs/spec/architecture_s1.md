@@ -6,13 +6,13 @@
 
 ### 0.1 本文件的範圍
 
-本文件描述 System 1，以及 System 1 和 System 2 都會用到的共用元件：模擬引擎、資料庫、LLM 用戶端、設定檔、介面、入口函式與批次測試。System 2 自己的元件（MCP Servers、Coordinator、Agents、Audit、Guardrails）寫在 docs/architecture_s2.md，共用元件只在本文件說明，S2 文件直接引用。
+本文件描述 System 1，以及 System 1 和 System 2 都會用到的共用元件：模擬引擎、資料庫、LLM 用戶端、設定檔、介面、入口函式與批次測試。System 2 自己的元件（MCP Servers、Coordinator、Agents、Audit、Guardrails）寫在 docs/spec/architecture_s2.md，共用元件只在本文件說明，S2 文件直接引用。
 
 本文件取代下列舊文件，舊文件的有效內容已經併入：
 
 | 舊文件 | 原本的角色 |
 | --- | --- |
-| docs/architecture_s1.md（舊版） | System 1 初版規格（M0–M4） |
+| docs/spec/architecture_s1.md（舊版） | System 1 初版規格（M0–M4） |
 | docs/s1_change_request.md | 初次投資主題與市場資料的變更 |
 | docs/architecture_v2.md | System 1 與共用元件的施工規格（M5–M11） |
 | docs/s1_review_guide_v3.md | System 1 檢查與修改指南（含 S1+、盲測回放、股票分割、教練評分） |
@@ -21,11 +21,11 @@
 
 | 文件 | 關係 |
 | --- | --- |
-| docs/project_master.md | 專題的完整說明與設計決定。本文件的設計以它為準，並寫出施工層級的細節（函式、資料表、設定、測試） |
-| docs/architecture_s2.md | System 2 的架構；引用本文件的共用元件 |
-| docs/s2_design_input_from_s1_defects.md | S1 缺陷 D1–D8 與 S2 需求 R1–R9；本文件第 1.4 節的已知缺口就是這些缺陷的來源 |
-| docs/s1_audit_report.md | M4 完成時的程式檢查結果，保留作為紀錄 |
-| docs/code_tour.md | 各里程碑的程式導覽 |
+| docs/spec/project_master.md | 專題的完整說明與設計決定。本文件的設計以它為準，並寫出施工層級的細節（函式、資料表、設定、測試） |
+| docs/spec/architecture_s2.md | System 2 的架構；引用本文件的共用元件 |
+| docs/design/s2_design_input_from_s1_defects.md | S1 缺陷 D1–D8 與 S2 需求 R1–R9；本文件第 1.4 節的已知缺口就是這些缺陷的來源 |
+| docs/reports/s1_audit_report.md | M4 完成時的程式檢查結果，保留作為紀錄 |
+| docs/reports/code_tour.md | 各里程碑的程式導覽 |
 | CLAUDE.md | 環境、分層、Git 規則 |
 
 ### 0.3 「待實作」標記
@@ -108,7 +108,7 @@ Streamlit 介面與批次測試呼叫同一個入口，所以展示看到的行�
 | 測試 | pytest |
 | Python | 3.11 以上，使用專案根目錄的 .venv |
 
-- System 2 另外使用 fastmcp（含 mcp），見 docs/architecture_s2.md 第 2 節。其他套件不得自行新增。
+- System 2 另外使用 fastmcp（含 mcp），見 docs/spec/architecture_s2.md 第 2 節。其他套件不得自行新增。
 - requirements.txt 是 `pip freeze` 的結果，裡面的 numpy、pandas 等是 streamlit 與 chromadb 的相依套件，程式不直接使用。
 - 模擬引擎（shared/sim/）的計算只用 Python 標準函式庫，不使用 numpy 或 pandas（第 6.1 節）。
 
@@ -188,7 +188,7 @@ FinLit_MCP/
 └── logs/                          # 批次結果、匯出的 Log
 ```
 
-**待實作**：真實歷史行情還沒下載，data/history/ 目前不存在；練習與介面使用 tests/fixtures/history_demo/ 的模擬資料（第 6 章）。D、E 單元的 6 份文件已審閱並移入 data/docs/（來源查證表 docs/kb_sources.md；草稿資料夾 docs/kb_drafts/ 已刪除，見 Git 歷史）。
+**待實作**：真實歷史行情還沒下載，data/history/ 目前不存在；練習與介面使用 tests/fixtures/history_demo/ 的模擬資料（第 6 章）。D、E 單元的 6 份文件已審閱並移入 data/docs/（來源查證表 docs/design/kb_sources.md；草稿資料夾 docs/kb_drafts/ 已刪除，見 Git 歷史）。
 
 ### 3.2 config.yaml
 
@@ -1033,7 +1033,7 @@ CREATE TABLE IF NOT EXISTS sim_snapshots (
 
 ## 12. 里程碑紀錄
 
-System 1 與共用元件的里程碑都已實作。各里程碑的程式說明見 docs/code_tour.md。
+System 1 與共用元件的里程碑都已實作。各里程碑的程式說明見 docs/reports/code_tour.md。
 
 | 里程碑 | 內容 | 分支與狀態 |
 | --- | --- | --- |
@@ -1043,7 +1043,7 @@ System 1 與共用元件的里程碑都已實作。各里程碑的程式說明�
 | M3 問答核心與紀錄 | db.py、system_v1.md、prompt_builder、answer | m3-answer，已合併 main |
 | M4 Streamlit 介面 | app.py、README | m4-ui，已合併 main |
 | M4b（原 M6）市場資料 | market_context.py、提示詞改版、turns 的 market 欄位、ingest 新欄位、介面「使用的市場資料」、`--simulate-market-failure` | m4b-s1-update，已合併 main |
-| A 檢查、A-fix 修正 | docs/s1_audit_report.md 與必修項目 | m4c-audit-fix，已合併 main |
+| A 檢查、A-fix 修正 | docs/reports/s1_audit_report.md 與必修項目 | m4c-audit-fix，已合併 main |
 | M5 批次測試與 Log | run_tests.py、export_log.py（含 `--usage`）、缺陷紀錄 | m5-eval，待合併 main |
 | M7 歷史行情 | import_history.py、hist_* 資料表、splits.csv 與跳動檢查 | m7-onward，待合併 main |
 | M8 模擬引擎 | shared/sim/、sim_* 資料表、股票分割、shares_for_amount | m7-onward，待合併 main |

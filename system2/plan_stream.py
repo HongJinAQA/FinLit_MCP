@@ -1,4 +1,4 @@
-"""理財規劃教練的逐句查核串流（docs/architecture_plan.md 第 8.3 節）。
+"""理財規劃教練的逐句查核串流（docs/spec/architecture_plan.md 第 8.3 節）。
 
 - 適用：config 的 plan.stream 為 true，且訊息不需要 Agent 工具（沒有數字，也沒有「如果、假如、改成、試算」等字樣）；
   其他情況走一般的 plan_reply（可以呼叫工具）。

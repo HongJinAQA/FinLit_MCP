@@ -1,4 +1,4 @@
-"""Coordinator 的 plan 模式：步驟允許清單、並行預先呼叫與 FALLBACK 文字（docs/architecture_plan.md 第 6.3、7.3、8.2 節）。
+"""Coordinator 的 plan 模式：步驟允許清單、並行預先呼叫與 FALLBACK 文字（docs/spec/architecture_plan.md 第 6.3、7.3、8.2 節）。
 
 - 能力憑證由這裡依同意項目與步驟簽發（D 一律有；R 需要使用者同意；W 在步驟 2 以後）。
 - PREPARE 以執行緒池同時呼叫各工具；結果依固定順序編號，與完成先後無關。每個工具有時間預算，

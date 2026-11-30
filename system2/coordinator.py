@@ -380,7 +380,7 @@ def prepare_coach(run: _Run, req: TurnRequest) -> AnswerSheet:
 
 
 def prepare_plan(run: _Run, req: TurnRequest, message: str) -> AnswerSheet:
-    """plan 的答案卷（docs/architecture_plan.md 第 7.3 節）：簽發能力憑證，並行預先呼叫本步驟需要的工具。"""
+    """plan 的答案卷（docs/spec/architecture_plan.md 第 7.3 節）：簽發能力憑證，並行預先呼叫本步驟需要的工具。"""
     step = req.plan_step or 1
     levels = plan_prepare.levels_for(req.user_id, step)
     run.cap = capability.issue(req.user_id, levels, step, run.settings.plan_cap_ttl_s)

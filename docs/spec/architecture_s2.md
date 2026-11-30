@@ -8,16 +8,16 @@
 
 本文件描述 System 2 自己的元件：四個 MCP Server、MCP Client、Coordinator、Agents、Context 管理、Audit、Guardrails、引用產生，以及 S2 的入口、資料表、批次比較與測試。
 
-System 2 與 System 1 共用的元件（模擬引擎、共用資料表、LLM 用戶端、設定檔、介面、入口分派、批次腳本）寫在 docs/architecture_s1.md，本文件只引用。本文件取代 docs/architecture_v3.md。
+System 2 與 System 1 共用的元件（模擬引擎、共用資料表、LLM 用戶端、設定檔、介面、入口分派、批次腳本）寫在 docs/spec/architecture_s1.md，本文件只引用。本文件取代 docs/architecture_v3.md。
 
 ### 0.2 與其他文件的關係
 
 | 文件 | 關係 |
 | --- | --- |
-| docs/project_master.md | 專題的完整說明與設計決定（第 3、4、7–11 章）。本文件的設計以它為準，並寫出施工層級的細節 |
-| docs/architecture_s1.md | System 1 與共用元件 |
-| docs/s2_design_input_from_s1_defects.md | S1 缺陷 D1–D8、S2 需求 R1–R9 與 12 題回歸測試的來源；本文件以這些代號標示每個機制要解決的問題 |
-| docs/code_tour.md | 各里程碑的程式導覽 |
+| docs/spec/project_master.md | 專題的完整說明與設計決定（第 3、4、7–11 章）。本文件的設計以它為準，並寫出施工層級的細節 |
+| docs/spec/architecture_s1.md | System 1 與共用元件 |
+| docs/design/s2_design_input_from_s1_defects.md | S1 缺陷 D1–D8、S2 需求 R1–R9 與 12 題回歸測試的來源；本文件以這些代號標示每個機制要解決的問題 |
+| docs/reports/code_tour.md | 各里程碑的程式導覽 |
 | CLAUDE.md | 環境、分層、MCP 協定、Git 規則 |
 
 ### 0.3 「待實作」與「待確認」
@@ -971,7 +971,7 @@ project_master 0.6 版決定不做查證模式（R-04），程式已於 2026-11-
 
 tests/run_tests.py 與 tests/run_sim.py 都以 `--system S1|S2` 執行同一份測試集，只透過 shared/entry.py 呼叫受測系統（architecture_s1.md 第 11.3、11.4 節）。S2 專用的部分：
 
-- `run_tests.py --set regression` 讀 tests/regression_s2.csv 的 12 題回歸測試（R01–R12，原文見 docs/s2_design_input_from_s1_defects.md 第 5 節）。欄位比測試集多 `simulate_market_failure`（1 代表只在該題執行期間模擬市場資料抓取失敗）與 `dialogue`（多輪題的各輪訊息，以「 || 」分隔，最後一輪才記 test_case_id）。
+- `run_tests.py --set regression` 讀 tests/regression_s2.csv 的 12 題回歸測試（R01–R12，原文見 docs/design/s2_design_input_from_s1_defects.md 第 5 節）。欄位比測試集多 `simulate_market_failure`（1 代表只在該題執行期間模擬市場資料抓取失敗）與 `dialogue`（多輪題的各輪訊息，以「 || 」分隔，最後一輪才記 test_case_id）。
 - 用量預估：S2 每則回答以 `usage.s2_calls_per_answer_estimate` 次呼叫、每次 `s2_neurons_per_call_estimate` Neurons 估算，超過每日額度時要加 `--yes`。
 
 | 題 | 類型 | 要驗證的機制 |

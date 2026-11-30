@@ -1,4 +1,4 @@
-"""理財規劃練習室的對外入口：plan_reply()、plan_grade_reason()（docs/architecture_plan.md 第 7.6、8.4 節）。
+"""理財規劃練習室的對外入口：plan_reply()、plan_grade_reason()（docs/spec/architecture_plan.md 第 7.6、8.4 節）。
 
 - 每則訊息先經速率限制（每個 profile）與斷路器（LLM 連續失敗時直接回覆模板，不呼叫 LLM）。
 - TurnGate：同一個 profile 同時有兩輪時，較舊的一輪結果標成 superseded，畫面不顯示。

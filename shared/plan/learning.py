@@ -1,4 +1,4 @@
-"""學習角落：依步驟推薦知識庫文件（docs/architecture_plan.md 第 9 節）。
+"""學習角落：依步驟推薦知識庫文件（docs/spec/architecture_plan.md 第 9 節）。
 
 直接讀 paths.docs 底下的 .md 檔（不經 Chroma、不需要 embedding）；文件 id 只接受清單中的值，不把輸入當成檔名。
 """

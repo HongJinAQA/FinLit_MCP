@@ -253,7 +253,7 @@ class LLMUsage(BaseModel):
 LLMFn = Callable[[list[dict], list[dict] | None, str], LLMToolResult]
 
 
-# ---------------------------------------------------------------- 串流（理財規劃的逐句查核，docs/architecture_plan.md 第 8.3 節）
+# ---------------------------------------------------------------- 串流（理財規劃的逐句查核，docs/spec/architecture_plan.md 第 8.3 節）
 
 # 串流用的 LLM 型別：messages → 文字片段的迭代器；測試以假的函式替換
 StreamFn = Callable[[list[dict]], "Iterator[str]"]

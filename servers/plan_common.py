@@ -1,4 +1,4 @@
-"""finlit-profile 與 finlit-practice 共用：能力憑證檢查、存取紀錄與隱私分層（docs/architecture_plan.md 第 6.3–6.5 節）。"""
+"""finlit-profile 與 finlit-practice 共用：能力憑證檢查、存取紀錄與隱私分層（docs/spec/architecture_plan.md 第 6.3–6.5 節）。"""
 
 from shared import db
 from shared.plan.capability import Capability, CapabilityError, Level, verify
