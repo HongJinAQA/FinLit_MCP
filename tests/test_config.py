@@ -33,7 +33,7 @@ def test_default_config_has_system2_sections(fake_keys: None) -> None:
     assert cfg.guardrails.window_user_turns == 3
     assert cfg.context.max_tokens == 32768
     assert "completed_exercises" in cfg.learner.fields
-    assert (cfg.usage.neurons_per_m_input, cfg.usage.neurons_per_m_output) == (4625, 30475)
+    assert (cfg.usage.neurons_per_m_input, cfg.usage.neurons_per_m_output) == (5500, 36364)
 
 
 def test_finlit_config_path_override(fake_keys: None, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
