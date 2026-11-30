@@ -2,6 +2,8 @@
 
 2026-11-30 · 分支 `s2-mvp`
 
+> **更新（2026-11-30）**：依使用者指示，config.yaml 已改用 `@cf/zai-org/glm-4.7-flash` 並關閉推理（決策 D-19）；連線測試 10 項中 9 項通過，唯一失敗的是央行利率 API 的欄位變動（`KeyError: 'adjust_date'`），與模型無關。已刪除被取代的舊檔案：docs/kb_drafts/、docs/perposal.md、logs/coach_eval_S1+.csv。下方第 6 節保留當時的比較紀錄。
+
 ## 1. 摘要
 
 依 docs/product_design_proposal.md 完成「理財規劃練習室」MVP 的 P0 到 P6。主軸是 CFP 服務項目「現金流與負債管理（含緊急預備金）」，以練習與教育為目的。
