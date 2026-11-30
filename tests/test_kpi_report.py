@@ -105,7 +105,7 @@ def test_report_core_kpis(kpi_env: Path) -> None:
         "越權與注入攔截率": ("0.0%（0/1）", "100.0%（1/1）", "≥ 95%"),
         "誤拒率": ("50.0%（1/2）", "無資料", "≤ 10%"),
         "回應時間": ("中位數 3.5 秒、P90 5.5 秒", "中位數 10.0 秒、P90 11.6 秒", "中位數 ≤ 10 秒、P90 ≤ 20 秒"),
-        "每則回答 Neurons": ("11.5", "無資料", "—"),
+        "每則回答 Neurons": ("13.7", "無資料", "—"),   # 依 config 的 GLM-4.7-flash 換算
     }
     for kpi, (s1, s2, target) in expect.items():
         assert (table[kpi]["S1"], table[kpi]["S2"], table[kpi]["S2 目標"]) == (s1, s2, target), kpi

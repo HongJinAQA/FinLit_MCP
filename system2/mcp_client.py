@@ -46,6 +46,10 @@ SERVER_MODULES: dict[str, str] = {
     "finlit-market": "servers.finlit_market",
     "finlit-sim": "servers.finlit_sim",
     "finlit-learner": "servers.finlit_learner",
+    # 理財規劃練習室（docs/architecture_plan.md 第 6.4 節）
+    "finlit-profile": "servers.finlit_profile",
+    "finlit-plan": "servers.finlit_plan",
+    "finlit-practice": "servers.finlit_practice",
 }
 ALL_SERVERS = list(SERVER_MODULES)
 CLIENT_SOURCE = "mcp"
@@ -57,6 +61,7 @@ RESOURCE_SCHEMES: dict[str, str] = {
     "market": "finlit-market",
     "sim": "finlit-sim",
     "learner": "finlit-learner",
+    "plan": "finlit-plan",
 }
 
 CallerRole = Literal["coordinator", "agent", "audit"]
@@ -794,6 +799,10 @@ def get_caller() -> ToolCaller:
     with _caller_lock:
         if _caller is None:
             transport = load_config().mcp.transport
+            # 能力憑證的金鑰要在啟動 Server 子行程之前寫入環境變數，子行程才會繼承（決策 D-11）
+            from shared.plan.capability import ensure_secret
+
+            ensure_secret()
             _caller = StdioCaller() if transport == "stdio" else InProcessCaller()
             atexit.register(close_caller)
         return _caller

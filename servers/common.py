@@ -27,8 +27,10 @@ DEFAULT_TZ = "Asia/Taipei"
 # 由 Coordinator 注入、LLM 看不到也改不了的參數：
 # - user_id：finlit-learner 只能存取這位使用者
 # - account_id：finlit-sim 的練習工具只能查這個帳戶
-# - caller：finlit-learner 的 update_profile 用來分辨 Coordinator 與 Agent（預設 agent，Agent 不能寫 completed_exercises）
-BOUND_PARAMS: frozenset[str] = frozenset({"user_id", "account_id", "caller"})
+# - caller：finlit-learner 的 update_profile 用來分辨 Coordinator 與 Agent（預設 agent，Agent 不能寫 completed_exercises）；
+#   finlit-profile、finlit-practice 用來記錄存取者
+# - cap：理財規劃的短效能力憑證（docs/architecture_plan.md 第 6.3 節），profile 類工具只從憑證取得 profile_id
+BOUND_PARAMS: frozenset[str] = frozenset({"user_id", "account_id", "caller", "cap"})
 
 # 只能由 Coordinator 呼叫、不提供給 LLM 的工具（MCP Client 的 openai_tools() 一律排除）
 COORDINATOR_ONLY: frozenset[str] = frozenset({"compare_strategies", "log_attempt"})

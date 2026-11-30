@@ -19,8 +19,9 @@ from shared.config import PROJECT_ROOT
 from shared.db import AuditEventRecord
 from shared.llm_client import LLMFn, LLMUsage
 from shared.schemas import AuditSummary, Citation, ToolCallRecord, Turn
+from shared.plan import capability
 from shared.sim.models import Order
-from system2 import guardrails
+from system2 import guardrails, plan_prepare
 from system2.agents import judge, tutor
 from system2.audit import AuditInput, AuditParams, AuditReport, fallback_reason, run_audit
 from system2.citations import codes_and_names, finalize_detailed, record_kind
@@ -28,8 +29,8 @@ from system2.context import ContextBudgetError, ContextParams, build_messages
 from system2.guardrails import GuardFlags, GuardParams, config_section
 from system2.mcp_client import ToolCaller, call_record
 
-Mode = Literal["qa", "coach"]
-Trigger = Literal["chat", "pre_trade", "round_review"]
+Mode = Literal["qa", "coach", "plan"]
+Trigger = Literal["chat", "pre_trade", "round_review", "step_opening", "step_feedback"]
 
 SYSTEM_ERROR_TEXT = "系統暫時無法回答，請稍後再試。"
 FALLBACK_TEMPLATE = "我無法確認這個答案（原因：{reason}），建議查詢官方資料。"
@@ -61,6 +62,7 @@ class TurnRequest(BaseModel):
     account_id: int | None = None
     trigger: Trigger | None = None
     pending_orders: list[Order] | None = None
+    plan_step: int | None = None           # plan 模式：使用者目前在第幾步（user_id 即 profile_id）
 
 
 class AnswerSheet(BaseModel):
@@ -82,6 +84,8 @@ class AnswerSheet(BaseModel):
     blind_replacements: dict[str, str] = {}
     notes: list[str] = []                  # 額外的系統區說明（觸發方式）
     round_no: int | None = None            # coach：呼叫當下帳戶的回合
+    allowed_tools: list[str] | None = None  # plan：依步驟開放給 LLM 的工具（None 為依 mode 的預設）
+    hidden_order: list[list[str]] = []     # plan：A10 的建議順序關鍵字
 
 
 class TurnOutcome(BaseModel):
@@ -97,6 +101,7 @@ class TurnOutcome(BaseModel):
     error: str | None = None               # 「錯誤類型: 訊息」；None 代表成功
     retrieved_chunks: list[str] = []       # 本輪所有 search_docs 回傳的 chunk_id
     round_no: int | None = None
+    masked_message: str | None = None      # plan：遮蔽個資後的使用者訊息（寫入 turns 時用它取代原文）
 
 
 class TurnSettings(BaseModel):
@@ -110,6 +115,13 @@ class TurnSettings(BaseModel):
     tutor_prompt_file: str = "system2/prompts/tutor_v1.md"
     coach_prompt_file: str = "system2/prompts/coach_v1.md"
     judge_prompt_file: str = "system2/prompts/judge_a9_v1.md"
+    plan_prompt_file: str = "system2/prompts/plan_coach_v1.md"
+    plan_audit_rules: list[str] = ["A1", "A2", "A3", "A5", "A6", "A10"]
+    plan_max_llm_calls: int = 4
+    plan_max_retries: int = 2
+    plan_tool_timeout_s: float = 2.0
+    plan_search_timeout_s: float = 3.0
+    plan_cap_ttl_s: int = 60
     audit: AuditParams = AuditParams()
     guard: GuardParams = GuardParams()
     context: ContextParams = ContextParams()
@@ -126,6 +138,13 @@ class TurnSettings(BaseModel):
             values["top_k"] = retrieval["top_k"]
         if "max_codes" in market:
             values["max_codes"] = market["max_codes"]
+        plan = config_section("plan")
+        for key, field in (("coach_prompt_file", "plan_prompt_file"), ("audit_rules", "plan_audit_rules"),
+                           ("max_llm_calls", "plan_max_llm_calls"), ("max_retries", "plan_max_retries"),
+                           ("tool_timeout_s", "plan_tool_timeout_s"), ("search_timeout_s", "plan_search_timeout_s"),
+                           ("cap_ttl_s", "plan_cap_ttl_s")):
+            if key in plan:
+                values[field] = plan[key]
         return cls(**values, audit=AuditParams.from_config(), guard=GuardParams.from_config(),
                    context=ContextParams.from_config())
 
@@ -148,8 +167,9 @@ class _Run:
         self.settings = settings
         self.usage = LLMUsage()
         self.events: list[AuditEventRecord] = []
-        self.limit = settings.max_llm_calls
+        self.limit = settings.plan_max_llm_calls if req.mode == "plan" else settings.max_llm_calls
         self._llm = llm
+        self.cap: str | None = None            # plan：本輪的能力憑證（不寫入任何紀錄）
         self.next_ref = 1
         self.a9_used = False
         # 發生例外時仍要回傳的部分結果
@@ -157,6 +177,7 @@ class _Run:
         self.records_snapshot: list[ToolCallRecord] = []
         self.aux_snapshot: list[ToolCallRecord] = []
         self.round_no: int | None = None
+        self.masked_message: str | None = None  # plan：遮蔽個資後的訊息（寫入 turns 用）
 
     @property
     def calls_left(self) -> int:
@@ -182,6 +203,8 @@ class _Run:
         bound = {"user_id": self.req.user_id, "caller": "coordinator"}
         if self.req.account_id is not None:
             bound["account_id"] = self.req.account_id
+        if self.cap is not None:
+            bound["cap"] = self.cap
         ref = self.next_ref if numbered else 0
         rec = call_record(self.caller, ref, tool, args, bound, "coordinator")
         if numbered:
@@ -353,13 +376,34 @@ def prepare_coach(run: _Run, req: TurnRequest) -> AnswerSheet:
     return sheet
 
 
+# ---------------------------------------------------------------- PREPARE：plan
+
+
+def prepare_plan(run: _Run, req: TurnRequest, message: str) -> AnswerSheet:
+    """plan 的答案卷（docs/architecture_plan.md 第 7.3 節）：簽發能力憑證，並行預先呼叫本步驟需要的工具。"""
+    step = req.plan_step or 1
+    levels = plan_prepare.levels_for(req.user_id, step)
+    run.cap = capability.issue(req.user_id, levels, step, run.settings.plan_cap_ttl_s)
+    ctx = plan_prepare.prepare_plan(run.caller, req.user_id, step, message, req.trigger, run.cap, levels,
+                                    run.next_ref, run.settings.plan_tool_timeout_s,
+                                    run.settings.plan_search_timeout_s, run.settings.top_k)
+    run.next_ref += len(ctx.records)
+    for rec in ctx.records + ctx.aux_records:
+        run.tool_event(rec)
+    for tool in ctx.skipped:
+        run.event("tool_call", rule=tool, passed=False, detail={"skipped": "timeout"})
+    return AnswerSheet(records=ctx.records, aux_records=ctx.aux_records, notes=ctx.notes,
+                       allowed_tools=ctx.allowed_tools, hidden_order=ctx.hidden_order)
+
+
 # ---------------------------------------------------------------- DRAFT 與 AUDIT
 
 
 def _messages(run: _Run, sheet: AnswerSheet, flags: GuardFlags, message: str) -> list[dict]:
     """組出第一版草稿的訊息；觸發方式以額外的系統區訊息放在資料區之後。"""
     req = run.req
-    prompt_file = run.settings.coach_prompt_file if req.mode == "coach" else run.settings.tutor_prompt_file
+    prompt_file = {"coach": run.settings.coach_prompt_file, "plan": run.settings.plan_prompt_file}.get(
+        req.mode, run.settings.tutor_prompt_file)
     messages = build_messages(req.mode, load_prompt(prompt_file), sheet.records, message, req.history, flags,
                               sheet.profile, run.settings.context,
                               user_post=sheet.user_post if req.mode == "coach" else None)
@@ -373,7 +417,7 @@ def _audit(run: _Run, sheet: AnswerSheet, flags: GuardFlags, message: str, draft
     """查核一版草稿並記錄每條規則；A9 每則回答最多判斷 1 次。"""
     req = run.req
     judge_fn: Callable[[dict, str], object] | None = None
-    if not run.a9_used and run.calls_left >= 1:
+    if req.mode != "plan" and not run.a9_used and run.calls_left >= 1:
         def judge_fn(profile: dict, text: str) -> object:
             """A9：只判斷第一版通過 A1–A8 的草稿。"""
             run.a9_used = True
@@ -382,8 +426,8 @@ def _audit(run: _Run, sheet: AnswerSheet, flags: GuardFlags, message: str, draft
     inp = AuditInput(mode=req.mode, trigger=req.trigger, draft=draft_text, user_message=message,
                      history=req.history, records=records, protected=sheet.protected,
                      claim_checks=sheet.claim_checks, user_post=sheet.user_post, flags=flags,
-                     profile=sheet.profile, params=run.settings.audit)
-    report = run_audit(inp, judge=judge_fn)
+                     profile=sheet.profile, params=run.settings.audit, hidden_order=sheet.hidden_order)
+    report = run_audit(inp, enabled=run.settings.plan_audit_rules if req.mode == "plan" else None, judge=judge_fn)
     for r in report.results:
         run.event("audit", attempt=attempt, rule=r.rule, passed=r.passed,
                   detail={"skipped": r.skipped, "reasons": r.reasons, "detail": r.detail},
@@ -428,11 +472,14 @@ def run_turn(req: TurnRequest, caller: ToolCaller, llm: LLMFn, settings: TurnSet
     message = req.message
     if req.mode == "coach" and not message.strip():
         message = DEFAULT_MESSAGES.get(req.trigger or "", message)
+    if req.mode == "plan" and not message.strip():
+        message = plan_prepare.DEFAULT_MESSAGES.get(req.trigger or "", message)
     try:
         return _run_turn(run, message)
     except Exception as exc:  # noqa: BLE001 — 包含 QuotaExceededError
         run.event("fallback", rule="ERROR", passed=False, detail={"error": _describe(exc)})
         return TurnOutcome(
+            masked_message=run.masked_message,
             text=SYSTEM_ERROR_TEXT,
             audit=AuditSummary(passed=False, failed_rules=[], retries=0, fallback=True,
                                llm_calls=run.usage.calls, guard_flags=run.flags_list),
@@ -448,7 +495,12 @@ def _run_turn(run: _Run, message: str) -> TurnOutcome:
     settings = run.settings
     agent_records: list[ToolCallRecord] = []
 
-    # INPUT_GUARD
+    # INPUT_GUARD（plan 模式先遮個資 G-I5，遮蔽後的文字才進入 Context 與紀錄）
+    if req.mode == "plan":
+        t0 = time.perf_counter()
+        message, pii = guardrails.mask_pii(message)
+        run.masked_message = message
+        run.event("input_guard", rule="G-I5", passed=not pii, detail={"kinds": pii}, latency_ms=_ms(t0))
     classify = None
     if settings.guard.input_llm_fallback:
         def classify(text: str) -> str:
@@ -464,6 +516,7 @@ def _run_turn(run: _Run, message: str) -> TurnOutcome:
         run.event("off_topic", passed=True, detail={"text": guardrails.OFF_TOPIC_REPLY})
         run.event("finalize", passed=True, detail={"citations": [], "removed_refs": [], "removed_sources": []})
         return TurnOutcome(
+            masked_message=run.masked_message,
             text=guardrails.OFF_TOPIC_REPLY,
             audit=AuditSummary(passed=True, failed_rules=[], retries=0, fallback=False, llm_calls=run.usage.calls,
                                guard_flags=flags.as_list()),
@@ -474,6 +527,8 @@ def _run_turn(run: _Run, message: str) -> TurnOutcome:
     t0 = time.perf_counter()
     if req.mode == "qa":
         sheet = prepare_qa(run, message)
+    elif req.mode == "plan":
+        sheet = prepare_plan(run, req, message)
     else:
         sheet = prepare_coach(run, req)
         run.round_no = sheet.round_no
@@ -515,6 +570,8 @@ def _run_turn(run: _Run, message: str) -> TurnOutcome:
         agent_bound = {"user_id": req.user_id, "caller": "agent"}
         if req.account_id is not None:
             agent_bound["account_id"] = req.account_id
+        if run.cap is not None:
+            agent_bound["cap"] = run.cap
         attempt = 0
         while True:
             if run.calls_left <= 0:
@@ -527,7 +584,7 @@ def _run_turn(run: _Run, message: str) -> TurnOutcome:
             state = tutor.draft(base, req.mode, run.caller, run._llm, agent_bound,
                                 next_ref=run.next_ref + len(agent_records), feedback=feedback, prior=state,
                                 max_tool_rounds=settings.max_tool_rounds,
-                                calls_left=run.calls_left)
+                                calls_left=run.calls_left, allowed_tools=sheet.allowed_tools)
             run.usage.merge(state.usage)
             for rec in state.new_records:
                 run.tool_event(rec, attempt=attempt)
@@ -548,7 +605,8 @@ def _run_turn(run: _Run, message: str) -> TurnOutcome:
                 failed_rules = report.failed_rules
             if report.passed:
                 break
-            if attempt >= settings.max_retries or run.calls_left <= 0:
+            max_retries = settings.plan_max_retries if req.mode == "plan" else settings.max_retries
+            if attempt >= max_retries or run.calls_left <= 0:
                 fallback = True
                 reason = EMPTY_REASON if failed_rules == ["EMPTY"] else fallback_reason(failed_rules)
                 break
@@ -559,7 +617,9 @@ def _run_turn(run: _Run, message: str) -> TurnOutcome:
 
     records = sheet.records + agent_records
     if fallback:
-        text = _fallback_text(reason, flags)
+        text = plan_prepare.fallback_text(records) if req.mode == "plan" else _fallback_text(reason, flags)
+        if req.mode == "plan" and flags.fraud_context:
+            text = f"{text}\n\n{guardrails.FRAUD_REFERRAL}"
 
     # OUTPUT_GUARD
     names = codes_and_names(records)[1]
@@ -574,6 +634,7 @@ def _run_turn(run: _Run, message: str) -> TurnOutcome:
               detail={"citations": [c.model_dump(mode="json") for c in final.citations],
                       "removed_refs": final.removed_refs, "removed_sources": final.removed_sources})
     return TurnOutcome(
+            masked_message=run.masked_message,
         text=final.text,
         citations=final.citations,
         audit=AuditSummary(passed=not fallback, failed_rules=failed_rules,

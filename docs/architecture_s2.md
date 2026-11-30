@@ -83,7 +83,7 @@ System 2 是學生實際使用的版本。它和 System 1 使用同一個 LLM、
 
 | 項目 | 選定 |
 | --- | --- |
-| LLM | 與 System 1 相同：Cloudflare Workers AI `@cf/qwen/qwen3-30b-a3b-fp8`，OpenAI 相容端點，使用 function calling；temperature、max_tokens 讀 config 的 `llm` 區段 |
+| LLM | 與 System 1 相同：Cloudflare Workers AI `@cf/zai-org/glm-4.7-flash`（原本的 Qwen3-30B 已於 2026-11 停用），OpenAI 相容端點，使用 function calling；temperature、max_tokens 讀 config 的 `llm` 區段 |
 | 其他 | Embedding、向量庫、資料庫、介面、HTTP、設定、測試都與 System 1 相同（architecture_s1.md 第 2 節） |
 | MCP | `fastmcp==4.0.3`（相依套件含官方 SDK `mcp==2.3.0`）。Server 用 `FastMCP`、以 stdio 執行；Client 用 `fastmcp.Client`（測試可直接傳入 Server 物件走 in-memory 傳輸，正式執行走 stdio） |
 | MCP 協定 | **固定使用 2026-07-28 修訂版（無狀態）**。建立 Client 時一律傳入 `mode=MCP_PROTOCOL`（system2/mcp_client.py 的常數 `"2026-07-28"`），不使用 `"auto"` 或 `"legacy"`；連到不支援的 Server 時直接失敗。Server 不保存跨請求的狀態（第 6.1 節第 7 條）。不使用 2026-07-28 已移除或棄用的功能：`ping`、logging capability、Client 送給 Server 的 progress |

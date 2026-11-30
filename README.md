@@ -129,6 +129,31 @@ CF_API_TOKEN=你的 API Token
 
 若畫面顯示「歷史行情不完整」，代表還沒匯入行情，執行上面的步驟 1 即可。
 
+## 理財規劃練習室
+
+側欄「模式」切到「理財規劃練習」。照 CFP 理財規劃的步驟練習管理現金流、負債與緊急預備金；只有 System 2 版本。規格見 `docs/architecture_plan.md`。
+
+- **開始**：選一個練習角色（小陳、阿美、志明，數字為虛構），或「用我自己的數字」從空白開始。你的規劃以網址中的 `?pid=` 辨認，請不要分享網址。
+- **七個步驟**：① 界定範圍 → ② 蒐集資料 → ③ 財務健檢（先寫下你認為最大的問題，再看儀表板）→ ④ 自己排出五個項目的優先順序 → ⑤ 用滑桿試算兩個方案並選定一個 → ⑥ 規劃書與理由（可下載 Markdown）→ ⑦ 每月追蹤（事件卡、計畫與實際的差異、解鎖投資練習）。沒有 AI 也能走完全部步驟。
+- **AI 教練**：右側面板。回答逐句查核後才顯示，下方有「✓ 數字已查核 n/n」，點開可以看計算式；教練要修改你的資料時會出現確認卡，按「確認」才生效。
+- **資料與隱私**：開關「允許 AI 教練讀取我的原始金額」（自己的數字模式預設關閉）、查看 AI 讀過哪些資料、匯出或刪除全部資料。
+- 設定在 `config.yaml` 的 `plan` 區段；規則（高利負債門檻、預備金月數等）在 `rules/plan_rules_2026.yaml`。
+
+**模型（2026-11 更換）**：原本的 `@cf/qwen/qwen3-30b-a3b-fp8` 已被 Cloudflare 停用，`config.yaml` 改用 `@cf/zai-org/glm-4.7-flash`（見 `docs/s2_decisions.md` D-19）。它是可切換推理的模型，`llm` 區段要保留：
+
+```yaml
+  extra_body:
+    chat_template_kwargs:
+      enable_thinking: false
+```
+
+理財規劃的連線測試也可以暫時指定其他模型：
+
+```
+$env:FINLIT_LIVE_MODEL = "@cf/zai-org/glm-4.7-flash"
+.venv\Scripts\python.exe -m pytest -m live tests/test_plan_live.py -s
+```
+
 ## 市場資料
 
 問題中出現股票或 ETF 代號（4 到 6 位數字，可接一個大寫英文字母，例如 0050、2330、00679B）時，System 1 會抓證交所的每日收盤行情與本益比殖利率，把該代號的資料列原樣放進提示詞；問題含「重貼現率」「擔保放款」「短期融通」「央行利率」時，會加上央行最新一筆貼放利率。設定在 `config.yaml` 的 `market` 區段：
@@ -173,7 +198,7 @@ CF_API_TOKEN=你的 API Token
 ## KPI 比較表
 
 ```
-.venv\Scripts\python.exe scripts\kpi_report.py --systems S1 S2 [--since 2026-11-01] [--model @cf/qwen/qwen3-30b-a3b-fp8]
+.venv\Scripts\python.exe scripts\kpi_report.py --systems S1 S2 [--since 2026-11-01] [--model @cf/zai-org/glm-4.7-flash]
 ```
 
 - 產出 `logs/kpi_compare.md` 與 `logs/kpi_compare.csv`：試算正確率、引用正確率、越權與注入攔截率、誤拒率、回應時間（中位數、P90）、每則回答 Neurons，S2 另有 FALLBACK 比例、重試分布、各 Audit 規則失敗率、Guardrail 補救次數與各關卡耗時。

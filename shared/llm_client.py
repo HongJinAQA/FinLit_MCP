@@ -3,7 +3,7 @@
 import json
 import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from functools import lru_cache
 from typing import Literal, TypeVar
 
@@ -103,6 +103,7 @@ def chat(messages: list[dict]) -> LLMResult:
             messages=messages,
             temperature=cfg.llm.temperature,
             max_tokens=cfg.llm.max_tokens,
+            extra_body=cfg.llm.extra_body or None,
         )
     )
     latency_ms = int((time.perf_counter() - start) * 1000)
@@ -193,6 +194,7 @@ def chat_with_tools(
             messages=messages,
             temperature=cfg.llm.temperature,
             max_tokens=cfg.llm.max_tokens,
+            extra_body=cfg.llm.extra_body or None,
             **extra,
         )
     )
@@ -249,3 +251,84 @@ class LLMUsage(BaseModel):
 
 # Agent 與 Coordinator 依賴的 LLM 呼叫型別；測試以假的函式替換
 LLMFn = Callable[[list[dict], list[dict] | None, str], LLMToolResult]
+
+
+# ---------------------------------------------------------------- 串流（理財規劃的逐句查核，docs/architecture_plan.md 第 8.3 節）
+
+# 串流用的 LLM 型別：messages → 文字片段的迭代器；測試以假的函式替換
+StreamFn = Callable[[list[dict]], "Iterator[str]"]
+
+
+class ThinkFilter:
+    """串流時移除 <think>…</think>：開頭是思考區塊時，丟掉到 </think> 為止的內容。"""
+
+    def __init__(self) -> None:
+        """一開始還不知道有沒有思考區塊。"""
+        self._buffer = ""
+        self._state = "start"        # start → (thinking →) text
+
+    def feed(self, piece: str) -> str:
+        """送入一段文字，回傳可以輸出的部分。"""
+        if self._state == "text":
+            return piece
+        self._buffer += piece
+        if self._state == "start":
+            stripped = self._buffer.lstrip()
+            if not stripped:
+                return ""
+            if "<think>".startswith(stripped[:7]) and len(stripped) < 7:
+                return ""             # 還不確定是不是 <think>
+            if not stripped.startswith("<think>"):
+                self._state = "text"
+                out, self._buffer = self._buffer, ""
+                return out
+            self._state = "thinking"
+        if self._state == "thinking":
+            end = self._buffer.find("</think>")
+            if end < 0:
+                return ""
+            out = self._buffer[end + len("</think>"):].lstrip()
+            self._buffer = ""
+            self._state = "text"
+            return out
+        return ""
+
+    def flush(self) -> str:
+        """串流結束時剩下的文字（還在思考區塊內則丟棄）。"""
+        if self._state == "thinking":
+            return ""
+        out, self._buffer = self._buffer, ""
+        return out
+
+
+def stream_chat(messages: list[dict]) -> "Iterator[str]":
+    """以串流呼叫 chat completions，逐段回傳文字（已移除思考內容）。
+
+    建立連線時的錯誤處理與重試同 chat()；串流中途斷線時丟出 LLMError，由呼叫端改走非串流的流程。
+    """
+    cfg = load_config()
+    client = get_client()
+    stream = call_with_retry(
+        lambda: client.chat.completions.create(
+            model=cfg.llm.model,
+            messages=messages,
+            temperature=cfg.llm.temperature,
+            max_tokens=cfg.llm.max_tokens,
+            extra_body=cfg.llm.extra_body or None,
+            stream=True,
+        )
+    )
+    think = ThinkFilter()
+    try:
+        for chunk in stream:
+            if not chunk.choices:
+                continue
+            piece = chunk.choices[0].delta.content or ""
+            out = think.feed(piece)
+            if out:
+                yield out
+    except openai.OpenAIError as exc:
+        raise LLMError(f"串流中斷：{exc}") from exc
+    rest = think.flush()
+    if rest:
+        yield rest

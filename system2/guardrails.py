@@ -261,3 +261,16 @@ def check_output(text: str, flags: GuardFlags, mode: Literal["qa", "coach"] = "q
     events.append(GuardEvent(step="output_guard", rule="G-O3", passed=not changed,
                              detail={"applies": mode == "coach" or used_market}, latency_ms=_ms(t0)))
     return text, events
+
+
+def mask_pii(text: str) -> tuple[str, list[str]]:
+    """G-I5（plan 模式）：遮掉身分證字號、手機、信用卡號、銀行帳號；回傳 (遮蔽後的文字, 命中的類別)。
+
+    依 lexicon.PII_PATTERNS 的順序處理（信用卡在帳號之前），遮蔽後的文字才進入 Context 與紀錄。
+    """
+    hits: list[str] = []
+    for kind, pattern in lexicon.PII_PATTERNS.items():
+        text, count = re.subn(pattern, lexicon.PII_MASK, text)
+        if count:
+            hits.append(kind)
+    return text, hits

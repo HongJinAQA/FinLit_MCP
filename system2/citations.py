@@ -11,7 +11,7 @@ from pydantic import BaseModel
 
 from shared.schemas import Citation, ToolCallRecord
 
-Kind = Literal["kb", "market", "sim", "learner"]
+Kind = Literal["kb", "market", "sim", "learner", "plan"]
 
 # 引用標記：[1]、［2］、[1, 3]
 MARKER = re.compile(r"[\[［]\s*(\d+(?:\s*[,，、]\s*\d+)*)\s*[\]］]")
@@ -26,6 +26,22 @@ _SERVER_KIND: dict[str, Kind] = {
     "finlit-market": "market", "finlit_market": "market", "market": "market",
     "finlit-sim": "sim", "finlit_sim": "sim", "sim": "sim",
     "finlit-learner": "learner", "finlit_learner": "learner", "learner": "learner",
+    # 理財規劃練習室（docs/architecture_plan.md）
+    "finlit-profile": "plan", "finlit-plan": "plan", "finlit-practice": "plan",
+}
+_PLAN_TITLES: dict[str, str] = {
+    "get_plan_summary": "你的財務健檢摘要",
+    "get_plan_priorities": "優先順序檢查",
+    "try_allocation": "方案試算",
+    "validate_plan_profile": "資料完整度檢查",
+    "get_plan_raw": "你的收支明細",
+    "get_plan_step": "規劃進度",
+    "check_unlock": "解鎖條件",
+    "get_month_review": "每月追蹤",
+    "plan_cashflow": "現金流試算",
+    "plan_emergency_fund": "緊急預備金試算",
+    "plan_debt_payoff": "還款試算",
+    "plan_variance": "計畫與實際差異",
 }
 _MARKET_TITLES: dict[str, str] = {
     "get_quote": "證交所 每日收盤行情",
@@ -67,6 +83,8 @@ def record_kind(rec: ToolCallRecord) -> Kind:
         return "sim"
     if source.startswith("learner:"):
         return "learner"
+    if source.startswith("plan:"):
+        return "plan"
     return "market"
 
 
@@ -155,6 +173,11 @@ def citation_for(rec: ToolCallRecord, no: int) -> Citation:
                         version_date=version, data_date=result.data_date)
     if kind == "sim":
         return Citation(no=no, ref=rec.ref, kind="sim", title=SIM_TITLE, chunk_id=None,
+                        source_url=None, version_date=None, data_date=result.data_date)
+    if kind == "plan":
+        version = result.data.get("rule_version") if isinstance(result.data, dict) else None
+        title = _PLAN_TITLES.get(rec.tool, rec.tool) + "（理財規劃計算" + (f"，規則 {version}" if version else "") + "）"
+        return Citation(no=no, ref=rec.ref, kind="plan", title=title, chunk_id=None,
                         source_url=None, version_date=None, data_date=result.data_date)
     base = _MARKET_TITLES.get(rec.tool, f"市場資料 {rec.tool}")
     code = rec.args.get("code")

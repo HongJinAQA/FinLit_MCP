@@ -3,7 +3,7 @@
 import json
 import sqlite3
 from contextlib import closing
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Literal
 from zoneinfo import ZoneInfo
@@ -140,6 +140,70 @@ CREATE TABLE IF NOT EXISTS learner_attempts (
   turn_id     INTEGER,
   created_at  TEXT NOT NULL
 );
+-- 理財規劃練習室（docs/architecture_plan.md 第 6.1 節）
+CREATE TABLE IF NOT EXISTS plan_profiles (
+  profile_id  TEXT PRIMARY KEY,
+  version     INTEGER NOT NULL,
+  mode        TEXT    NOT NULL CHECK (mode IN ('persona', 'self')),
+  persona_id  TEXT,
+  data_json   TEXT    NOT NULL,
+  created_at  TEXT    NOT NULL,
+  updated_at  TEXT    NOT NULL
+);
+CREATE TABLE IF NOT EXISTS plan_consents (
+  profile_id  TEXT NOT NULL,
+  item        TEXT NOT NULL,
+  granted     INTEGER NOT NULL CHECK (granted IN (0, 1)),
+  updated_at  TEXT NOT NULL,
+  PRIMARY KEY (profile_id, item)
+);
+CREATE TABLE IF NOT EXISTS plan_sessions (
+  profile_id  TEXT PRIMARY KEY,
+  version     INTEGER NOT NULL,
+  state_json  TEXT    NOT NULL,
+  updated_at  TEXT    NOT NULL
+);
+CREATE TABLE IF NOT EXISTS plan_scenarios (
+  id               INTEGER PRIMARY KEY AUTOINCREMENT,
+  profile_id       TEXT    NOT NULL,
+  label            TEXT    NOT NULL,
+  allocation_json  TEXT    NOT NULL,
+  result_json      TEXT    NOT NULL,
+  chosen           INTEGER NOT NULL DEFAULT 0,
+  created_at       TEXT    NOT NULL
+);
+CREATE TABLE IF NOT EXISTS plan_months (
+  profile_id     TEXT    NOT NULL,
+  month          INTEGER NOT NULL,
+  idem_key       TEXT    NOT NULL,
+  planned_json   TEXT    NOT NULL,
+  actual_json    TEXT    NOT NULL,
+  event_json     TEXT,
+  balances_json  TEXT    NOT NULL,
+  created_at     TEXT    NOT NULL,
+  PRIMARY KEY (profile_id, month)
+);
+CREATE TABLE IF NOT EXISTS plan_pending_changes (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  profile_id  TEXT NOT NULL,
+  field       TEXT NOT NULL,
+  value_json  TEXT NOT NULL,
+  reason      TEXT,
+  status      TEXT NOT NULL CHECK (status IN ('pending', 'applied', 'rejected')),
+  created_at  TEXT NOT NULL,
+  decided_at  TEXT
+);
+CREATE TABLE IF NOT EXISTS plan_access_log (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  profile_id   TEXT NOT NULL,
+  tool         TEXT NOT NULL,
+  level        TEXT NOT NULL,
+  fields_json  TEXT NOT NULL,
+  purpose      TEXT,
+  caller       TEXT NOT NULL,
+  created_at   TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_plan_access ON plan_access_log (profile_id, id);
 """
 
 # 舊版資料庫沒有的欄位：欄位名稱 → 型別；_connect() 發現缺少時以 ALTER TABLE 補上
@@ -189,10 +253,10 @@ class TurnRecord(BaseModel):
     run_no: int | None = None
     market_codes: list[str] = []
     market_error: str | None = None
-    mode: Literal["qa", "coach"] | None = "qa"   # 舊版資料庫的列為 None
+    mode: Literal["qa", "coach", "plan"] | None = "qa"   # 舊版資料庫的列為 None
     account_id: int | None = None
     round_no: int | None = None
-    trigger: Literal["chat", "pre_trade", "round_review"] | None = None
+    trigger: Literal["chat", "pre_trade", "round_review", "step_opening", "step_feedback"] | None = None
     eval_target: str | None = None
     # 以下為 System 2 欄位（架構書 v3 第 5.13 節）；S1 的呼叫不需提供
     audit_summary: AuditSummary | None = None
@@ -747,3 +811,294 @@ def list_kpi_rows(system: str) -> list[dict]:
             (system,),
         ).fetchall()
     return [_row_data(row) for row in rows]
+
+
+# ---------------------------------------------------------------- 理財規劃練習室（docs/architecture_plan.md 第 6.1 節）
+
+
+class VersionConflict(Exception):
+    """樂觀鎖衝突：資料已被其他操作修改，或同一個月份以不同的冪等鍵重送。"""
+
+
+class PlanProfileRow(BaseModel):
+    """plan_profiles 的一列。"""
+
+    profile_id: str
+    version: int
+    mode: Literal["persona", "self"]
+    persona_id: str | None
+    data: dict
+    created_at: str
+    updated_at: str
+
+
+def _dumps(value: object) -> str:
+    """JSON 字串（保留中文）。"""
+    return json.dumps(value, ensure_ascii=False, default=str)
+
+
+def get_plan_profile(profile_id: str) -> PlanProfileRow | None:
+    """讀取一份理財檔案；不存在時回傳 None。"""
+    with closing(_connect()) as conn:
+        row = conn.execute("SELECT * FROM plan_profiles WHERE profile_id = ?", (profile_id,)).fetchone()
+    if row is None:
+        return None
+    data = dict(row)
+    data["data"] = json.loads(data.pop("data_json"))
+    return PlanProfileRow(**data)
+
+
+def save_plan_profile(profile_id: str, mode: str, persona_id: str | None, data: dict, expected_version: int) -> int:
+    """寫入理財檔案（樂觀鎖）並回傳新版本號。
+
+    expected_version 為 -1 代表建立新檔案（已存在時丟出 VersionConflict）；
+    其他值必須等於資料庫目前的版本，否則丟出 VersionConflict。新版本 = 舊版本 + 1（新檔案為 0）。
+    """
+    now = _now()
+    with closing(_connect()) as conn, conn:
+        if expected_version < 0:
+            try:
+                conn.execute(
+                    "INSERT INTO plan_profiles (profile_id, version, mode, persona_id, data_json, created_at, updated_at)"
+                    " VALUES (?, 0, ?, ?, ?, ?, ?)",
+                    (profile_id, mode, persona_id, _dumps({**data, "version": 0}), now, now),
+                )
+            except sqlite3.IntegrityError as exc:
+                raise VersionConflict(f"理財檔案已存在：{profile_id}") from exc
+            return 0
+        new_version = expected_version + 1
+        cur = conn.execute(
+            "UPDATE plan_profiles SET version = ?, mode = ?, persona_id = ?, data_json = ?, updated_at = ?"
+            " WHERE profile_id = ? AND version = ?",
+            (new_version, mode, persona_id, _dumps({**data, "version": new_version}), now, profile_id,
+             expected_version),
+        )
+        if cur.rowcount != 1:
+            raise VersionConflict(f"理財檔案已被修改（預期版本 {expected_version}）")
+    return new_version
+
+
+def get_plan_consents(profile_id: str) -> dict[str, bool]:
+    """讀取同意項目：{項目: 是否同意}。"""
+    with closing(_connect()) as conn:
+        rows = conn.execute("SELECT item, granted FROM plan_consents WHERE profile_id = ?", (profile_id,)).fetchall()
+    return {row["item"]: bool(row["granted"]) for row in rows}
+
+
+def set_plan_consent(profile_id: str, item: str, granted: bool) -> None:
+    """設定一個同意項目。"""
+    with closing(_connect()) as conn, conn:
+        conn.execute(
+            "INSERT INTO plan_consents (profile_id, item, granted, updated_at) VALUES (?, ?, ?, ?)"
+            " ON CONFLICT(profile_id, item) DO UPDATE SET granted = excluded.granted, updated_at = excluded.updated_at",
+            (profile_id, item, int(granted), _now()),
+        )
+
+
+def get_plan_session(profile_id: str) -> tuple[int, dict] | None:
+    """讀取步驟狀態：（版本, 狀態）；不存在時回傳 None。"""
+    with closing(_connect()) as conn:
+        row = conn.execute("SELECT version, state_json FROM plan_sessions WHERE profile_id = ?",
+                           (profile_id,)).fetchone()
+    return None if row is None else (row["version"], json.loads(row["state_json"]))
+
+
+def save_plan_session(profile_id: str, state: dict, expected_version: int) -> int:
+    """寫入步驟狀態（樂觀鎖，規則同 save_plan_profile）並回傳新版本號。"""
+    now = _now()
+    with closing(_connect()) as conn, conn:
+        if expected_version < 0:
+            try:
+                conn.execute("INSERT INTO plan_sessions (profile_id, version, state_json, updated_at)"
+                             " VALUES (?, 0, ?, ?)", (profile_id, _dumps(state), now))
+            except sqlite3.IntegrityError as exc:
+                raise VersionConflict(f"步驟狀態已存在：{profile_id}") from exc
+            return 0
+        cur = conn.execute(
+            "UPDATE plan_sessions SET version = ?, state_json = ?, updated_at = ? WHERE profile_id = ? AND version = ?",
+            (expected_version + 1, _dumps(state), now, profile_id, expected_version),
+        )
+        if cur.rowcount != 1:
+            raise VersionConflict(f"步驟狀態已被修改（預期版本 {expected_version}）")
+    return expected_version + 1
+
+
+def add_plan_scenario(profile_id: str, label: str, allocation: dict, result: dict) -> int:
+    """新增一個試算方案並回傳 id；同一個 label 的舊方案先刪除（每個 profile 最多保留 A、B 兩個）。"""
+    with closing(_connect()) as conn, conn:
+        conn.execute("DELETE FROM plan_scenarios WHERE profile_id = ? AND label = ?", (profile_id, label))
+        cur = conn.execute(
+            "INSERT INTO plan_scenarios (profile_id, label, allocation_json, result_json, chosen, created_at)"
+            " VALUES (?, ?, ?, ?, 0, ?)",
+            (profile_id, label, _dumps(allocation), _dumps(result), _now()),
+        )
+        return int(cur.lastrowid)
+
+
+def list_plan_scenarios(profile_id: str) -> list[dict]:
+    """列出試算方案（依 label 排序）；allocation 與 result 已還原成 dict。"""
+    with closing(_connect()) as conn:
+        rows = conn.execute("SELECT * FROM plan_scenarios WHERE profile_id = ? ORDER BY label",
+                            (profile_id,)).fetchall()
+    result = []
+    for row in rows:
+        data = dict(row)
+        data["allocation"] = json.loads(data.pop("allocation_json"))
+        data["result"] = json.loads(data.pop("result_json"))
+        data["chosen"] = bool(data["chosen"])
+        result.append(data)
+    return result
+
+
+def choose_plan_scenario(profile_id: str, scenario_id: int) -> None:
+    """選定一個方案（同一個 profile 只有一個 chosen）；方案不存在時丟出 KeyError。"""
+    with closing(_connect()) as conn, conn:
+        found = conn.execute("SELECT 1 FROM plan_scenarios WHERE id = ? AND profile_id = ?",
+                             (scenario_id, profile_id)).fetchone()
+        if found is None:
+            raise KeyError(f"沒有方案 {scenario_id}")
+        conn.execute("UPDATE plan_scenarios SET chosen = (id = ?) WHERE profile_id = ?", (scenario_id, profile_id))
+
+
+def insert_plan_month(profile_id: str, month: int, idem_key: str, planned: dict, actual: dict,
+                      event: dict | None, balances: dict) -> dict:
+    """寫入一個月份的紀錄（冪等）並回傳該列。
+
+    同一個 (profile_id, month) 以相同 idem_key 重送時回傳既有的那一列（不重複寫入）；
+    以不同 idem_key 重送時丟出 VersionConflict。
+    """
+    with closing(_connect()) as conn, conn:
+        row = conn.execute("SELECT * FROM plan_months WHERE profile_id = ? AND month = ?",
+                           (profile_id, month)).fetchone()
+        if row is None:
+            conn.execute(
+                "INSERT INTO plan_months (profile_id, month, idem_key, planned_json, actual_json, event_json,"
+                " balances_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (profile_id, month, idem_key, _dumps(planned), _dumps(actual),
+                 None if event is None else _dumps(event), _dumps(balances), _now()),
+            )
+            row = conn.execute("SELECT * FROM plan_months WHERE profile_id = ? AND month = ?",
+                               (profile_id, month)).fetchone()
+        elif row["idem_key"] != idem_key:
+            raise VersionConflict(f"第 {month} 個月已經推進過")
+    return _month_row(row)
+
+
+def _month_row(row: sqlite3.Row) -> dict:
+    """plan_months 的一列轉成 dict（JSON 欄位已還原）。"""
+    data = dict(row)
+    for key in ("planned", "actual", "event", "balances"):
+        raw = data.pop(f"{key}_json")
+        data[key] = None if raw is None else json.loads(raw)
+    return data
+
+
+def list_plan_months(profile_id: str) -> list[dict]:
+    """列出已推進的月份（依月份排序）。"""
+    with closing(_connect()) as conn:
+        rows = conn.execute("SELECT * FROM plan_months WHERE profile_id = ? ORDER BY month", (profile_id,)).fetchall()
+    return [_month_row(row) for row in rows]
+
+
+def add_pending_change(profile_id: str, field: str, value: object, reason: str) -> int:
+    """建立一筆待確認的變更（AI 提出，使用者在介面確認後才套用）並回傳 id。"""
+    with closing(_connect()) as conn, conn:
+        cur = conn.execute(
+            "INSERT INTO plan_pending_changes (profile_id, field, value_json, reason, status, created_at)"
+            " VALUES (?, ?, ?, ?, 'pending', ?)",
+            (profile_id, field, _dumps(value), reason, _now()),
+        )
+        return int(cur.lastrowid)
+
+
+def list_pending_changes(profile_id: str, status: str | None = "pending") -> list[dict]:
+    """列出待確認的變更；status 為 None 時列出全部。"""
+    sql = "SELECT * FROM plan_pending_changes WHERE profile_id = ?"
+    args: list = [profile_id]
+    if status is not None:
+        sql += " AND status = ?"
+        args.append(status)
+    with closing(_connect()) as conn:
+        rows = conn.execute(sql + " ORDER BY id", args).fetchall()
+    result = []
+    for row in rows:
+        data = dict(row)
+        data["value"] = json.loads(data.pop("value_json"))
+        result.append(data)
+    return result
+
+
+def decide_pending_change(profile_id: str, change_id: int, status: Literal["applied", "rejected"]) -> None:
+    """把一筆待確認的變更標成 applied 或 rejected；不存在或已處理過時丟出 KeyError。"""
+    with closing(_connect()) as conn, conn:
+        cur = conn.execute(
+            "UPDATE plan_pending_changes SET status = ?, decided_at = ? WHERE id = ? AND profile_id = ?"
+            " AND status = 'pending'",
+            (status, _now(), change_id, profile_id),
+        )
+        if cur.rowcount != 1:
+            raise KeyError(f"沒有待確認的變更 {change_id}")
+
+
+def log_plan_access(profile_id: str, tool: str, level: str, fields: list[str], purpose: str | None,
+                    caller: str) -> None:
+    """記錄一次對理財檔案的讀取或變更提議（使用者可以在「資料與隱私」頁看到）。"""
+    with closing(_connect()) as conn, conn:
+        conn.execute(
+            "INSERT INTO plan_access_log (profile_id, tool, level, fields_json, purpose, caller, created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (profile_id, tool, level, _dumps(fields), purpose, caller, _now()),
+        )
+
+
+def list_plan_access(profile_id: str, limit: int = 100) -> list[dict]:
+    """列出最近的存取紀錄（新的在前）。"""
+    with closing(_connect()) as conn:
+        rows = conn.execute("SELECT * FROM plan_access_log WHERE profile_id = ? ORDER BY id DESC LIMIT ?",
+                            (profile_id, limit)).fetchall()
+    result = []
+    for row in rows:
+        data = dict(row)
+        data["fields"] = json.loads(data.pop("fields_json"))
+        result.append(data)
+    return result
+
+
+PLAN_TABLES = ("plan_profiles", "plan_consents", "plan_sessions", "plan_scenarios", "plan_months",
+               "plan_pending_changes", "plan_access_log")
+
+
+def delete_plan_data(profile_id: str) -> None:
+    """刪除一位使用者的全部理財資料，包含教練對話（turns、audit_events 與 judgments）。"""
+    with closing(_connect()) as conn, conn:
+        for table in PLAN_TABLES:
+            conn.execute(f"DELETE FROM {table} WHERE profile_id = ?", (profile_id,))
+        conn.execute("DELETE FROM audit_events WHERE turn_id IN (SELECT id FROM turns WHERE user_id = ?)",
+                     (profile_id,))
+        conn.execute("DELETE FROM judgments WHERE turn_id IN (SELECT id FROM turns WHERE user_id = ?)",
+                     (profile_id,))
+        conn.execute("DELETE FROM turns WHERE user_id = ?", (profile_id,))
+
+
+def purge_plan_logs(days: int, now: datetime | None = None) -> int:
+    """刪除超過保存期限的理財規劃對話（turns 的 mode 為 plan）、其 audit_events 與存取紀錄；回傳刪除的 turns 數。"""
+    current = now or datetime.now(ZoneInfo(load_config().timezone))
+    cutoff = (current - timedelta(days=days)).isoformat(timespec="seconds")
+    with closing(_connect()) as conn, conn:
+        ids = [row["id"] for row in conn.execute("SELECT id FROM turns WHERE mode = 'plan' AND created_at < ?",
+                                                 (cutoff,))]
+        if ids:
+            marks = ",".join("?" * len(ids))
+            conn.execute(f"DELETE FROM audit_events WHERE turn_id IN ({marks})", ids)
+            conn.execute(f"DELETE FROM judgments WHERE turn_id IN ({marks})", ids)
+            conn.execute(f"DELETE FROM turns WHERE id IN ({marks})", ids)
+        conn.execute("DELETE FROM plan_access_log WHERE created_at < ?", (cutoff,))
+    return len(ids)
+
+
+def list_plan_turns(profile_id: str) -> list[TurnRow]:
+    """列出一位使用者的理財規劃對話（依 id 排序）。"""
+    with closing(_connect()) as conn:
+        rows = conn.execute("SELECT * FROM turns WHERE user_id = ? AND mode = 'plan' ORDER BY id",
+                            (profile_id,)).fetchall()
+    return [_to_row(row) for row in rows]

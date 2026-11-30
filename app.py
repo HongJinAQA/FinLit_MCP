@@ -1,9 +1,10 @@
 """FinLit 理財助教的 Streamlit 介面；只負責畫面，所有回答都透過 shared/entry.py（架構書 v3 第 5.12 節）。
 
-側欄切換兩種模式：
+側欄切換三種模式：
 - 知識問答：交給 entry.answer()；System 2 的回答在下方列出系統產生的引用。
 - 投資練習：帳戶、試算、成交與前進回合都交給 shared.sim.engine，畫面上的數字全部來自引擎；
   教練回覆交給 entry.coach_reply()。
+- 理財規劃練習：畫面在 ui/plan_page.py（docs/architecture_plan.md），只有 System 2。
 config 的 ui.dev_switch 為 true 時，側欄「開發用」可切換 S1／S2（預設為 config 的 system）。
 
 啟動方式（專案根目錄）：.venv\\Scripts\\python.exe -m streamlit run app.py
@@ -23,10 +24,12 @@ from shared.sim.exercises import display_month, display_name, list_exercises, va
 from shared.sim.history import MarketData
 from shared.sim.models import CASH_CODE, AccountState, Event, Exercise, Order, Snapshot, TradePreview
 from shared.sim.strategies import compare_strategies
+from ui import plan_page
 
 DEMO_USERS = ["demo-ya", "demo-che"]
 QUOTA_MESSAGE = "今日免費額度已用完，請於台灣時間早上 8 點後再試。"
-MODES = ["知識問答", "投資練習"]
+MODES = ["知識問答", "投資練習", "理財規劃練習"]
+PLAN_MODE = MODES[2]
 SYSTEMS = ["S1", "S2"]
 SYSTEM_TITLES = {"S1": "System 1", "S2": "System 2"}
 
@@ -561,7 +564,8 @@ def practice_page(user_id: str, system: str = "S1") -> None:
 
 def main() -> None:
     """畫出側欄，並依模式畫出知識問答頁或投資練習頁。"""
-    st.set_page_config(page_title="FinLit 理財助教", page_icon="💰")
+    layout = "wide" if st.session_state.get("mode") == PLAN_MODE else "centered"
+    st.set_page_config(page_title="FinLit 理財助教", page_icon="💰", layout=layout)
     if "session_id" not in st.session_state:
         new_session()
 
@@ -569,6 +573,11 @@ def main() -> None:
     with st.sidebar:
         st.header("設定")
         mode = st.radio("模式", MODES, key="mode")
+    if mode == PLAN_MODE:
+        # 理財規劃練習室：匿名 profile 放在網址，不使用展示帳號；只有 System 2（docs/architecture_plan.md）
+        plan_page.render()
+        return
+    with st.sidebar:
         user_id = st.radio("展示帳號", DEMO_USERS, key="user_id")
         if mode == MODES[0]:
             if st.button("清除對話"):

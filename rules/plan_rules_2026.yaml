@@ -1,0 +1,15 @@
+# 理財規劃練習室的規則檔（docs/architecture_plan.md 第 5.2 節）。
+# 規則變動時改 version 與 effective_date；計算結果都會帶 rule_version，舊的試算可以辨認出用的是哪一版規則。
+version: "plan-rules-2026.1"
+effective_date: "2026-01-01"
+high_interest_rate: 0.10       # 年利率 ≥ 10% 視為高利負債（信用卡循環利率上限為 15%，見知識庫 A-01）
+emergency_months_min: 3        # 緊急預備金至少 3 個月（知識庫 A-01：常見建議為 3 至 6 個月）
+emergency_months_target: 6
+savings_rate_warn: 0.10        # 儲蓄率 < 10% 為紅燈
+savings_rate_good: 0.20        # ≥ 20% 為綠燈，之間為黃燈
+debt_service_warn: 0.20        # 每月最低還款 ÷ 收入 ≥ 20% 為黃燈
+debt_service_danger: 0.36      # ≥ 36% 為紅燈
+priority_order: [high_interest_debt, emergency_fund, insurance, goal_saving, investing]
+unlock:
+  emergency_months: 3
+  high_interest_debt_cleared: true

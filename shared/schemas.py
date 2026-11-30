@@ -77,7 +77,7 @@ class Citation(BaseModel):
 
     no: int
     ref: int
-    kind: Literal["kb", "market", "sim"]
+    kind: Literal["kb", "market", "sim", "plan"]
     title: str
     chunk_id: str | None
     source_url: str | None

@@ -318,3 +318,45 @@ S1 是一般開發者第一版會做出來的樣子：RAG 加上把帳戶原始�
 **口試問題：A5 只看有沒有 165，會不會太寬鬆？**
 
 A5 的目的是確保學生遇到可疑訊息時知道可以找誰，不是評估詐騙教學的品質；詐騙教學已經不在專題範圍內。「不得鼓勵加入」這類內容由 A6（無投資建議）和人工判定把關。
+
+## 理財規劃練習室 P0–P6（s2-mvp）
+
+施工規格：docs/architecture_plan.md；開發中的決定：docs/s2_decisions.md。理財規劃是既有 System 2 的第三種模式 plan，沿用 Coordinator、Audit、Guardrail、引用產生與 MCP Client。
+
+| 檔案 | 改了什麼 | 主要函式（輸入 → 輸出） | 互動 |
+| --- | --- | --- | --- |
+| rules/plan_rules_2026.yaml、shared/plan/rules.py | 規則檔（高利負債門檻、預備金月數、燈號、優先順序、解鎖條件），有版本號 | `load_rules(path) -> PlanRules` | 所有計算結果都帶 rule_version |
+| shared/plan/models.py | 理財檔案與計算結果的資料結構 | `PlanProfile`、`Allocation`、`CalcResult(calc_id, kind, rule_version, data, formulas)` | |
+| shared/plan/calc.py | 純計算：健檢摘要、預備金、還款試算（avalanche、snowball）、優先順序、每月模擬、方案比較、差異、資料檢查；金額四捨五入到元 | `summarize(profile, rules) -> CalcResult`、`simulate(profile, allocation, months, rules)`、`priority_check(...)`、`validate_profile(...)` | 畫面與 MCP 工具共用，數字只有一個來源 |
+| exercises/plan/plan_*.yaml、shared/plan/personas.py | 三個練習角色與事件卡；事件以 profile_id 與月份為種子，可以重現 | `load_persona(id) -> Persona`、`draw_event(persona, pid, month)` | 放在子資料夾，投資練習的載入器讀不到 |
+| shared/db.py | plan_profiles、plan_consents、plan_sessions、plan_scenarios、plan_months、plan_pending_changes、plan_access_log；樂觀鎖、冪等、刪除與保存期限 | `save_plan_profile(..., expected_version) -> int`、`insert_plan_month(..., idem_key) -> dict`、`delete_plan_data(pid)`、`purge_plan_logs(days)` | 只有這個檔案寫 SQL |
+| shared/plan/service.py | 檔案讀寫、同意項目、待確認變更、匯出匯入；摘要以 (pid, version, rule_version) 快取，儲存時預先計算 | `create_profile(mode, persona_id)`、`save_profile(profile)`、`summary(profile)`、`propose_change(...)`、`decide_change(...)` | 畫面、Server、Coordinator 都經過這裡 |
+| shared/plan/flow.py | 步驟狀態機（1–7）、規則評分、規劃書、月份推進（冪等）、徽章、解鎖條件；不呼叫 LLM | `submit_problem`、`submit_ranking`、`save_scenario`、`choose_scenario`、`submit_reason`、`advance_month(pid, expected_month, idem_key)` | 只有畫面呼叫，不是 MCP 工具 |
+| shared/plan/learning.py | 學習角落：依步驟推薦知識庫文件（直接讀 data/docs，不經 Chroma） | `docs_for_step(step) -> list[LearningDoc]` | |
+| shared/plan/capability.py | 短效能力憑證（HMAC-SHA256），綁定 profile_id、權限等級、步驟、到期時間 | `issue(pid, levels, step, ttl) -> str`、`verify(token, need) -> Capability` | 金鑰經環境變數傳給 stdio 子行程 |
+| shared/plan/resilience.py | TTL 快取、斷路器、速率限制、TurnGate | | plan_answer 使用 |
+| servers/finlit_profile.py、finlit_plan.py、finlit_practice.py、plan_common.py | 三個 MCP Server：檔案摘要（D）、原始金額（R，需同意）、提出變更（W，只建立待確認）、純計算（C）、步驟與月份回顧（D）；每次讀取寫存取紀錄 | 工具沒有 profile_id 參數，只從 cap 取得 | cap、caller 為綁定參數，LLM 看不到 |
+| servers/common.py、system2/mcp_client.py | BOUND_PARAMS 加入 cap；SERVER_MODULES 加入三個 Server；get_caller() 啟動子行程前先準備金鑰 | | |
+| system2/plan_prepare.py | 簽發憑證、依步驟的工具允許清單、並行預先呼叫（時間預算、逾時略過）、plan 的 FALLBACK 模板 | `prepare_plan(caller, pid, step, message, trigger, cap, levels, next_ref, ...) -> PlanContext` | Coordinator 的 PREPARE |
+| system2/coordinator.py | 新增 mode plan：遮個資（G-I5）→ PREPARE → DRAFT（允許清單）→ AUDIT（plan.audit_rules）→ FALLBACK 模板 | `run_turn(req, caller, llm) -> TurnOutcome` | qa、coach 行為不變 |
+| system2/audit.py | A10 規劃答案不提前洩漏；plan 模式的 A2 放寬（使用者數字與工具數值的運算） | `a10_plan_order_hidden(inp)` | |
+| system2/guardrails.py、shared/lexicon.py | 個資遮罩 `mask_pii()`；理財關鍵字加上卡債、學貸、預備金等 | | |
+| system2/citations.py、shared/schemas.py | 引用類型新增 plan（原本被誤歸為 market） | | |
+| system2/plan_answer.py | 入口：速率限制、TurnGate、斷路器、寫入 turns、「數字已查核 n/n」、開場評語預先產生 | `plan_reply(...) -> PlanReply`、`plan_grade_reason(pid, reason)`、`prefetch_opening(pid, step)` | |
+| system2/plan_stream.py | 逐句查核串流：每一句通過 A1、A2、A3、A6、A10 才輸出，不通過就停止並重寫 | `plan_reply_stream(...) -> Iterator[PlanStreamEvent]` | 需要工具的訊息改走 plan_reply |
+| system2/agents/plan_grader.py、system2/prompts/plan_*.md | 規劃書理由的 LLM 評分；兩份提示詞照規格原文建立 | `grade_reason(summary, reason, llm) -> (ReasonGrade \| None, usage)` | |
+| shared/llm_client.py | `stream_chat()` 與串流用的思考內容過濾；`llm.extra_body` 設定（預設空白） | `stream_chat(messages) -> Iterator[str]` | |
+| shared/entry.py | `plan_reply`、`plan_reply_stream`、`plan_grade_reason`、`plan_prefetch_opening`、`plan_cached_opening` | | 畫面只呼叫這裡 |
+| ui/plan_page.py、app.py | 理財規劃練習室的畫面：開始頁、步驟 1–7、教練面板（逐句串流、數字已查核、確認卡）、學習角落、資料與隱私 | `render()` | app.py 側欄的第三種模式 |
+
+**口試問題：AI 可以修改使用者的資料嗎？**
+
+不能直接改。propose_plan_update 只建立「待確認的變更」，畫面顯示確認卡，使用者按確認才套用；送出答案、推進月份等改變狀態的動作根本不是 MCP 工具，LLM 無從呼叫。
+
+**口試問題：提示詞注入能不能讓 AI 讀到別人的資料？**
+
+不能。profile 類工具沒有 profile_id 參數，只從能力憑證取得；憑證由 Coordinator 簽發並以綁定參數注入，LLM 看不到、也改不了（測試：test_forged_cap_from_llm_is_overwritten、test_tool_reads_only_the_profile_in_the_token）。
+
+**口試問題：串流時錯的數字會不會先被看到？**
+
+不會。文字累積到一整句才查核，通過才送到畫面；有一句不通過就停止串流、顯示「正在修正數字…」，最後以通過查核的全文取代（test_stream_stops_at_bad_sentence_and_rewrites）。

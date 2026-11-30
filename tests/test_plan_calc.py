@@ -1,0 +1,183 @@
+"""shared/plan/calc.py 的單元測試（docs/architecture_plan.md 第 5 節；不連網、不呼叫 LLM、不碰資料庫）。"""
+
+import time
+
+import pytest
+
+from shared.plan import calc
+from shared.plan.models import Allocation, AssetItem, DebtItem, ExpenseItem, IncomeItem, Insurance, PlanProfile
+from tests.plan_helpers import rules, xiaochen
+
+
+def test_summary_matches_hand_calculation() -> None:
+    """第 5.5 節的驗證值。"""
+    data = calc.summarize(xiaochen(), rules()).data
+    assert data["surplus"] == 8000
+    assert data["savings_rate"] == 0.2222
+    assert data["outflow"] == 28000
+    assert data["emergency_months"] == 1.7857
+    assert data["emergency_gap_min"] == 34000
+    assert data["debt_service_ratio"] == 0.125
+    assert data["high_interest_monthly_interest"] == 500
+    assert data["net_worth"] == 50000 - 340000
+    assert data["lights"] == {"savings_rate": "green", "emergency_months": "red", "debt_service": "green",
+                              "high_interest_debt": "red"}
+
+
+def test_summary_formulas_show_substituted_values() -> None:
+    """公式代入的值與結果一致，給畫面上的 ⓘ 使用。"""
+    formulas = {f.name: f for f in calc.summarize(xiaochen(), rules()).formulas}
+    assert formulas["每月結餘"].substituted == "36,000 − 23,500 − 4,500"
+    assert formulas["每月結餘"].value == 8000
+    assert formulas["預備金月數"].substituted == "50,000 ÷ 28,000"
+    assert formulas["高利負債月息"].substituted == "40,000 × 0.15 ÷ 12"
+
+
+def test_calc_id_is_stable_and_input_dependent() -> None:
+    """同樣的輸入得到同樣的 calc_id，可以當快取鍵；profile_id 與 version 不影響。"""
+    a = calc.summarize(xiaochen("a"), rules())
+    b = calc.summarize(xiaochen("b").model_copy(update={"version": 9}), rules())
+    assert a.calc_id == b.calc_id
+    changed = xiaochen().model_copy(update={"goal_invest_monthly": 5000})
+    assert calc.summarize(changed, rules()).calc_id != a.calc_id
+    assert a.rule_version == "plan-rules-2026.1"
+
+
+def test_money_rounds_half_up() -> None:
+    """金額四捨五入不使用銀行家捨入。"""
+    assert calc.money(437.5) == 438
+    assert calc.money(2.5) == 3
+    assert calc.money(-2.5) == -3
+    assert calc.ratio(0.123456) == 0.1235
+
+
+def test_zero_income_and_zero_outflow_do_not_divide_by_zero() -> None:
+    """沒有收入或支出時不會除以零。"""
+    p = PlanProfile(profile_id="z", assets=[AssetItem(name="現金", value=1000)])
+    data = calc.summarize(p, rules()).data
+    assert data["savings_rate"] == 0.0
+    assert data["emergency_months"] is None
+    assert data["lights"]["savings_rate"] == "red"
+
+
+def test_priority_order_for_xiaochen() -> None:
+    """小陳：高利負債、預備金、保險、目標儲蓄、投資；想投資的金額超過結餘。"""
+    data = calc.priority_check(xiaochen(), rules()).data
+    assert data["recommended"] == ["high_interest_debt", "emergency_fund", "insurance", "goal_saving", "investing"]
+    assert data["items"]["high_interest_debt"]["status"] == "urgent"
+    assert data["items"]["investing"]["status"] == "later"
+    assert data["goal_exceeds_surplus"] is True
+    assert "500" in data["items"]["high_interest_debt"]["reason"]
+
+
+def test_priority_puts_not_applicable_items_last() -> None:
+    """沒有高利負債、有扶養人口沒有壽險：不適用的項目排最後。"""
+    p = PlanProfile(
+        profile_id="z", dependents=1, incomes=[IncomeItem(name="薪資", monthly=90000)],
+        expenses=[ExpenseItem(name="生活", monthly=48000)], assets=[AssetItem(name="存款", value=150000)],
+        debts=[DebtItem(name="房貸", balance=6000000, annual_rate=0.022, min_payment=22000, kind="mortgage")],
+        insurance=Insurance(medical=False, accident=False, life=False),
+    )
+    data = calc.priority_check(p, rules()).data
+    assert data["items"]["insurance"]["status"] == "urgent"
+    assert data["items"]["high_interest_debt"]["status"] == "na"
+    assert data["recommended"] == ["emergency_fund", "insurance", "goal_saving", "investing", "high_interest_debt"]
+
+
+def test_priority_investing_needed_when_basics_done() -> None:
+    """前面三項都完成時，投資才是 needed。"""
+    p = PlanProfile(
+        profile_id="z", incomes=[IncomeItem(name="薪資", monthly=50000)],
+        expenses=[ExpenseItem(name="生活", monthly=30000)], assets=[AssetItem(name="存款", value=200000)],
+        no_debt_confirmed=True, insurance=Insurance(medical=True, accident=True, life=False),
+    )
+    data = calc.priority_check(p, rules()).data
+    assert data["items"]["emergency_fund"]["status"] == "ok"
+    assert data["items"]["investing"]["status"] == "needed"
+    assert data["recommended"][:2] == ["goal_saving", "investing"]
+
+
+def test_simulate_first_month_by_hand() -> None:
+    """第 1 個月：卡債計息 500、學貸 438（437.5 四捨五入），額外 6,000 還卡債，預備金加 2,000。"""
+    data = calc.simulate(xiaochen(), Allocation(debt_extra=6000, emergency=2000), 12, rules()).data
+    first = data["rows"][0]
+    assert first["interest"] == 938
+    assert first["debt_total"] == 32500 + 297938
+    assert first["cash"] == 52000
+    assert data["high_interest_free_month"] == 6
+    assert data["interest_paid_total"] == 6386
+
+
+def test_paying_debt_beats_investing_without_return_assumption() -> None:
+    """投資以本金計：先還卡債的淨資產較高，差額等於省下的利息。"""
+    pay = calc.simulate(xiaochen(), Allocation(debt_extra=6000, emergency=2000), 12, rules()).data
+    inv = calc.simulate(xiaochen(), Allocation(invest=8000), 12, rules()).data
+    assert inv["high_interest_free_month"] is None
+    assert pay["net_worth_end"] - inv["net_worth_end"] == inv["interest_paid_total"] - pay["interest_paid_total"]
+    result = calc.compare(xiaochen(), Allocation(invest=8000), Allocation(debt_extra=6000, emergency=2000), 12,
+                          rules()).data
+    assert result["diff"]["net_worth_end"] == pay["net_worth_end"] - inv["net_worth_end"]
+
+
+def test_simulate_rejects_allocation_over_surplus() -> None:
+    """想每月投資 1 萬，但結餘只有 8,000：拒絕。"""
+    with pytest.raises(ValueError, match="超過每月結餘"):
+        calc.simulate(xiaochen(), Allocation(invest=10000), 12, rules())
+
+
+def test_unallocated_surplus_goes_to_cash() -> None:
+    """沒有分配的結餘留在現金。"""
+    data = calc.simulate(xiaochen(), Allocation(), 1, rules()).data
+    assert data["unallocated"] == 8000
+    assert data["rows"][0]["cash"] == 58000
+
+
+def test_debt_schedule_strategies() -> None:
+    """avalanche 先還卡債；兩種策略都還得完；釋出的最低還款會滾入下一筆。"""
+    debts = xiaochen().debts
+    av = calc.debt_schedule(debts, 6000, "avalanche", rules()).data
+    assert av["months_to_payoff"]["卡債"] == 6
+    small_first = [DebtItem(name="小額高利", balance=5000, annual_rate=0.12, min_payment=500),
+                   DebtItem(name="大額更高利", balance=50000, annual_rate=0.15, min_payment=1000)]
+    sn = calc.debt_schedule(small_first, 1000, "snowball", rules()).data
+    av2 = calc.debt_schedule(small_first, 1000, "avalanche", rules()).data
+    assert sn["months_to_payoff"]["小額高利"] < av2["months_to_payoff"]["小額高利"]
+    assert av2["total_interest"] <= sn["total_interest"]
+
+
+def test_debt_payoff_no_payoff() -> None:
+    """月付金小於利息時無法還清。"""
+    with pytest.raises(calc.NoPayoffError):
+        calc.debt_payoff(100000, 0.15, 1000, rules())
+    data = calc.debt_payoff(40000, 0.15, 2000, rules()).data
+    assert data["months"] == 24
+    assert data["first_month_interest"] == 500
+
+
+def test_cashflow_and_emergency_fund_tools() -> None:
+    """finlit-plan 的單項計算。"""
+    assert calc.cashflow(36000, 23500, 4500, rules()).data["surplus"] == 8000
+    ef = calc.emergency_fund(50000, 28000, rules()).data
+    assert ef["gap_target"] == 118000
+    assert calc.months_to_target(34000, 2000) == 17
+    assert calc.months_to_target(0, 0) == 0
+    assert calc.months_to_target(10, 0) is None
+
+
+def test_variance() -> None:
+    """差異 = 實際 − 計畫；計畫為 0 時沒有差異率。"""
+    items = calc.variance({"生活": 23500, "額外": 0}, {"生活": 26000, "額外": 300}, rules()).data["items"]
+    assert items["生活"]["diff"] == 2500
+    assert items["生活"]["diff_rate"] == 0.1064
+    assert items["額外"]["diff_rate"] is None
+
+
+def test_calc_is_fast() -> None:
+    """方案試算 p95 小於 50 ms（第 8.5 節）。"""
+    durations = []
+    for _ in range(40):
+        t0 = time.perf_counter()
+        calc.compare(xiaochen(), Allocation(invest=8000), Allocation(debt_extra=6000, emergency=2000), 12, rules())
+        durations.append(time.perf_counter() - t0)
+    durations.sort()
+    assert durations[int(len(durations) * 0.95) - 1] < 0.05

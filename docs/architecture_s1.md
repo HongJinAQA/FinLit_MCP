@@ -98,7 +98,7 @@ Streamlit 介面與批次測試呼叫同一個入口，所以展示看到的行�
 
 | 項目 | 選定 |
 | --- | --- |
-| LLM | Cloudflare Workers AI `@cf/qwen/qwen3-30b-a3b-fp8`，透過 OpenAI 相容端點以 openai 套件呼叫；temperature 0.2、max_tokens 800 |
+| LLM | Cloudflare Workers AI `@cf/zai-org/glm-4.7-flash`（原本的 `@cf/qwen/qwen3-30b-a3b-fp8` 已於 2026-11 停用），透過 OpenAI 相容端點以 openai 套件呼叫；temperature 0.2、max_tokens 800；`llm.extra_body` 關閉推理 |
 | Embedding | `@cf/baai/bge-m3`，同一個端點的 `/v1/embeddings` |
 | 向量庫 | Chroma（本機持久化，data/chroma/） |
 | 資料庫 | SQLite（Python 內建 sqlite3，data/finlit.db） |
@@ -188,7 +188,7 @@ FinLit_MCP/
 └── logs/                          # 批次結果、匯出的 Log
 ```
 
-**待實作**：真實歷史行情還沒下載，data/history/ 目前不存在；練習與介面使用 tests/fixtures/history_demo/ 的模擬資料（第 6 章）。知識庫 data/docs/ 仍是舊的 3 份文件；D、E 單元的 6 份草稿在 docs/kb_drafts/（來源查證表 docs/kb_sources.md），審閱後移入 data/docs/。
+**待實作**：真實歷史行情還沒下載，data/history/ 目前不存在；練習與介面使用 tests/fixtures/history_demo/ 的模擬資料（第 6 章）。D、E 單元的 6 份文件已審閱並移入 data/docs/（來源查證表 docs/kb_sources.md；草稿資料夾 docs/kb_drafts/ 已刪除，見 Git 歷史）。
 
 ### 3.2 config.yaml
 
@@ -250,7 +250,7 @@ risk_level: medium
 文件內容與撰寫規則（D、E 兩個單元共 6 份、只以官方原文為根據）見 project_master 第 3.4–3.6 節。
 
 **待實作**：
-- data/docs/ 仍是舊的 3 份文件（勞退自提、存款保險、學生信用卡）。D、E 的 6 份草稿在 docs/kb_drafts/，審閱後移入 data/docs/ 並重新匯入。
+- data/docs/ 有 D、E 單元的 6 份文件，以及舊的 3 份文件（勞退自提、存款保險、學生信用卡，理財規劃練習室的學習角落仍會用到）；新增或修改文件後要重新匯入。
 - project_master 第 3.5 節規劃匯入時檢查 source_url 是否屬於官方網域白名單，缺少官方來源或查證日期的文件拒絕匯入；目前沒有這項檢查。
 
 ### 4.3 檢索：system1/retriever.py
