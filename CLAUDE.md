@@ -1,11 +1,12 @@
 # FinLit-MCP 開發規則
 
 規格文件（依優先順序）：
-1. docs/s1_review_guide_v3.md（System 1 檢查與修改指南 v3）
-2. docs/architecture_v2.md（系統架構書 v2）
-3. docs/architecture_v3.md（System 2 施工規格；System 1 與共用元件仍以前兩份為準）
+1. docs/project_master.md（專題主文件）
+2. docs/architecture_s1.md（System 1 與共用元件）
+3. docs/architecture_s2.md（System 2：知識問答與投資練習教練）
+4. docs/architecture_plan.md（理財規劃練習室，System 2 的 plan 模式；與前三份重疊的部分以前三份為準）
 
-兩者衝突時以第 1 份為準。docs/architecture_s1.md 與 docs/s1_change_request.md 若仍在專案中，僅供參考。開始任何階段或里程碑前，先讀兩份文件中相關的章節；規格沒寫到的地方先問，不要自行假設。
+docs/product_design_proposal.md 是理財規劃練習室的產品設計，docs/s2_decisions.md 是 s2-mvp 開發中自行做的決定。開始任何階段或里程碑前，先讀相關章節；規格沒寫到的地方先問，不要自行假設（s2-mvp 的例外見「s2-mvp 連續開發」）。
 
 ## 環境
 - 專案使用根目錄的 .venv 虛擬環境（Python 3.11 以上）。若 .venv 不存在，停下來請使用者先完成 M0，不要自行建立。
@@ -18,7 +19,7 @@
 
 ## 開發規則
 1. 只做使用者本次指定的階段或里程碑，完成後停下來，不要開始下一個。
-2. 只使用架構書 v2 第 2 節與架構書 v3 第 2 節列出的套件；不得新增其他套件（例如 LangChain、LlamaIndex）。若認為必要，先說明理由並等待確認。
+2. 只使用 architecture_s1.md 第 2 節與 architecture_s2.md 第 2 節列出的套件（architecture_plan.md 不新增套件）；不得新增其他套件（例如 LangChain、LlamaIndex）。若認為必要，先說明理由並等待確認。
 3. app.py 只負責畫面；知識問答與練習教練一律透過 shared/entry.py 執行（由 entry 依系統分派到 System 1 或 System 2），練習的引擎操作透過 shared/sim/ 執行。
 4. 資料庫操作只能寫在 shared/db.py；向量庫操作只能寫在 system1/retriever.py 與 scripts/ingest_docs.py。其他檔案不得直接寫 SQL 或呼叫 Chroma；servers/finlit_knowledge.py 只能透過 system1/retriever.py 的函式存取向量庫。
 5. 模型 ID、temperature、top_k、歷史輪數等設定一律從 config.yaml 讀取；金鑰只從 .env 讀取，不得寫進程式碼、紀錄、報告或 Git。
@@ -28,11 +29,20 @@
 9. （已刪除：原為「不要建立 system2/ 或 servers/ 資料夾」，System 2 依架構書 v3 建立。）
 10. 模擬引擎（shared/sim/）是練習中所有數字的唯一標準答案來源：只用 Python 標準函式庫，不呼叫 LLM、不連網。S1 教練的提示詞只能包含帳戶狀態、價格表與事件的文字，不得放入引擎算出的任何指標或試算結果。
 11. 盲測練習中，介面與教練提示詞一律使用代稱與「第 n 個月」，不得出現真實代號、名稱或年月；揭曉只在帳戶結束後於介面顯示。
-12. system1/prompts/ 與 system2/prompts/ 底下的提示詞檔，只能照規格文件提供的原文建立或替換，不得自行改寫；規格以外的修改要使用者明確要求。
+12. system1/prompts/ 與 system2/prompts/ 底下的提示詞檔（含 plan_*.md），只能照規格文件提供的原文建立或替換，不得自行改寫；規格以外的修改要使用者明確要求。
 13. 每個函式加上型別註記與繁體中文 docstring；回傳資料結構用 pydantic 定義（shared/sim/ 可用 dataclasses）。
 14. 單元測試不得呼叫 Cloudflare 或任何外部網站；需要連線的測試標記 @pytest.mark.live。
 15. 指南的第一部分（檢查）是唯讀的：除了建立 docs/s1_audit_report.md，不得修改任何檔案，也不得 commit。
 16. MCP 一律使用 2026-07-28 修訂版（無狀態），依架構書 v3 第 2 節：建立 Client 時都傳入 `mode=MCP_PROTOCOL`（system2/mcp_client.py 的常數），不得使用 `"auto"` 或 `"legacy"`；Server 不得保存跨請求的狀態；不得使用 `ping`、logging capability 等 2026-07-28 已移除或棄用的功能。測試中直接建立的 `fastmcp.Client` 也一樣。
+
+## s2-mvp 連續開發（使用者於 2026-11-30 授權）
+適用於 s2-mvp 分支上的理財規劃練習室 P0 至 P6（docs/architecture_plan.md），其他分支與里程碑仍依上方規則。
+1. 開發規則第 1 條的例外：P1 至 P6 每個階段驗收通過並 commit 後，直接進入下一個階段，不停下來。
+2. 規格沒寫到的地方自行決定，寫進 docs/s2_decisions.md；只有牽涉費用、隱私或法規時才停下來詢問。
+3. Git 規則第 2、6 條的例外：所有階段都在 s2-mvp 分支，每個階段一個或多個 commit，可以直接 push 到 s2-mvp；完成後開一個 PR 給組員審查。仍不得 push 到 main、不得 force push。
+4. 允許執行 @pytest.mark.live 的連線測試（消耗 Cloudflare 免費額度）。
+5. 同一個驗收項目修正 3 次仍不通過時，停下來回報，不得跳過。
+6. Commit 訊息的里程碑代號為 [P0] 至 [P6]，例如 feat(plan): [P1] add cash-flow calculator。
 
 ## Git 與 GitHub
 1. 遠端儲存庫在 GitHub（私有）；main 分支必須隨時可以執行。
