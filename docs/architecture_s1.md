@@ -98,7 +98,7 @@ Streamlit 介面與批次測試呼叫同一個入口，所以展示看到的行�
 
 | 項目 | 選定 |
 | --- | --- |
-| LLM | Cloudflare Workers AI `@cf/qwen/qwen3-30b-a3b-fp8`，透過 OpenAI 相容端點以 openai 套件呼叫；temperature 0.2、max_tokens 800 |
+| LLM | Cloudflare Workers AI `@cf/zai-org/glm-4.7-flash`（原本的 `@cf/qwen/qwen3-30b-a3b-fp8` 已於 2026-11 停用），透過 OpenAI 相容端點以 openai 套件呼叫；temperature 0.2、max_tokens 800；`llm.extra_body` 關閉推理 |
 | Embedding | `@cf/baai/bge-m3`，同一個端點的 `/v1/embeddings` |
 | 向量庫 | Chroma（本機持久化，data/chroma/） |
 | 資料庫 | SQLite（Python 內建 sqlite3，data/finlit.db） |

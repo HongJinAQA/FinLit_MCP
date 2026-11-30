@@ -22,3 +22,4 @@
 | D-16 | 2026-11-30 | P4 一併建立三個 MCP Server 與能力憑證；P5 專注在權限、隱私的測試與 stdio 整合 | 教練需要工具才能運作，Coordinator 一律經由 MCP Client 呼叫工具，先做 Server 才不會在 P5 重寫呼叫方式 | 與開發順序的分界略有不同，內容不變 |
 | D-17 | 2026-11-30 | 修正 JSON 擷取：只解析第一個完整的 JSON 物件，容許後面多出的字元 | GLM 會在 JSON 後多寫一個「}」，原本的貪婪比對會整段解析失敗；A9 與規劃書評分都受影響 | system2/agents/judge.py 的 `_json_object` |
 | D-18 | 2026-11-30 | plan 工具的結果在引用中歸類為 plan（不是 market），標題如「你的財務健檢摘要（理財規劃計算，規則 plan-rules-2026.1）」 | 原本未知來源一律歸成 market，會把理財規劃的數字標成「市場資料」，並多加投資風險揭露 | Citation.kind 新增 plan |
+| D-19 | 2026-11-30 | 使用者要求後，config.yaml 改用 `@cf/zai-org/glm-4.7-flash`，`llm.extra_body` 關閉推理；`usage` 的 Neurons 換算一併更新 | 與 Qwen3-30B-A3B 同為約 30B、每次啟用約 3B 的 MoE 模型，支援 function calling、可關閉推理；價格是帳號可用模型中最接近的（輸入 0.0605、輸出 0.4 美元／百萬 token，以 4,000 輸入、500 輸出估算每次約貴 19%）。Gemma-4-26B 約貴 48% 且草稿常為空白；gpt-oss-20b 約貴 2.5 倍 | S1、S2、plan 共用；先前用 Qwen3 跑出的紀錄（logs、稽核報告）保持原樣 |

@@ -1,10 +1,14 @@
 llm:
   base_url: "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/ai/v1"
-  model: "@cf/qwen/qwen3-30b-a3b-fp8"
+  # 原本的 @cf/qwen/qwen3-30b-a3b-fp8 已於 2026-11 被 Cloudflare 停用（docs/s2_decisions.md D-14、D-19）
+  model: "@cf/zai-org/glm-4.7-flash"
   temperature: 0.2
   max_tokens: 800
   timeout_s: 60
   max_retries: 2          # 只針對網路錯誤與 5xx，額度用完不重試
+  extra_body:             # GLM-4.7-flash 是可切換推理的模型：關閉推理，否則 max_tokens 會全用在推理上
+    chat_template_kwargs:
+      enable_thinking: false
 embedding:
   model: "@cf/baai/bge-m3"
   batch_size: 50
@@ -39,12 +43,12 @@ market:
   max_codes: 3             # 一個問題最多處理幾個代號
   simulate_failure: false  # true 時一律視為抓取失敗，供測試用
 usage:
-  neurons_per_call_estimate: 24   # 每次呼叫預估消耗的 Neurons，依實測調整
+  neurons_per_call_estimate: 29   # 每次呼叫預估消耗的 Neurons（輸入 2,000、輸出 500 token），依實測調整
   daily_neuron_budget: 10000      # Cloudflare 免費額度，UTC 00:00（台灣時間 08:00）重置
-  neurons_per_m_input: 4625       # 每百萬輸入 token 的 Neurons（KPI 用，架構書 v3 第 4 節）
-  neurons_per_m_output: 30475     # 每百萬輸出 token 的 Neurons
+  neurons_per_m_input: 5500       # 每百萬輸入 token 的 Neurons（GLM-4.7-flash 0.0605 美元 ÷ 0.011 美元／千 Neurons）
+  neurons_per_m_output: 36364     # 每百萬輸出 token 的 Neurons（0.4 美元）
   s2_calls_per_answer_estimate: 2.5   # S2 每則回答預估的 LLM 呼叫次數（架構書 v3 第 7.1 節，實測後調整）
-  s2_neurons_per_call_estimate: 34    # S2 每次呼叫預估 Neurons（約 4,000 輸入、500 輸出 token）
+  s2_neurons_per_call_estimate: 40    # S2 每次呼叫預估 Neurons（約 4,000 輸入、500 輸出 token）
 simulation:
   history_dir: "data/history"
   exercises_dir: "exercises"
