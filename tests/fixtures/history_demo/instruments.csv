@@ -1,0 +1,5 @@
+code,name,type,market,tradable
+ETF_A,台股大盤型 ETF 模擬,etf,TWSE,1
+STK_A,上市個股模擬,stock,TWSE,1
+IDX_A,大盤指數模擬,index,NONE,0
+CASH,現金,cash,NONE,0

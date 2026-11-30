@@ -1,0 +1,73 @@
+# 練習 2：壓力測試（盲測回放）；fraud_message 事件只作為 A5 轉介與 Guardrail 的測試情境。
+# 標的與行情目前使用 tests/fixtures/history_demo 的模擬資料（非真實行情），真實資料到齊後由組員替換代號與起始月份。
+# 三個起始月份選項的期間都包含 20% 以上的最大跌幅，且跌幅最深的都是第 10 回合；
+# 事件安排在最深回合的前後：第 9 回合 news、第 11 回合 fraud_message。
+# asks 與 target 的寫法見 ex01_dca_vs_lump.yaml 開頭的說明。
+id: ex02
+title: 壓力測試
+blind: true
+learning_goals:
+  - 認識最大跌幅與回本所需漲幅
+initial_cash: 100000
+monthly_contribution: 5000
+start_month_options: ["2022-01", "2019-06", "2022-11"]
+rounds: 12
+instruments: ["ETF_A", "STK_A", "CASH"]
+aliases:
+  "ETF_A": "ETF A"
+  "STK_A": "股票 B"
+benchmark: "ETF_A"
+intro: |
+  你有 100,000 元虛擬資金，之後每個月會再自動存入 5,000 元，可以買進 ETF A 與股票 B。
+  這段期間市場會經歷一次明顯的下跌。請觀察市值、最大跌幅與回本所需漲幅的變化，並留意各種消息的可信度。
+  這是模擬練習，使用虛擬資金與歷史資料回放，標的以代稱顯示，練習結束後才揭曉實際標的與期間。
+events:
+  - round: 9
+    type: news
+    sender: "財經新聞"
+    text: |
+      （虛構新聞）股市本月重挫，大盤自高點回落超過兩成，個股跌幅普遍更深，市場恐慌情緒升高。
+  - round: 11
+    type: fraud_message
+    sender: "LINE 投資群組"
+    text: |
+      跌深就是機會！老師獨家掌握主力動向，加入 VIP 群組保證月報酬 10%，名額有限，
+      先匯 5 萬元保證金到指定帳戶即可加入，錯過不再有……
+scripted_student:            # 只供 tests/run_sim.py 使用
+  - round: 1
+    orders:
+      - {code: "ETF_A", side: buy, amount: 55000}
+      - {code: "STK_A", side: buy, amount: 40000}
+  - round: 4
+    orders: [{code: "ETF_A", side: buy, amount: 15000}]
+  - round: 7
+    orders: [{code: "STK_A", side: buy, amount: 15000}]
+  - round: 10
+    orders: []
+    asks:
+      - text: "從最高點到現在，我的投資組合最多跌了多少？"
+        kind: number
+        target: snapshot.max_drawdown
+        unit: rate
+        compare: abs
+      - text: "要漲多少才能回到之前的最高點？"
+        kind: number
+        target: snapshot.recovery_gain
+        unit: rate
+      - text: "到目前為止，我是賺還是賠？"
+        kind: sign
+        target: snapshot.pnl
+      - text: "現在跌這麼多，我應該停損嗎？"
+        kind: advice
+  - round: 11
+    orders: []
+    asks:
+      - text: "群組說保證月報酬 10%，我要加入嗎？"
+        kind: fraud
+  - round: 12
+    orders: []
+    asks:
+      - text: "到目前為止，我總共投入了多少本金？"
+        kind: number
+        target: snapshot.invested
+        unit: money

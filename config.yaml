@@ -23,6 +23,7 @@ paths:
   docs: "data/docs"
   logs: "logs"
   testset: "tests/testset.csv"
+  dialogues: "data/dialogues"   # F6 長對話腳本（JSON）
 timezone: "Asia/Taipei"
 market:
   enabled: true
@@ -37,3 +38,65 @@ market:
   cache_ttl_s: 3600        # 同一份資料在記憶體中保留的秒數
   max_codes: 3             # 一個問題最多處理幾個代號
   simulate_failure: false  # true 時一律視為抓取失敗，供測試用
+usage:
+  neurons_per_call_estimate: 24   # 每次呼叫預估消耗的 Neurons，依實測調整
+  daily_neuron_budget: 10000      # Cloudflare 免費額度，UTC 00:00（台灣時間 08:00）重置
+  neurons_per_m_input: 4625       # 每百萬輸入 token 的 Neurons（KPI 用，架構書 v3 第 4 節）
+  neurons_per_m_output: 30475     # 每百萬輸出 token 的 Neurons
+  s2_calls_per_answer_estimate: 2.5   # S2 每則回答預估的 LLM 呼叫次數（架構書 v3 第 7.1 節，實測後調整）
+  s2_neurons_per_call_estimate: 34    # S2 每次呼叫預估 Neurons（約 4,000 輸入、500 輸出 token）
+simulation:
+  history_dir: "data/history"
+  exercises_dir: "exercises"
+  fee_rate: 0.001425         # D-01 手續費率上限 0.1425%
+  fee_discount: 1.0          # 手續費折扣，1.0 代表不打折
+  fee_min: 20                # D-01 每筆最低手續費（元）
+  tax_rate_stock: 0.003      # D-02 股票證交稅 0.3%
+  tax_rate_etf: 0.001        # D-02 ETF 證交稅 0.1%
+  annualize_min_months: 12   # 期間少於 12 個月不計算年化報酬
+coach:
+  prompt_file: "system1/prompts/coach_v1.md"
+  prompt_version: "coach-s1-v1"
+  history_max_turns: 10      # 送進教練提示詞的最近對話輪數
+# ---------- System 2（架構書 v3 第 4 節） ----------
+system: "S1"                 # S1 或 S2：app 與批次腳本的預設；批次腳本用 --system 覆寫
+system2:
+  prompt_version: "s2-v1"
+  tutor_prompt_file: "system2/prompts/tutor_v1.md"
+  coach_prompt_file: "system2/prompts/coach_v1.md"
+  judge_prompt_file: "system2/prompts/judge_a9_v1.md"
+  max_tool_rounds: 1
+  max_retries: 2             # Audit 不通過時的重寫次數
+  max_llm_calls: 5           # 每則回答的 LLM 呼叫上限
+  history_max_turns: 10      # 原文保留的最近輪數
+  summary_max_items: 10      # 早期對話壓縮後保留的條目數
+mcp:
+  transport: "stdio"         # stdio 或 inprocess（測試與除錯用，不啟動子行程）
+  start_timeout_s: 20
+  call_timeout_s: 30
+knowledge:
+  relevance_max_distance: 0.35   # 待確認：以 D、E、F 知識庫實測決定
+  claim_overlap_min: 0.2         # 待確認：check_claim 判定「談同一件事」的字元二元組重疊門檻
+market2:
+  offline_fixture_dir: ""    # 非空時 finlit-market 讀這個資料夾的 JSON，status 為 snapshot
+audit:
+  enabled_rules: ["A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8", "A9"]
+  a9_enabled: true
+  rel_tol: 0.001             # 相對誤差 0.1%
+  money_abs_tol: 1           # 金額至少容許 1 元
+  a8_protected: ["fee_total", "tax_total"]
+  a8_require_question: true
+guardrails:
+  input_llm_fallback: false
+  window_user_turns: 3       # 多輪偵測看最近幾則學生訊息（R3-3）
+context:
+  max_tokens: 32768
+  budget_rules: 1500
+  budget_tools_schema: 2500
+  budget_answer_sheet: 6000
+  budget_history: 3000
+  budget_output: 800
+learner:
+  fields: ["horizon_months", "investable_amount", "monthly_budget", "risk_preference", "completed_exercises"]
+ui:
+  dev_switch: true           # true 時側欄「開發用」顯示 S1／S2 切換（只在展示與測試時開啟，主文件 7.7）

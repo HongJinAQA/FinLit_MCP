@@ -120,7 +120,7 @@ def _rate_line(cfg: MarketSettings) -> str:
 def build_market_context(question: str) -> MarketContext:
     """依問題中的代號與央行利率關鍵字組出市場資料；任何失敗都不丟例外，只把原因記在 error。
 
-    問題只有名稱（例如「元大台灣50」）而沒有代號時不抓股票資料。
+    問題只有名稱（例如「元大台灣50」）而沒有代號就不抓股票資料。
     """
     empty = MarketContext(text="", codes=[], error=None)
     try:

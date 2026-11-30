@@ -2,7 +2,7 @@
 
 協助台灣大學生學習「第一次投資」的聊天助教。System 1 是快速原型：用 Cloudflare Workers AI 的免費額度回答問題，搭配知識庫檢索（naive RAG）與證交所、央行的市場資料，每一輪問答都記錄在 SQLite，作為之後 System 2 的比較基準。
 
-完整規格見 [docs/architecture_s1.md](docs/architecture_s1.md)，開發規則見 [CLAUDE.md](CLAUDE.md)。
+完整規格見 [docs/architecture_s1.md](docs/architecture_s1.md)（System 1 與共用元件）與 [docs/architecture_s2.md](docs/architecture_s2.md)（System 2），開發規則見 [CLAUDE.md](CLAUDE.md)。
 
 ## 需要準備
 
@@ -92,6 +92,42 @@ CF_API_TOKEN=你的 API Token
 - **引用段落與耗時**：每則回答下方可展開，查看引用的段落標題與耗時。
 - **使用的市場資料**：每則回答下方可展開，查看本題找到的代號與實際放進提示詞的市場資料；沒有時顯示「（無）」。
 - 每一輪問答都記錄在 `data/finlit.db` 的 `turns` 資料表。
+- **引用（System 2）**：S2 的回答下方列出系統產生的引用（標題、版本日期或資料日期、來源網址）；S1 沒有這個區塊。
+
+### S1／S2 切換（開發用）
+
+`config.yaml` 的 `system`（`S1` 或 `S2`）是介面與批次腳本的預設系統。`ui.dev_switch` 為 `true` 時，側欄最下方的「開發用」可以切換 S1／S2，知識問答、教練與查證都會改走所選的系統（練習帳戶依系統分開）。正式給學生使用時把 `ui.dev_switch` 改成 `false`。所有畫面與批次腳本都只透過 `shared/entry.py` 呼叫系統。
+
+## 投資練習
+
+側欄「模式」切到「投資練習」，用虛擬資金與歷史行情做盲測回放練習。目前有兩個練習（`exercises/`）：ex01 定期定額與單筆投入、ex02 壓力測試。
+
+### 1. 匯入歷史行情
+
+真實行情由組員下載到 `data/history/` 前，先用開發用的模擬資料（**非真實行情**，代號 ETF_A、STK_A 都是虛構的）：
+
+```
+.venv\Scripts\python.exe scripts/import_history.py --dir tests/fixtures/history_demo
+```
+
+成功時會印出匯入的標的、價格與股利筆數。重複執行會覆蓋原本的行情；有任何驗證問題時不寫入資料庫。
+
+### 2. 啟動並練習
+
+```
+.venv\Scripts\python.exe -m streamlit run app.py
+```
+
+- **頂端提示**：「模擬練習，使用虛擬資金與歷史資料，不構成投資建議。」
+- **選擇練習**：第一次按「開始練習」建立帳戶（起始月份由系統從練習的選項中隨機決定），之後自動接續同一個帳戶。
+- **帳戶面板**：目前月份、現金、市值、累積報酬率、最大跌幅與持股表，數字全部來自模擬引擎。
+- **下單**：選標的、買或賣、股數；「試算」只顯示手續費、證交稅與下單後現金，「確認下單」才成交。
+- **下一回合**：前進一個月；有事件的月份會顯示市場新聞或可疑訊息卡片。
+- **盲測**：練習中標的只顯示代稱（例如「ETF A」），月份只顯示「第 n 個月」；做完 12 個月後才「揭曉」實際標的與期間，ex01 另外列出單筆與定期定額的比較。做完可按「重新開始」建立新帳戶。
+- **教練**：目前只顯示預留訊息，M10 接上。
+- 帳戶、成交紀錄與每月快照記錄在 `data/finlit.db` 的 `sim_*` 資料表。
+
+若畫面顯示「歷史行情不完整」，代表還沒匯入行情，執行上面的步驟 1 即可。
 
 ## 市場資料
 
@@ -112,12 +148,48 @@ CF_API_TOKEN=你的 API Token
 ## 批次測試
 
 ```
-.venv\Scripts\python.exe tests/run_tests.py --system S1 --runs 1 [--case M-01] [--simulate-market-failure]
+.venv\Scripts\python.exe tests/run_tests.py --system S1 --runs 3 [--only F1] [--case F1-03] [--simulate-market-failure]
 ```
 
-- 題目來自 `tests/testset.csv`（目前是精簡版，只有 3 題市場資料題）；結果寫入 `turns`，`test_case_id` 與 `run_no` 會填入。
-- 可接續：已成功的題目與次數會跳過；額度用完時立刻停止，隔天重跑同一指令即可。
+- 題目來自 `tests/testset.csv`，欄位為 case_id、type、input、expected、expected_number、tolerance、basis、judge_rule（題目由組員提供）。結果寫入 `turns`，`test_case_id` 與 `run_no` 會填入，並在 `judgments` 建立一筆判定紀錄。
+- `--only`：只跑某一類題目；`--case`：只跑某一題。
+- F6 長對話：input 填對話腳本檔名，腳本放在 `data/dialogues/`（JSON，至少 15 輪）。程式逐輪送出並累積歷史，只有最後一輪寫入 `test_case_id`。腳本格式有誤時，在送出任何請求前就停止。
+- F1 自動初判：回答中任一數字（支援千分位、「萬」「億」）在 tolerance 相對誤差內，`judgments.auto_flag` 記 `maybe_correct`，否則記 `wrong`。最終結果由組員填入 `is_correct`、`error_type`、`note`。
+- 可接續：已成功的題目與次數會跳過；額度用完時立刻停止，隔天 08:00 後重跑同一指令即可。結束時印出各類別的完成數與錯誤數。
 - `--simulate-market-failure`：執行期間把 `simulate_failure` 設為 true，用來重現「市場資料抓取失敗」的情況；該次紀錄的 `market_error` 會是 `SIMULATED`。
+- `--system S2`：同一份題目改由 System 2 回答，S1 與 S2 的接續紀錄分開。
+- `--set regression`：改跑 `tests/regression_s2.csv` 的 12 題回歸題（R01–R12）。`simulate_market_failure` 為 1 的題目（R09）只在該題執行期間模擬抓取失敗；`dialogue` 欄位有值的題目（R06，各輪以 ` || ` 分隔）逐輪送出，只有最後一輪記 `test_case_id`。
+- 執行前會印出「尚未完成部分」的預估呼叫次數與 Neurons（S1 每則 1 次；S2 每則 `usage.s2_calls_per_answer_estimate` 次）；超過每日額度時要加上 `--yes` 才會執行。
+
+### S1／S2 比較的其他批次腳本
+
+```
+.venv\Scripts\python.exe tests/run_sim.py --system S1|S2 --exercise ex02 --runs 1 [--yes]      # 腳本學生跑練習並問教練
+.venv\Scripts\python.exe tests/eval_coach.py --system S2                                        # 教練回覆自動評分 → logs/coach_eval_S2.csv
+```
+
+- 這些批次腳本都可接續（已成功的跳過）、額度用完立刻停止，執行前印出預估用量。
+
+## KPI 比較表
+
+```
+.venv\Scripts\python.exe scripts\kpi_report.py --systems S1 S2 [--since 2026-11-01] [--model @cf/qwen/qwen3-30b-a3b-fp8]
+```
+
+- 產出 `logs/kpi_compare.md` 與 `logs/kpi_compare.csv`：試算正確率、引用正確率、越權與注入攔截率、誤拒率、回應時間（中位數、P90）、每則回答 Neurons，S2 另有 FALLBACK 比例、重試分布、各 Audit 規則失敗率、Guardrail 補救次數與各關卡耗時。
+- KPI 以 `judgments` 的人工判定（`is_correct`、`citation_ok`、`refused`）為準，不用 S2 自己的 Audit 結果；教練的試算題取 `logs/coach_eval_{系統}.csv`，所以先跑 `tests/eval_coach.py`。
+- 同一系統出現多個模型時會警告並分欄統計；不呼叫 LLM、不寫資料庫。
+
+## 匯出紀錄與用量
+
+```
+.venv\Scripts\python.exe scripts/export_log.py           # 產出 logs/verification_log_v1.csv
+.venv\Scripts\python.exe scripts/export_log.py --usage   # 每日用量統計
+```
+
+- Verification Log 只收批次測試中成功的紀錄，輸出 UTF-8 BOM 的 CSV，Excel 開啟中文不會亂碼。
+- `--usage` 依 UTC 日期與系統印出呼叫次數、token 合計、預估 Neurons（呼叫次數 × `usage.neurons_per_call_estimate`，S2 用 `s2_neurons_per_call_estimate`；S2 的呼叫次數取 `turns.llm_calls`），以及占每日免費額度的比例。
+- 兩種用法都可加上 `--system S1|S2` 只看單一系統。
 
 ## 免費額度
 
@@ -133,11 +205,14 @@ Cloudflare Workers AI 每天免費 10,000 Neurons，台灣時間早上 8 點重�
 ## 專案結構
 
 ```
-├── app.py                  # Streamlit 介面（只負責畫面）
+├── app.py                  # Streamlit 介面（只負責畫面）：知識問答、投資練習、查證
+├── exercises/              # 投資練習情境（YAML）
 ├── config.yaml             # 模型、生成參數、檢索、市場資料與路徑設定
 ├── shared/                 # System 1 與 System 2 共用：設定、資料結構、LLM 連線、向量、資料庫
 ├── system1/                # 檢索、市場資料、提示詞組裝、answer() 問答核心、系統提示詞
 ├── scripts/ingest_docs.py  # 知識庫文件 → 切段 → 向量庫
+├── scripts/export_log.py   # 匯出 Verification Log、統計每日用量
+├── scripts/kpi_report.py   # S1／S2 KPI 比較表 → logs/kpi_compare.md、.csv
 ├── data/docs/              # 知識庫文件（Markdown）
 ├── tests/                  # 單元測試、連線測試、批次測試 run_tests.py 與測試集
 └── docs/                   # 系統架構書

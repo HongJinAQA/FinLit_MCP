@@ -1,0 +1,192 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1640" width="1600" height="1640" role="img" aria-label="FinLit-MCP System 2 架構圖"><rect width="1600" height="1640" fill="#FFFFFF"/>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#5A5866"/></marker><marker id="arrow-start" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#5A5866"/></marker></defs>
+<text x="800.0" y="46" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="30" font-weight="700" fill="#26252E" text-anchor="middle">FinLit-MCP System 2 架構：Host / Client / Server</text>
+<rect x="150" y="74" width="280" height="48" rx="24" fill="#FFFFFF" stroke="#26252E" stroke-width="1.6"/>
+<text x="290" y="105" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="17" font-weight="500" fill="#26252E" text-anchor="middle">使用者（大學生）</text>
+<line x1="290" y1="122" x2="290" y2="196" stroke="#5A5866" stroke-width="1.8" marker-end="url(#arrow)"/>
+<rect x="40" y="150" width="1520" height="540" rx="20" fill="#F4F2FC" stroke="#5B4FC4" stroke-width="2"/>
+<text x="1535" y="184" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="19" font-weight="700" fill="#3A2E9C" text-anchor="end">Host｜Streamlit 應用程式「FinLit 第一次投資助教」</text>
+<rect x="70" y="200" width="360" height="165" rx="14" fill="#FFFFFF" stroke="#8F88CC" stroke-width="1.6"/>
+<text x="90" y="230" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="18" font-weight="700" fill="#3A2E9C" text-anchor="start">介面層 UI</text>
+<text x="90" y="258" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="14.5" font-weight="400" fill="#26252E" text-anchor="start">知識問答（系統引用＋資料日期）</text>
+<text x="90" y="282" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="14.5" font-weight="400" fill="#26252E" text-anchor="start">投資練習（盲測回放、試算、揭曉）</text>
+<text x="90" y="306" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="14.5" font-weight="400" fill="#26252E" text-anchor="start">開發用：S1／S2 切換</text>
+<rect x="465" y="200" width="345" height="165" rx="14" fill="#FFFFFF" stroke="#8F88CC" stroke-width="1.6"/>
+<text x="485" y="230" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="18" font-weight="700" fill="#3A2E9C" text-anchor="start">入口 shared/entry.py</text>
+<text x="485" y="258" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="14.5" font-weight="400" fill="#26252E" text-anchor="start">answer · coach_reply</text>
+<text x="485" y="282" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="14.5" font-weight="400" fill="#26252E" text-anchor="start">S1 → system1（不經 MCP，對照組）</text>
+<text x="485" y="306" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="14.5" font-weight="400" fill="#26252E" text-anchor="start">S2 → system2.answer</text>
+<text x="485" y="330" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="14.5" font-weight="400" fill="#26252E" text-anchor="start">同一組介面，只差背後的系統</text>
+<line x1="430" y1="282" x2="463" y2="282" stroke="#5A5866" stroke-width="1.8" marker-end="url(#arrow)"/>
+<rect x="845" y="200" width="690" height="165" rx="14" fill="#FFFFFF" stroke="#8F88CC" stroke-width="1.6"/>
+<text x="865" y="230" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="18" font-weight="700" fill="#3A2E9C" text-anchor="start">Agent 層（System 2 特有）</text>
+<rect x="865" y="246" width="204" height="104" rx="10" fill="#F6F4FE" stroke="#6B60CC" stroke-width="1.4"/>
+<text x="967" y="276" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="15" font-weight="700" fill="#3A2E9C" text-anchor="middle">助教／教練 agent</text>
+<text x="967" y="303" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="13.5" font-weight="400" fill="#64626F" text-anchor="middle">tool calling</text>
+<text x="967" y="325" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="13.5" font-weight="400" fill="#64626F" text-anchor="middle">先查證再引導</text>
+<rect x="1089" y="246" width="204" height="104" rx="10" fill="#F6F4FE" stroke="#6B60CC" stroke-width="1.4"/>
+<text x="1191" y="276" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="15" font-weight="700" fill="#3A2E9C" text-anchor="middle">A9 判斷 agent</text>
+<text x="1191" y="303" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="13.5" font-weight="400" fill="#64626F" text-anchor="middle">是否違反</text>
+<text x="1191" y="325" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="13.5" font-weight="400" fill="#64626F" text-anchor="middle">學習者條件</text>
+<rect x="1313" y="246" width="204" height="104" rx="10" fill="#F6F4FE" stroke="#6B60CC" stroke-width="1.4"/>
+<text x="1415" y="276" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="15" font-weight="700" fill="#3A2E9C" text-anchor="middle">Audit A1–A8</text>
+<text x="1415" y="303" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="13.5" font-weight="400" fill="#64626F" text-anchor="middle">程式規則</text>
+<text x="1415" y="325" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="13.5" font-weight="400" fill="#64626F" text-anchor="middle">不是 LLM</text>
+<rect x="70" y="395" width="860" height="270" rx="14" fill="#FFFFFF" stroke="#8F88CC" stroke-width="1.6"/>
+<text x="90" y="425" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="18" font-weight="700" fill="#3A2E9C" text-anchor="start">協調器 Coordinator（Python 狀態機，不是 LLM）</text>
+<text x="90" y="456" font-family="'JetBrains Mono', Consolas, 'Courier New', monospace" font-size="13" font-weight="400" fill="#64626F" text-anchor="start">INPUT_GUARD → PREPARE（工具備好答案卷）→ DRAFT → AUDIT ⇄ 重試 ≤ 2 → FALLBACK → OUTPUT_GUARD → FINALIZE</text>
+<text x="90" y="492" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="14.5" font-weight="400" fill="#26252E" text-anchor="start">只呼叫 tools/list 發現的工具，依 JSON Schema 驗證參數</text>
+<text x="90" y="518" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="14.5" font-weight="400" fill="#26252E" text-anchor="start">★ user_id、account_id 由協調器注入，LLM 無法指定</text>
+<text x="90" y="544" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="14.5" font-weight="400" fill="#26252E" text-anchor="start">LLM 只能查詢與試算；成交與前進回合只能由學生操作</text>
+<text x="90" y="570" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="14.5" font-weight="400" fill="#26252E" text-anchor="start">知識問答、教練通常 1–2 次 LLM 呼叫，上限 5 次</text>
+<text x="90" y="596" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="14.5" font-weight="400" fill="#26252E" text-anchor="start">工具失敗回傳 status = failed，不拿舊值冒充</text>
+<text x="90" y="622" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="14.5" font-weight="400" fill="#26252E" text-anchor="start">每一步寫入 audit_events（稽核日誌，兼作研究資料）</text>
+<line x1="637" y1="365" x2="637" y2="393" stroke="#5A5866" stroke-width="1.8" marker-end="url(#arrow)"/>
+<line x1="895" y1="367" x2="895" y2="393" stroke="#5A5866" stroke-width="1.8" marker-end="url(#arrow)" marker-start="url(#arrow-start)"/>
+<rect x="960" y="395" width="575" height="270" rx="14" fill="#FFFFFF" stroke="#8F88CC" stroke-width="1.6"/>
+<text x="980" y="425" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="18" font-weight="700" fill="#3A2E9C" text-anchor="start">情境管理與安全</text>
+<text x="980" y="458" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="14.5" font-weight="400" fill="#26252E" text-anchor="start">指令與資料分區：&lt;tool_results&gt; &lt;user_message&gt; &lt;user_post&gt;</text>
+<text x="980" y="490" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="14.5" font-weight="400" fill="#26252E" text-anchor="start">輸入 Guardrail：離題、注入、越權請求、詐騙特徵</text>
+<text x="980" y="522" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="14.5" font-weight="400" fill="#26252E" text-anchor="start">輸出 Guardrail：刪越權句、疑似詐騙附 165 轉介、盲測遮蔽</text>
+<text x="980" y="554" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="14.5" font-weight="400" fill="#26252E" text-anchor="start">引用由系統產生：模型只寫 [n]，標題由系統查出</text>
+<text x="980" y="586" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="14.5" font-weight="400" fill="#26252E" text-anchor="start">Context 預算 32K；學習者條件不被摘要改寫</text>
+<text x="980" y="618" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="14.5" font-weight="400" fill="#26252E" text-anchor="start">記錄 model、prompt_version、LLM 呼叫次數</text>
+<line x1="932" y1="560" x2="958" y2="560" stroke="#5A5866" stroke-width="1.8" marker-end="url(#arrow)" marker-start="url(#arrow-start)"/>
+<text x="800.0" y="718" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="14.5" font-weight="400" fill="#64626F" text-anchor="middle">system2/mcp_client.py（StdioCaller；測試用 InProcessCaller）</text>
+<line x1="230" y1="690" x2="230" y2="730" stroke="#5A5866" stroke-width="1.8" marker-end="url(#arrow)"/>
+<rect x="55" y="732" width="350" height="62" rx="10" fill="#EFEBE4" stroke="#8C857B" stroke-width="1.6"/>
+<text x="230" y="758" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="16" font-weight="700" fill="#26252E" text-anchor="middle">MCP Client 工作階段 1</text>
+<text x="230" y="782" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="13.5" font-weight="400" fill="#64626F" text-anchor="middle">↔ finlit-knowledge（JSON-RPC 2.0 · stdio）</text>
+<line x1="230" y1="794" x2="230" y2="858" stroke="#5A5866" stroke-width="1.8" marker-end="url(#arrow)"/>
+<line x1="613" y1="690" x2="613" y2="730" stroke="#5A5866" stroke-width="1.8" marker-end="url(#arrow)"/>
+<rect x="438" y="732" width="350" height="62" rx="10" fill="#EFEBE4" stroke="#8C857B" stroke-width="1.6"/>
+<text x="613" y="758" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="16" font-weight="700" fill="#26252E" text-anchor="middle">MCP Client 工作階段 2</text>
+<text x="613" y="782" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="13.5" font-weight="400" fill="#64626F" text-anchor="middle">↔ finlit-market（JSON-RPC 2.0 · stdio）</text>
+<line x1="613" y1="794" x2="613" y2="858" stroke="#5A5866" stroke-width="1.8" marker-end="url(#arrow)"/>
+<line x1="996" y1="690" x2="996" y2="730" stroke="#5A5866" stroke-width="1.8" marker-end="url(#arrow)"/>
+<rect x="821" y="732" width="350" height="62" rx="10" fill="#EFEBE4" stroke="#8C857B" stroke-width="1.6"/>
+<text x="996" y="758" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="16" font-weight="700" fill="#26252E" text-anchor="middle">MCP Client 工作階段 3</text>
+<text x="996" y="782" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="13.5" font-weight="400" fill="#64626F" text-anchor="middle">↔ finlit-sim（JSON-RPC 2.0 · stdio）</text>
+<line x1="996" y1="794" x2="996" y2="858" stroke="#5A5866" stroke-width="1.8" marker-end="url(#arrow)"/>
+<line x1="1379" y1="690" x2="1379" y2="730" stroke="#5A5866" stroke-width="1.8" marker-end="url(#arrow)"/>
+<rect x="1204" y="732" width="350" height="62" rx="10" fill="#EFEBE4" stroke="#8C857B" stroke-width="1.6"/>
+<text x="1379" y="758" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="16" font-weight="700" fill="#26252E" text-anchor="middle">MCP Client 工作階段 4</text>
+<text x="1379" y="782" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="13.5" font-weight="400" fill="#64626F" text-anchor="middle">↔ finlit-learner（JSON-RPC 2.0 · stdio）</text>
+<line x1="1379" y1="794" x2="1379" y2="858" stroke="#5A5866" stroke-width="1.8" marker-end="url(#arrow)"/>
+<rect x="40" y="820" width="1520" height="615" rx="20" fill="none" stroke="#2E7D5B" stroke-width="1.6" stroke-dasharray="8 6"/>
+<rect x="590" y="806" width="420" height="30" rx="15" fill="#FFFFFF" stroke="#2E7D5B" stroke-width="1.6"/>
+<text x="800" y="827" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="15" font-weight="700" fill="#1D5C41" text-anchor="middle">MCP Servers｜fastmcp 4.0.3，各自獨立行程</text>
+<rect x="55" y="860" width="350" height="548" rx="14" fill="#EAF6EF" stroke="#2E7D5B" stroke-width="1.8"/>
+<text x="75" y="892" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="18" font-weight="700" fill="#1D5C41" text-anchor="start">知識伺服器 finlit-knowledge</text>
+<text x="75" y="917" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="14" font-weight="500" fill="#1D5C41" text-anchor="start">唯讀｜回答必須附上來源</text>
+<line x1="75" y1="930" x2="385" y2="930" stroke="#2E7D5B" stroke-width="1"/>
+<rect x="75" y="946" width="172" height="26" rx="13" fill="#E6EEFB" stroke="#3B6BB5" stroke-width="1.4"/>
+<text x="161.0" y="964" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="13.5" font-weight="600" fill="#22508F" text-anchor="middle">Resources 資源</text>
+<text x="81" y="994" font-family="'JetBrains Mono', Consolas, 'Courier New', monospace" font-size="13.5" font-weight="400" fill="#22508F" text-anchor="start">kb://index</text>
+<text x="81" y="1016" font-family="'JetBrains Mono', Consolas, 'Courier New', monospace" font-size="13.5" font-weight="400" fill="#22508F" text-anchor="start">kb://doc/{doc_id}</text>
+<text x="91" y="1038" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="12.5" font-weight="400" fill="#64626F" text-anchor="start">_meta：version_date · source_url · unit</text>
+<rect x="75" y="1060" width="120" height="26" rx="13" fill="#FBEAE4" stroke="#B5553B" stroke-width="1.4"/>
+<text x="135.0" y="1078" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="13.5" font-weight="600" fill="#8A3A23" text-anchor="middle">Tools 工具</text>
+<text x="81" y="1108" font-family="'JetBrains Mono', Consolas, 'Courier New', monospace" font-size="13.5" font-weight="400" fill="#8A3A23" text-anchor="start">search_docs(query, k)</text>
+<text x="81" y="1130" font-family="'JetBrains Mono', Consolas, 'Courier New', monospace" font-size="13.5" font-weight="400" fill="#8A3A23" text-anchor="start">get_chunk(chunk_id)</text>
+<text x="81" y="1152" font-family="'JetBrains Mono', Consolas, 'Courier New', monospace" font-size="13.5" font-weight="400" fill="#8A3A23" text-anchor="start">check_claim(claim, k)</text>
+<text x="91" y="1174" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="12.5" font-weight="400" fill="#64626F" text-anchor="start">回傳 confidence · 支持／矛盾／查無依據</text>
+<rect x="75" y="1260" width="146" height="26" rx="13" fill="#FBE8F0" stroke="#B53B73" stroke-width="1.4"/>
+<text x="148.0" y="1278" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="13.5" font-weight="600" fill="#8A2352" text-anchor="middle">Prompts 提示</text>
+<text x="81" y="1308" font-family="'JetBrains Mono', Consolas, 'Courier New', monospace" font-size="13.5" font-weight="400" fill="#8A2352" text-anchor="start">explain_concept(concept, level) · v1</text>
+<line x1="75" y1="1338" x2="385" y2="1338" stroke="#2E7D5B" stroke-width="1"/>
+<text x="75" y="1363" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="13.5" font-weight="400" fill="#26252E" text-anchor="start">相關性低於門檻 → 回覆「知識庫沒有涵蓋」</text>
+<text x="75" y="1387" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="13.5" font-weight="400" fill="#26252E" text-anchor="start">只讀知識庫 D、E，不寫入</text>
+<rect x="438" y="860" width="350" height="548" rx="14" fill="#EAF6EF" stroke="#2E7D5B" stroke-width="1.8"/>
+<text x="458" y="892" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="18" font-weight="700" fill="#1D5C41" text-anchor="start">市場資料伺服器 finlit-market</text>
+<text x="458" y="917" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="14" font-weight="500" fill="#1D5C41" text-anchor="start">唯讀｜官方 OpenAPI，附資料日期</text>
+<line x1="458" y1="930" x2="768" y2="930" stroke="#2E7D5B" stroke-width="1"/>
+<rect x="458" y="946" width="172" height="26" rx="13" fill="#E6EEFB" stroke="#3B6BB5" stroke-width="1.4"/>
+<text x="544.0" y="964" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="13.5" font-weight="600" fill="#22508F" text-anchor="middle">Resources 資源</text>
+<text x="464" y="994" font-family="'JetBrains Mono', Consolas, 'Courier New', monospace" font-size="13.5" font-weight="400" fill="#22508F" text-anchor="start">market://quote/{code}</text>
+<text x="464" y="1016" font-family="'JetBrains Mono', Consolas, 'Courier New', monospace" font-size="13.5" font-weight="400" fill="#22508F" text-anchor="start">market://valuation/{code}</text>
+<text x="474" y="1038" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="12.5" font-weight="400" fill="#64626F" text-anchor="start">_meta：source · retrieved_at · data_date</text>
+<rect x="458" y="1060" width="120" height="26" rx="13" fill="#FBEAE4" stroke="#B5553B" stroke-width="1.4"/>
+<text x="518.0" y="1078" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="13.5" font-weight="600" fill="#8A3A23" text-anchor="middle">Tools 工具</text>
+<text x="464" y="1108" font-family="'JetBrains Mono', Consolas, 'Courier New', monospace" font-size="13.5" font-weight="400" fill="#8A3A23" text-anchor="start">resolve_name(text)</text>
+<text x="464" y="1130" font-family="'JetBrains Mono', Consolas, 'Courier New', monospace" font-size="13.5" font-weight="400" fill="#8A3A23" text-anchor="start">get_quote(code)</text>
+<text x="464" y="1152" font-family="'JetBrains Mono', Consolas, 'Courier New', monospace" font-size="13.5" font-weight="400" fill="#8A3A23" text-anchor="start">get_valuation(code)</text>
+<text x="464" y="1174" font-family="'JetBrains Mono', Consolas, 'Courier New', monospace" font-size="13.5" font-weight="400" fill="#8A3A23" text-anchor="start">get_policy_rate(kind)</text>
+<rect x="458" y="1260" width="146" height="26" rx="13" fill="#FBE8F0" stroke="#B53B73" stroke-width="1.4"/>
+<text x="531.0" y="1278" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="13.5" font-weight="600" fill="#8A2352" text-anchor="middle">Prompts 提示</text>
+<text x="464" y="1308" font-family="'JetBrains Mono', Consolas, 'Courier New', monospace" font-size="13.5" font-weight="400" fill="#8A2352" text-anchor="start">（無）</text>
+<line x1="458" y1="1338" x2="768" y2="1338" stroke="#2E7D5B" stroke-width="1"/>
+<text x="458" y="1363" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="13.5" font-weight="400" fill="#26252E" text-anchor="start">抓取失敗回傳 failed，不拿舊值冒充</text>
+<text x="458" y="1387" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="13.5" font-weight="400" fill="#26252E" text-anchor="start">BWIBBU_ALL 不含 ETF → NOT_COVERED</text>
+<rect x="821" y="860" width="350" height="548" rx="14" fill="#EAF6EF" stroke="#2E7D5B" stroke-width="1.8"/>
+<text x="841" y="892" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="18" font-weight="700" fill="#1D5C41" text-anchor="start">計算與模擬伺服器 finlit-sim</text>
+<text x="841" y="917" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="14" font-weight="500" fill="#1D5C41" text-anchor="start">查詢與試算｜不能成交或前進回合</text>
+<line x1="841" y1="930" x2="1151" y2="930" stroke="#2E7D5B" stroke-width="1"/>
+<rect x="841" y="946" width="172" height="26" rx="13" fill="#E6EEFB" stroke="#3B6BB5" stroke-width="1.4"/>
+<text x="927.0" y="964" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="13.5" font-weight="600" fill="#22508F" text-anchor="middle">Resources 資源</text>
+<text x="847" y="994" font-family="'JetBrains Mono', Consolas, 'Courier New', monospace" font-size="13.5" font-weight="400" fill="#22508F" text-anchor="start">sim://rules/costs</text>
+<text x="847" y="1016" font-family="'JetBrains Mono', Consolas, 'Courier New', monospace" font-size="13.5" font-weight="400" fill="#22508F" text-anchor="start">sim://exercise/{id}</text>
+<text x="857" y="1038" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="12.5" font-weight="400" fill="#64626F" text-anchor="start">_meta：費率對應 D-01、D-02 · 盲測安全</text>
+<rect x="841" y="1060" width="120" height="26" rx="13" fill="#FBEAE4" stroke="#B5553B" stroke-width="1.4"/>
+<text x="901.0" y="1078" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="13.5" font-weight="600" fill="#8A3A23" text-anchor="middle">Tools 工具</text>
+<text x="847" y="1108" font-family="'JetBrains Mono', Consolas, 'Courier New', monospace" font-size="13.5" font-weight="400" fill="#8A3A23" text-anchor="start">fv_monthly · required_annual_rate</text>
+<text x="847" y="1130" font-family="'JetBrains Mono', Consolas, 'Courier New', monospace" font-size="13.5" font-weight="400" fill="#8A3A23" text-anchor="start">annualized_return · recovery_gain</text>
+<text x="847" y="1152" font-family="'JetBrains Mono', Consolas, 'Courier New', monospace" font-size="13.5" font-weight="400" fill="#8A3A23" text-anchor="start">trade_cost · get_account ★</text>
+<text x="847" y="1174" font-family="'JetBrains Mono', Consolas, 'Courier New', monospace" font-size="13.5" font-weight="400" fill="#8A3A23" text-anchor="start">get_snapshot ★ · preview_trade ★</text>
+<text x="847" y="1196" font-family="'JetBrains Mono', Consolas, 'Courier New', monospace" font-size="13.5" font-weight="400" fill="#8A3A23" text-anchor="start">compare_strategies ★ ◆</text>
+<rect x="841" y="1260" width="146" height="26" rx="13" fill="#FBE8F0" stroke="#B53B73" stroke-width="1.4"/>
+<text x="914.0" y="1278" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="13.5" font-weight="600" fill="#8A2352" text-anchor="middle">Prompts 提示</text>
+<text x="847" y="1308" font-family="'JetBrains Mono', Consolas, 'Courier New', monospace" font-size="13.5" font-weight="400" fill="#8A2352" text-anchor="start">coach_review(round_no) · v1</text>
+<line x1="841" y1="1338" x2="1151" y2="1338" stroke="#2E7D5B" stroke-width="1"/>
+<text x="841" y="1363" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="13.5" font-weight="400" fill="#26252E" text-anchor="start">數字一律由模擬引擎計算，LLM 只負責解釋</text>
+<text x="841" y="1387" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="13.5" font-weight="400" fill="#26252E" text-anchor="start">盲測：回傳代稱與「第 n 個月」</text>
+<rect x="1204" y="860" width="350" height="548" rx="14" fill="#EAF6EF" stroke="#2E7D5B" stroke-width="1.8"/>
+<text x="1224" y="892" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="18" font-weight="700" fill="#1D5C41" text-anchor="start">學習者伺服器 finlit-learner</text>
+<text x="1224" y="917" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="14" font-weight="500" fill="#1D5C41" text-anchor="start">可寫｜只限目前使用者</text>
+<line x1="1224" y1="930" x2="1534" y2="930" stroke="#2E7D5B" stroke-width="1"/>
+<rect x="1224" y="946" width="172" height="26" rx="13" fill="#E6EEFB" stroke="#3B6BB5" stroke-width="1.4"/>
+<text x="1310.0" y="964" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="13.5" font-weight="600" fill="#22508F" text-anchor="middle">Resources 資源</text>
+<text x="1230" y="994" font-family="'JetBrains Mono', Consolas, 'Courier New', monospace" font-size="13.5" font-weight="400" fill="#22508F" text-anchor="start">learner://fields</text>
+<text x="1240" y="1016" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="12.5" font-weight="400" fill="#64626F" text-anchor="start">_meta：欄位白名單</text>
+<rect x="1224" y="1038" width="120" height="26" rx="13" fill="#FBEAE4" stroke="#B5553B" stroke-width="1.4"/>
+<text x="1284.0" y="1056" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="13.5" font-weight="600" fill="#8A3A23" text-anchor="middle">Tools 工具</text>
+<text x="1230" y="1086" font-family="'JetBrains Mono', Consolas, 'Courier New', monospace" font-size="13.5" font-weight="400" fill="#8A3A23" text-anchor="start">get_profile ★</text>
+<text x="1230" y="1108" font-family="'JetBrains Mono', Consolas, 'Courier New', monospace" font-size="13.5" font-weight="400" fill="#8A3A23" text-anchor="start">update_profile(field, value) ★</text>
+<text x="1230" y="1130" font-family="'JetBrains Mono', Consolas, 'Courier New', monospace" font-size="13.5" font-weight="400" fill="#8A3A23" text-anchor="start">log_attempt(topic, result) ★ ◆</text>
+<rect x="1224" y="1260" width="146" height="26" rx="13" fill="#FBE8F0" stroke="#B53B73" stroke-width="1.4"/>
+<text x="1297.0" y="1278" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="13.5" font-weight="600" fill="#8A2352" text-anchor="middle">Prompts 提示</text>
+<text x="1230" y="1308" font-family="'JetBrains Mono', Consolas, 'Courier New', monospace" font-size="13.5" font-weight="400" fill="#8A2352" text-anchor="start">（無）</text>
+<line x1="1224" y1="1338" x2="1534" y2="1338" stroke="#2E7D5B" stroke-width="1"/>
+<text x="1224" y="1363" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="13.5" font-weight="400" fill="#26252E" text-anchor="start">completed_exercises 只有協調器能寫</text>
+<text x="1224" y="1387" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="13.5" font-weight="400" fill="#26252E" text-anchor="start">學習者條件供 A9 與 Context 使用</text>
+<line x1="230" y1="1408" x2="230" y2="1462" stroke="#5A5866" stroke-width="1.8" marker-end="url(#arrow)"/>
+<rect x="65" y="1464" width="330" height="52" rx="10" fill="#FFFFFF" stroke="#4A4955" stroke-width="1.6"/>
+<text x="230" y="1496" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="14.5" font-weight="500" fill="#26252E" text-anchor="middle">Chroma｜知識庫 D、E（向量索引）</text>
+<line x1="613" y1="1408" x2="613" y2="1462" stroke="#5A5866" stroke-width="1.8" marker-end="url(#arrow)"/>
+<rect x="448" y="1464" width="330" height="52" rx="10" fill="#FFFFFF" stroke="#4A4955" stroke-width="1.6"/>
+<text x="613" y="1496" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="14.5" font-weight="500" fill="#26252E" text-anchor="middle">證交所、央行 OpenAPI ＋ 離線快照</text>
+<line x1="996" y1="1408" x2="996" y2="1462" stroke="#5A5866" stroke-width="1.8" marker-end="url(#arrow)"/>
+<rect x="831" y="1464" width="330" height="52" rx="10" fill="#FFFFFF" stroke="#4A4955" stroke-width="1.6"/>
+<text x="996" y="1496" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="14.5" font-weight="500" fill="#26252E" text-anchor="middle">shared/sim 模擬引擎（S1、S2 共用）</text>
+<line x1="1379" y1="1408" x2="1379" y2="1462" stroke="#5A5866" stroke-width="1.8" marker-end="url(#arrow)"/>
+<rect x="1214" y="1464" width="330" height="52" rx="10" fill="#FFFFFF" stroke="#4A4955" stroke-width="1.6"/>
+<text x="1379" y="1496" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="14.5" font-weight="500" fill="#26252E" text-anchor="middle">SQLite｜turns、audit_events、learner_*</text>
+<text x="70" y="1565" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="16" font-weight="700" fill="#26252E" text-anchor="start">圖例</text>
+<rect x="130" y="1547" width="28" height="24" rx="6" fill="#F4F2FC" stroke="#5B4FC4" stroke-width="1.4"/>
+<text x="168" y="1565" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="14.5" font-weight="400" fill="#26252E" text-anchor="start">Host（應用程式）</text>
+<rect x="330" y="1547" width="28" height="24" rx="6" fill="#EFEBE4" stroke="#8C857B" stroke-width="1.4"/>
+<text x="368" y="1565" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="14.5" font-weight="400" fill="#26252E" text-anchor="start">MCP Client</text>
+<rect x="530" y="1547" width="28" height="24" rx="6" fill="#EAF6EF" stroke="#2E7D5B" stroke-width="1.4"/>
+<text x="568" y="1565" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="14.5" font-weight="400" fill="#26252E" text-anchor="start">MCP Server</text>
+<rect x="730" y="1547" width="133" height="26" rx="13" fill="#E6EEFB" stroke="#3B6BB5" stroke-width="1.4"/>
+<text x="796.5" y="1565" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="13.5" font-weight="600" fill="#22508F" text-anchor="middle">Resources</text>
+<text x="873" y="1565" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="14.5" font-weight="400" fill="#26252E" text-anchor="start">唯讀資料</text>
+<rect x="961" y="1547" width="81" height="26" rx="13" fill="#FBEAE4" stroke="#B5553B" stroke-width="1.4"/>
+<text x="1001.5" y="1565" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="13.5" font-weight="600" fill="#8A3A23" text-anchor="middle">Tools</text>
+<text x="1052" y="1565" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="14.5" font-weight="400" fill="#26252E" text-anchor="start">可呼叫的動作</text>
+<rect x="1170" y="1547" width="107" height="26" rx="13" fill="#FBE8F0" stroke="#B53B73" stroke-width="1.4"/>
+<text x="1223.5" y="1565" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="13.5" font-weight="600" fill="#8A2352" text-anchor="middle">Prompts</text>
+<text x="1287" y="1565" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="14.5" font-weight="400" fill="#26252E" text-anchor="start">版本化範本</text>
+<text x="70" y="1605" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="14" font-weight="400" fill="#26252E" text-anchor="start">★ 綁定參數：由協調器注入，LLM 看不到也無法指定</text>
+<text x="520" y="1605" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="14" font-weight="400" fill="#26252E" text-anchor="start">◆ 只供協調器呼叫，不開放給 LLM</text>
+<text x="860" y="1605" font-family="'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', sans-serif" font-size="14" font-weight="400" fill="#A0522D" text-anchor="start">System 1 走 system1/ 直接組提示詞，不經過 MCP；與 System 2 共用模擬引擎與資料庫</text></svg>

@@ -11,7 +11,6 @@ from system1.market_context import build_market_context
 from system1.prompt_builder import build_messages
 from system1.retriever import retrieve
 
-SYSTEM = "S1"
 FALLBACK_TEXT = "系統暫時無法回答，請稍後再試。"
 
 
@@ -34,6 +33,7 @@ def answer(
     latency_ms 是檢索、市場資料與 LLM 呼叫的總耗時，不含寫入資料庫。
     """
     start = time.perf_counter()
+    system = "S1"
     model = ""
     prompt_version = ""
     retrieved: list[Chunk] = []
@@ -60,7 +60,7 @@ def answer(
     try:
         turn_id = log_turn(
             {
-                "system": SYSTEM,
+                "system": system,
                 "session_id": session_id,
                 "user_id": user_id,
                 "question": message,
