@@ -499,3 +499,45 @@ app.py 側欄的模式新增「理財規劃練習」，呼叫 `ui.plan_page.rend
 | P6 | `tests/test_plan_resilience.py`、`test_plan_stream.py`：並行預先呼叫的編號固定；逾時略過；逐句查核在錯的句子停止並重寫；斷路器、速率限制、TurnGate；plan 計算 p95 < 50 ms |
 
 全部測試指令：`.venv\Scripts\python.exe -m pytest`（不連網）。連線測試：`.venv\Scripts\python.exe -m pytest -m live tests/test_plan_live.py`（消耗 Cloudflare 額度）。
+
+---
+
+## 11. 實作紀錄與未完成項目
+
+### 11.1 階段紀錄（s2-mvp 分支）
+
+| 階段 | 內容 | 驗收 |
+| --- | --- | --- |
+| P0 | 本文件、docs/s2_decisions.md、CLAUDE.md 的 s2-mvp 規則 | 文件 |
+| P1 | rules/、shared/plan/models.py、rules.py、calc.py | tests/test_plan_calc.py |
+| P2 | exercises/plan/、personas.py、service.py、resilience.py、shared/db.py 的 plan 資料表 | tests/test_plan_db.py |
+| P3 | flow.py、learning.py、ui/plan_page.py、app.py 第三種模式 | tests/test_plan_flow.py、tests/test_plan_app.py |
+| P4 | 三個 MCP Server、能力憑證、Coordinator 的 plan 模式、A10、G-I5、規劃書評分、教練面板（決策 D-16：Server 在 P4 建立） | tests/test_plan_coordinator.py |
+| P5 | 權限、隱私分層、同意項目、stdio 整合；保存期限自動清理 | tests/test_plan_servers.py |
+| P6 | 逐句查核串流、並行與時間預算、斷路器、速率限制、TurnGate、開場評語預先產生 | tests/test_plan_stream.py |
+
+### 11.2 與前面章節的差異
+
+- 練習角色放在 `exercises/plan/`（投資練習的載入器會讀 `exercises/*.yaml`）。
+- plan 模式的 A2 放寬（決策 D-15）：被引用句子中的數字可以是使用者說的，或「使用者數字」與被引用結果做一次四則運算的結果。
+- 引用類型新增 plan（決策 D-18）；plan 模式不加 G-O3 的投資風險揭露，畫面在每則教練回答下方固定顯示「教育用途，非投資建議」。
+- `llm.extra_body`（預設空白）：推理型模型需要關閉推理（決策 D-14）。
+- 逐句查核串流在重寫時，以重寫後的全文取代畫面內容，不保留先前已顯示的句子（重寫的內容可能改寫前面的句子）。
+
+### 11.3 實測（2026-11-30，Cloudflare 免費額度，暫時改用 `@cf/zai-org/glm-4.7-flash`）
+
+| 項目 | 結果 |
+| --- | --- |
+| 教練回答（第 3 步） | 多數一版通過查核，數字已查核 2/2；曾出現 A2 擋下「使用者數字 − 工具數值」的情況，已以 D-15 處理 |
+| 規劃書評分 | 關閉推理後可以回傳合法 JSON |
+| 預先呼叫（含知識檢索） | 約 1.7 秒，主要是 Cloudflare 的 embedding；不檢索時約 0.03 秒 |
+| 模型第一個字 | 短提示詞 0.4–2.0 秒 |
+| 串流第一句出現 | 約 6.9 秒（含檢索、完整提示詞與第一句寫完），**未達第 8.5 節第一句 2 秒的目標** |
+| 方案試算 | p95 小於 50 毫秒（tests/test_plan_calc.py） |
+
+### 11.4 未完成與待確認
+
+1. **模型更換（待使用者決定）**：config.yaml 的 Qwen3-30B 已被停用，全專案的 LLM 功能都會失敗（決策 D-14）。
+2. 第一句 2 秒的目標：可考慮只在提問型訊息才檢索、縮短 `search_timeout_s`，或改用回應更快的模型；需要以實際使用量評估。
+3. P7（投資練習接入 plan 的解鎖）：解鎖條件與狀態已完成，畫面上的「投資練習」仍是既有的獨立頁面，尚未依解鎖狀態限制進入。
+4. P8（正式版）：響應式網頁、API 層、PostgreSQL、Redis、Streamable HTTP、欄位加密與匯出檔加密、正式的身分機制。
