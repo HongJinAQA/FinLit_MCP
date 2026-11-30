@@ -103,10 +103,10 @@
 
 ## 8. 合併建議
 
-s2-mvp 包含 m7-onward 的 73 個 commit 加上本次的 P0–P6。建議順序：
+s2-mvp 包含 m7-onward 的 63 個 commit，加上本次的 15 個 commit（P0–P6、換模型、清理舊檔）。兩段合併都已用 `git merge-tree` 確認沒有衝突。建議順序：
 
-1. 組員先開 `m7-onward → main` 的 PR（組員自己的 System 2 與模擬引擎），審查後合併。
-2. 再開 `s2-mvp → main` 的 PR，這時的差異就只剩理財規劃練習室：https://github.com/HongJinAQA/FinLit_MCP/pull/new/s2-mvp
+1. 先開 `m7-onward → main` 的 PR（組員的 System 2 與模擬引擎）：https://github.com/HongJinAQA/FinLit_MCP/compare/main...m7-onward ，審查後以「Create a merge commit」合併（不要用 Squash 或 Rebase，否則第 2 個 PR 會重複列出這些 commit）。
+2. 再開 `s2-mvp → main` 的 PR，這時的差異就只剩本次的工作：https://github.com/HongJinAQA/FinLit_MCP/compare/main...s2-mvp ，同樣以「Create a merge commit」合併。
 
 如果想一次合併，也可以直接開 s2-mvp 的 PR，但審查範圍會包含組員的全部工作。
 
