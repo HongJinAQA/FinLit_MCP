@@ -97,23 +97,6 @@ def test_steps_render_for_persona_without_llm() -> None:
     assert any("我的規劃書" in h.value for h in app.header)
 
 
-def test_month_advance_from_ui() -> None:
-    """第 7 步按「前進一個月」會寫入一個月份。"""
-    pid = service.create_profile("persona", "plan_xiaochen").profile_id
-    flow.complete_scope(pid, True)
-    flow.complete_data(pid)
-    flow.submit_problem(pid, "卡債")
-    flow.submit_ranking(pid, ["high_interest_debt", "emergency_fund", "insurance", "goal_saving", "investing"])
-    sc = flow.save_scenario(pid, "A", flow.default_allocation(service.require_profile(pid)))
-    flow.choose_scenario(pid, sc["id"])
-    flow.submit_reason(pid, "先還卡債再存預備金，因為卡債利率 15% 太高，預備金不到 2 個月。")
-    app = _plan_app(pid)
-    assert not app.exception
-    _button(app, "前進一個月").click().run()
-    assert not app.exception
-    assert len(flow.db.list_plan_months(pid)) == 1
-
-
 def test_coach_panel_shows_checked_numbers(monkeypatch: pytest.MonkeyPatch) -> None:
     """教練回答下方顯示「數字已查核 n/n」與固定揭露；待確認的變更以確認卡呈現，按確認後才套用。"""
     import system2.plan_answer as plan_answer

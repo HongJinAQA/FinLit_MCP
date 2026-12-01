@@ -363,6 +363,8 @@ def step4(pid: str, profile: PlanProfile, state: flow.StepState) -> None:
 def step5(pid: str, profile: PlanProfile, state: flow.StepState) -> None:
     """步驟 5：用滑桿分配每月結餘，比較兩個方案並選定一個。"""
     st.header("⑤ 方案試算")
+    if flow.life_locked(pid):
+        st.info("模擬財務人生已經開始，計畫已鎖定；要修改請先在第 7 步重新開始模擬。")
     surplus = service.summary(profile).data["surplus"]
     if surplus <= 0:
         st.error(f"每月結餘是 {money(surplus)}，要先回到第 2 步調整收支。")
@@ -427,6 +429,8 @@ def step5(pid: str, profile: PlanProfile, state: flow.StepState) -> None:
 def step6(pid: str, profile: PlanProfile, state: flow.StepState) -> None:
     """步驟 6：規劃書與理由。"""
     st.header("⑥ 我的規劃書")
+    if flow.life_locked(pid):
+        st.info("模擬財務人生已經開始，計畫已鎖定；要修改請先在第 7 步重新開始模擬。")
     try:
         doc = flow.plan_document(pid)
     except flow.StepError as exc:
@@ -451,7 +455,7 @@ def step6(pid: str, profile: PlanProfile, state: flow.StepState) -> None:
         st.markdown(f"**回饋**（順序 {g['priority']}/2、數字 {g['numbers']}/2、取捨 {g['tradeoff']}/2）：{g['feedback']}")
     st.download_button("下載規劃書（Markdown）", flow.plan_markdown(doc, state.reason), file_name="my_plan.md",
                        mime="text/markdown", key="plan_s6_download")
-    if 6 in state.completed and st.button("開始每月追蹤", key="plan_s6_next", type="primary"):
+    if 6 in state.completed and st.button("開始模擬財務人生", key="plan_s6_next", type="primary"):
         _reset_nav()
         flow.go_to(pid, 7)
         st.rerun()
@@ -471,59 +475,10 @@ def grade_reason(pid: str, reason: str) -> dict | None:
 
 
 def step7(pid: str, profile: PlanProfile, state: flow.StepState) -> None:
-    """步驟 7：每月追蹤。"""
-    st.header("⑦ 每月追蹤")
-    unlock = flow.unlock_status(profile)
-    met = sum(c["met"] for c in unlock["conditions"])
-    st.progress(met / len(unlock["conditions"]), text="🔓 投資練習已解鎖" if unlock["unlocked"]
-                else "解鎖投資練習：" + "、".join(f"{'✓' if c['met'] else '○'} {c['name']}" for c in unlock["conditions"]))
-    months = flow.db.list_plan_months(pid)
-    if months:
-        chart = pd.DataFrame({"淨資產": [m["balances"]["net_worth"] for m in months],
-                              "現金": [m["balances"]["cash"] for m in months],
-                              "負債": [m["balances"]["debt_total"] for m in months]},
-                             index=[m["month"] for m in months])
-        st.line_chart(chart, x_label="月份")
-    if state.finished:
-        st.success("12 個月的練習結束了！")
-        last = months[-1]["balances"]
-        st.markdown(f"淨資產 {money(last['net_worth'])}、累計利息 {money(last['cum_interest'])}、"
-                    f"預備金 {last.get('emergency_months') or 0:.1f} 個月")
-        return
-    preview = flow.preview_month(pid)
-    month = preview["month"]
-    st.subheader(f"第 {month} 個月")
-    if preview["event"]:
-        st.warning(f"📮 本月事件：{preview['event']['text']}")
-    allocation = Allocation(**preview["allocation"])
-    with st.expander("這個月要調整分配嗎？"):
-        values = {}
-        cols = st.columns(5)
-        for col, key in zip(cols, ALLOCATION_LABELS):
-            with col:
-                values[key] = st.number_input(ALLOCATION_LABELS[key], 0, max(preview["surplus"], 0),
-                                              int(getattr(allocation, key)), step=500, key=f"plan_s7_{key}_{month}")
-        adjusted = Allocation(**values)
-    actual_living = None
-    if profile.mode == "self":
-        actual_living = int(st.number_input("這個月實際的生活支出", min_value=0, step=500,
-                                            value=service.summary(profile).data["living_expenses"],
-                                            key=f"plan_s7_living_{month}"))
-    idem = st.session_state.setdefault(f"plan_idem_{month}", uuid.uuid4().hex)
-    if st.button("前進一個月", key=f"plan_s7_go_{month}", type="primary"):
-        try:
-            flow.advance_month(pid, month, idem, adjusted if adjusted != allocation else None, actual_living)
-        except (flow.StepError, VersionConflict) as exc:
-            st.error(str(exc))
-        else:
-            st.rerun()
-    review = flow.month_review(pid)
-    if review:
-        st.markdown(f"**第 {review['month']} 個月：計畫與實際**")
-        rows = [{"項目": {"income": "收入", "living": "生活支出", **ALLOCATION_LABELS}.get(k, k),
-                 "計畫": v["planned"], "實際": v["actual"], "差異": v["diff"]}
-                for k, v in review["variance"]["items"].items() if v["planned"] or v["actual"]]
-        st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
+    """步驟 7：模擬財務人生（ui/life_page.py）。"""
+    from ui import life_page
+
+    life_page.render(pid, profile, state)
 
 
 # ---------------------------------------------------------------- 其他頁面

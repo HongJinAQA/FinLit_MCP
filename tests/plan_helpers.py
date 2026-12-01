@@ -24,3 +24,19 @@ def xiaochen(profile_id: str = "p-test") -> PlanProfile:
         insurance=Insurance(medical=False, accident=False, life=False),
         goal_invest_monthly=10000,
     )
+
+
+def ready_for_life(persona_id: str = "plan_xiaochen") -> str:
+    """建立練習角色並完成第 1–6 步（選定預設分配），回傳 profile_id；需要暫存資料庫。"""
+    from shared.plan import flow, service
+
+    pid = service.create_profile("persona", persona_id).profile_id
+    flow.complete_scope(pid, True)
+    flow.complete_data(pid)
+    flow.submit_problem(pid, "卡債利息太高，預備金也不夠")
+    recommended = service.priorities(service.require_profile(pid)).data["recommended"]
+    flow.submit_ranking(pid, list(recommended))
+    scenario = flow.save_scenario(pid, "A", flow.default_allocation(service.require_profile(pid)))
+    flow.choose_scenario(pid, scenario["id"])
+    flow.submit_reason(pid, "先還高利率的卡債，再把預備金存到三個月，最後才開始投資，因為利息比報酬確定。")
+    return pid

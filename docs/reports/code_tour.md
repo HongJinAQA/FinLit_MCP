@@ -379,3 +379,20 @@ A5 的目的是確保學生遇到可疑訊息時知道可以找誰，不是評�
 **口試問題：玩家在大跌時看得到跌幅嗎？會不會偷看未來？**
 
 看得到「當月」的跌幅，看不到之後的。下單以第 n 個月收盤價成交，畫面先顯示當月收盤再讓玩家決定（D-24），所以玩家會在大跌月面對真實的跌幅，練習不恐慌；下個月的價格要月結後才出現。
+
+## 模擬財務人生 L2：卡片、資料表、服務與畫面
+
+施工規格：docs/spec/architecture_life.md 第 8、10、11、16 節。練習室的第 7 步改成模擬財務人生；舊的「每月追蹤」畫面移除（後端函式與工具在 L3 一併移除）。
+
+| 檔案 | 改了什麼 | 主要函式（輸入 → 輸出） | 互動 |
+| --- | --- | --- | --- |
+| exercises/life/cards.yaml、shared/life/cards.py | 17 張卡片（年終、預算、市場、信用、租稅、人生、詐騙）；每月固定類別，類別內依種子輪流抽、不重複；市場卡固定在第 3、6 個月；金額依收入或生活支出縮放到百元；表示式白名單解析 | `draw(deck, pid, month) -> Card`、`scaled_amount(card, income, living)`、`effect(card, option, amount, insured) -> CardEffect`、`view(...) -> CardView`（不含效果） | engine 吃 CardEffect |
+| shared/db.py | life_runs（計畫 v1 與檔案快照）、life_months（冪等月結）、life_reviews；併入 delete_plan_data | `create_life_run`、`insert_life_month -> (row, repeated)`、`save_life_review`、`delete_life_data` | 只有這裡寫 SQL |
+| shared/life/service.py | 開始（第 6 步完成才可以、鎖定計畫）、預覽（行情顯示到本月收盤）、下單試算、月結（冪等、畫面過時偵測）、年終盤點、重新開始 | `start(pid, dca)`、`preview(pid) -> MonthPreview`、`advance(pid, month, idem, decisions) -> MonthResult`、`year_end(pid)`、`restart(pid)` | 畫面與 L3 的 MCP Server 只呼叫這裡 |
+| shared/plan/flow.py | 第 7 步改名「模擬財務人生」；模擬開始後第 5、6 步鎖定；完成與重新開始 | `life_locked(pid)`、`complete_life(pid)`、`reopen_life(pid)` | |
+| ui/life_page.py、ui/plan_page.py | 開始頁（計畫 v1、定期定額標的）、每月頁（狀態、卡片、收支與分配調整、行情與走勢、下單與試算、額外還款、月結）、年終盤點頁（燈號、參考等第、資產負債表、揭曉、下載完整規劃書、重新開始） | `render(pid, profile, state)` | |
+| tests/test_life_service.py、tests/test_life_app.py、tests/plan_helpers.py | 卡片排程與縮放、效果、冪等月結、鎖定、快照、重新開始與刪除；三個角色在畫面上走完 12 個月且沒有盲測詞 | `ready_for_life(persona) -> pid` | |
+
+**口試問題：模擬到一半改了收入，數字會亂掉嗎？**
+
+不會。開始模擬時把檔案存一份快照（life_runs.plan_json 的 profile），12 個月都以快照計算；計畫 v1 也同時鎖定，要改得先重新開始模擬。
