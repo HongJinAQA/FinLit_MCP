@@ -1,0 +1,196 @@
+"""模擬財務人生的資料結構（docs/spec/architecture_life.md 第 5 節）。
+
+金額一律為整數元；利率為小數（15% 存成 0.15）。
+"""
+
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+from shared.plan.models import Allocation, DebtKind
+
+LifeDebtKind = DebtKind | Literal["revolving", "installment"]
+Side = Literal["buy", "sell"]
+
+
+class LifePlan(BaseModel):
+    """計畫 v1：第 6 步選定的分配；dca_code 為定期定額標的（None 代表投資金額留在現金）。"""
+
+    allocation: Allocation
+    dca_code: str | None = None
+
+
+class Holding(BaseModel):
+    """一檔持股；cost_total 為買進成本（含手續費），賣出時依比例扣除。"""
+
+    code: str
+    shares: int = Field(ge=0)
+    cost_total: int = Field(ge=0)
+
+
+class LifeDebt(BaseModel):
+    """模擬中的一筆負債。"""
+
+    name: str
+    balance: int = Field(ge=0)
+    annual_rate: float = Field(ge=0, le=1)
+    min_payment: int = Field(ge=0)
+    kind: LifeDebtKind = "other"
+    high_interest: bool = False
+
+
+class LifeState(BaseModel):
+    """月結後的帳面；month 為 0 時是起始狀態。"""
+
+    month: int = Field(default=0, ge=0)
+    cash: int = 0
+    goal: int = 0
+    other_assets: int = 0
+    debts: list[LifeDebt] = []
+    holdings: list[Holding] = []
+    living_delta: int = 0           # 卡片造成的持續性生活支出增減（例如訂閱、保費）
+    insured: bool = False
+    cum_interest: int = 0
+    cum_dividends: int = 0
+    realized_pl: int = 0            # 已實現損益（賣出淨額 − 賣出部分的成本）
+
+    def shares(self, code: str) -> int:
+        """某標的的持股數。"""
+        return next((h.shares for h in self.holdings if h.code == code), 0)
+
+    @property
+    def debt_total(self) -> int:
+        """負債餘額合計。"""
+        return sum(d.balance for d in self.debts)
+
+    @property
+    def high_interest_left(self) -> int:
+        """高利負債（含循環）的餘額合計。"""
+        return sum(d.balance for d in self.debts if d.high_interest and d.balance > 0)
+
+
+class CardChoice(BaseModel):
+    """使用者對本月卡片的選擇；事件卡的 option_id 為 None。"""
+
+    card_id: str
+    option_id: str | None = None
+
+
+class OrderInput(BaseModel):
+    """一筆下單：以第 n 個月的收盤價成交。"""
+
+    code: str
+    side: Side
+    shares: int = Field(gt=0)
+
+
+class Repayment(BaseModel):
+    """從現金額外還款給某一筆負債。"""
+
+    debt_name: str
+    amount: int = Field(gt=0)
+
+
+class MonthDecisions(BaseModel):
+    """一個月的全部決定；allocation 為 None 代表照計畫 v1。"""
+
+    card: CardChoice | None = None
+    allocation: Allocation | None = None
+    orders: list[OrderInput] = []
+    repayments: list[Repayment] = []
+
+
+class NewDebt(BaseModel):
+    """卡片造成的新負債（分期）：本息平均攤還。"""
+
+    name: str
+    principal: int = Field(gt=0)
+    annual_rate: float = Field(ge=0, le=1)
+    months: int = Field(gt=0, le=120)
+
+
+class CardEffect(BaseModel):
+    """卡片選項換算後的效果（金額已縮放）；由 shared/life/cards.py 產生。"""
+
+    cash: int = 0                   # 一次性收支，負數為支出
+    income: int = 0                 # 本月收入增減
+    living_delta: int = 0           # 之後每月生活支出的增減（本月起）
+    debt: NewDebt | None = None
+    insure: bool = False
+    order_code: str | None = None   # 例如熱門股卡「跟著買」：轉成本月的買單
+    order_amount: int = 0
+    fraud: Literal["avoided", "victim"] | None = None
+    over_plan: bool = False
+
+    @property
+    def spending(self) -> int:
+        """本月的一次性支出（正數），算儲蓄率時視為消費。"""
+        return -self.cash if self.cash < 0 else 0
+
+
+class TradeResult(BaseModel):
+    """一筆下單的成交結果（試算或實際成交）。"""
+
+    code: str
+    side: Side
+    shares: int
+    price: float
+    amount: int = 0
+    fee: int = 0
+    tax: int = 0
+    cash_change: int = 0
+    ok: bool = True
+    reason: str | None = None
+    source: Literal["dca", "user", "card"] = "user"
+
+
+class RepaymentResult(BaseModel):
+    """一筆額外還款的結果。"""
+
+    debt_name: str
+    requested: int
+    paid: int
+
+
+class BehaviorEvent(BaseModel):
+    """行為紀錄（docs/spec/architecture_life.md 第 7 節）；detail 不含金額以外的個資。"""
+
+    id: str
+    month: int
+    detail: dict = {}
+
+
+class MonthLog(BaseModel):
+    """一個月的明細（畫面、工具與年終盤點共用）。"""
+
+    month: int
+    market_month: str
+    income: int
+    living: int
+    card_cash: int = 0
+    card_spending: int = 0
+    premium: int = 0
+    interest: int = 0
+    debt_paid: int = 0
+    goal_in: int = 0
+    dividends: int = 0
+    trades: list[TradeResult] = []
+    repayments: list[RepaymentResult] = []
+    revolving_added: int = 0
+    allocation_used: Allocation
+    deviated: bool = False
+    behaviors: list[BehaviorEvent] = []
+    cash_end: int = 0
+    emergency_months: float | None = None
+    market_value: int = 0
+    debt_total: int = 0
+    net_worth: int = 0
+    high_interest_left: int = 0
+    savings_rate: float | None = None
+
+
+class MonthResult(BaseModel):
+    """engine.step 的回傳：月結後的帳面與這個月的明細。"""
+
+    state: LifeState
+    log: MonthLog

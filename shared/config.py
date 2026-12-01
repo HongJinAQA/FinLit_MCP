@@ -223,6 +223,18 @@ class PlanSettings(BaseModel):
     prefetch_opening: bool = False
 
 
+class LifeSettings(BaseModel):
+    """模擬財務人生的設定（docs/spec/architecture_life.md）；預設值等於 config.yaml。"""
+
+    history_dir: str = "data/history"
+    market_file: str = "exercises/life/market.yaml"
+    cards_file: str = "exercises/life/cards.yaml"
+    rules_file: str = "rules/life_rules_2026.yaml"
+    coach_prompt_file: str = "system2/prompts/life_coach_v1.md"
+    review_prompt_file: str = "system2/prompts/life_review_v1.md"
+    review_max_reruns: int = 3
+
+
 class Config(BaseModel):
     """全專案設定：config.yaml 的內容加上 .env 的金鑰。"""
 
@@ -248,6 +260,7 @@ class Config(BaseModel):
     learner: LearnerSettings
     ui: UISettings = UISettings()
     plan: PlanSettings = PlanSettings()
+    life: LifeSettings = LifeSettings()
     cf_account_id: str
     cf_api_token: SecretStr
 

@@ -1,0 +1,27 @@
+# 模擬財務人生的規則檔（docs/spec/architecture_life.md 第 4 節）。
+# 規則變動時改 version 與 effective_date；年終盤點會帶 rule_version。
+# 預備金月數門檻、高利負債利率門檻沿用 rules/plan_rules_2026.yaml。
+version: "life-rules-2026.1"
+effective_date: "2026-12-01"
+months: 12
+revolving_rate: 0.15              # 現金不足時轉成信用卡循環的年利率（知識庫 A-01：上限 15%）
+revolving_min_payment_rate: 0.10  # 循環的每月最低還款 = 餘額 × 10%，進位到百元
+revolving_min_payment_floor: 1000 # 循環的每月最低還款至少 1,000 元
+insurance_min_premium: 500        # 每月保費分配 ≥ 500 元時視為有醫療保障
+bond_etf_tax_rate: 0.0            # 債券 ETF 證交稅停徵（至 2026-12-31），決策 D-26
+panic_drop_instrument: -0.10      # 恐慌賣出：該標的當月跌幅 ≤ −10%
+panic_drop_market: -0.08          # 或大盤當月跌幅 ≤ −8%
+concentration_share: 0.5          # 單一個股市值 > 投資市值的 50%
+concentration_min_value: 10000    # 投資市值至少 1 萬元才檢查集中度
+deviation_rate: 0.2               # 調整後分配合計與計畫差超過 20%
+deviation_floor: 1000             # 且超過 1,000 元，才算偏離計畫
+lights:
+  liquidity: {green_from: 6, yellow_from: 3}       # 年底預備金月數
+  savings: {green_from: 0.20, yellow_from: 0.10}   # 12 個月平均儲蓄率
+  execution: {green_max: 2, yellow_max: 5}         # 偏離計畫的月數
+  investing: {green_max: 0, yellow_max: 1}         # 投資行為的種類數
+grades:                                            # 依燈號的參考等第（由上而下第一個符合的）
+  - {grade: "A", max_red: 0, max_yellow: 1}
+  - {grade: "B", max_red: 0, max_yellow: 99}
+  - {grade: "C", max_red: 2, max_yellow: 99}
+  - {grade: "D", max_red: 99, max_yellow: 99}
