@@ -1,8 +1,10 @@
-"""finlit-practice MCP Server：規劃步驟、解鎖條件與月份回顧（docs/spec/architecture_plan.md 第 6.4 節）。
+"""finlit-practice MCP Server：規劃步驟與模擬財務人生的查詢（docs/spec/architecture_plan.md 第 6.4 節、
+docs/spec/architecture_life.md 第 12 節）。
 
-- 只提供查詢（等級 D）。送出答案、推進月份等會改變狀態的動作只能從畫面發動（shared/plan/flow.py），
+- 只提供查詢（等級 D）。送出答案、月結、下單、選卡片等會改變狀態的動作只能從畫面發動，
   不是 MCP 工具，LLM 無從呼叫。
-- cap 與 caller 為綁定參數；沒有原始金額權限時，月份回顧的收入與生活支出只給差異，不給金額。
+- cap 與 caller 為綁定參數；沒有原始金額權限（R）時，只給比例、月數與燈號等衍生數值，不給金額。
+- 模擬財務人生是盲測：工具結果只用代稱與「第 n 個月」，不含真實代號、名稱、年份與卡片效果。
 
 啟動：.venv\\Scripts\\python.exe -m servers.finlit_practice
 """
@@ -13,13 +15,14 @@ from fastmcp import FastMCP
 
 from servers.common import failed, ok, register_tools, run_stdio, tool_function
 from servers.plan_common import CapabilityError, authorize, has_raw, log_access
-from shared.plan import flow, service
+from shared.life import review as life_review
+from shared.life import service as life
+from shared.plan import flow
 from shared.schemas import ToolResult
 
 SERVER_NAME = "finlit-practice"
 SOURCE = "plan:practice"
 Caller = Literal["agent", "coordinator"]
-RAW_KEYS = ("income", "living")
 
 
 def _forbidden(tool: str, exc: CapabilityError) -> ToolResult:
@@ -40,68 +43,84 @@ def get_plan_step(cap: str = "", caller: Caller = "agent") -> ToolResult:
     except CapabilityError as exc:
         return _forbidden("get_plan_step", exc)
     _, state = flow.load_state(capability.pid)
+    started = life.started(capability.pid)
     data = {"step": state.step, "step_title": flow.STEP_TITLES[state.step], "completed": state.completed,
-            "month": state.month, "unlocked": state.unlocked, "finished": state.finished,
-            "ranking_submitted": state.ranking_submitted, "badges": state.badges,
-            "problem_grade": state.problem_grade}
+            "ranking_submitted": state.ranking_submitted, "problem_grade": state.problem_grade,
+            "life_started": started, "life_months_done": len(life.history(capability.pid)) if started else 0,
+            "life_finished": life.finished(capability.pid)}
     log_access(capability, "get_plan_step", "D", ["step"], None, caller)
     return ok("get_plan_step", SOURCE, data)
 
 
+def _not_started(tool: str) -> ToolResult:
+    """還沒開始模擬時的回應。"""
+    return failed(tool, SOURCE, "NOT_FOUND: 還沒開始模擬財務人生")
+
+
 @tool_function(SOURCE)
-def check_unlock(cap: str = "", caller: Caller = "agent") -> ToolResult:
-    """檢查投資練習的解鎖條件（緊急預備金月數、高利負債是否還清）以及還差什麼。
+def get_life_month(month: int | None = None, cap: str = "", caller: Caller = "agent") -> ToolResult:
+    """讀取模擬財務人生某個月（省略時為目前要處理的月份）的卡片、各標的本月漲跌、持股比例與帳面指標。
+    標的只用代稱，卡片不含選項的後果。
 
     Args:
+        month: 第幾個月（1 起算）
         cap: 能力憑證（由系統綁定）
         caller: 呼叫者（由系統綁定）
     """
     try:
         capability = authorize(cap, "D")
     except CapabilityError as exc:
-        return _forbidden("check_unlock", exc)
-    status = flow.unlock_status(service.require_profile(capability.pid))
-    if not has_raw(capability):
-        for c in status["conditions"]:
-            if c["name"] == "高利負債還清":
-                c.pop("current", None)
-    log_access(capability, "check_unlock", "D", ["unlock"], None, caller)
-    return ok("check_unlock", SOURCE, status)
-
-
-@tool_function(SOURCE)
-def get_month_review(month: int | None = None, cap: str = "", caller: Caller = "agent") -> ToolResult:
-    """讀取某個月份（省略時為最近一個月）的計畫與實際、事件與差異。
-
-    Args:
-        month: 月份（1 起算）
-        cap: 能力憑證（由系統綁定）
-        caller: 呼叫者（由系統綁定）
-    """
-    try:
-        capability = authorize(cap, "D")
-    except CapabilityError as exc:
-        return _forbidden("get_month_review", exc)
-    review = flow.month_review(capability.pid, month)
-    if review is None:
-        return failed("get_month_review", SOURCE, "NOT_FOUND: 還沒有任何月份的紀錄")
-    items = review["variance"]["items"]
+        return _forbidden("get_life_month", exc)
+    if not life.started(capability.pid):
+        return _not_started("get_life_month")
     raw = has_raw(capability)
-    if not raw:
-        for key in RAW_KEYS:
-            if key in items:
-                items[key] = {"diff": items[key]["diff"], "diff_rate": items[key]["diff_rate"]}
-    balances = review["balances"]
-    data = {"month": review["month"], "event": review["event"], "variance": items,
-            "emergency_months": balances.get("emergency_months"), "interest": balances.get("interest"),
-            "high_interest_cleared": balances.get("high_interest_left", 0) == 0}
-    if raw:
-        data["balances"] = balances
-    log_access(capability, "get_month_review", "R" if raw else "D", ["month"], None, caller)
-    return ok("get_month_review", SOURCE, data)
+    try:
+        data = life.month_view(capability.pid, month, raw)
+    except life.LifeError as exc:
+        return failed("get_life_month", SOURCE, f"NOT_FOUND: {exc}")
+    log_access(capability, "get_life_month", "R" if raw else "D", ["life_month"], None, caller)
+    return ok("get_life_month", SOURCE, data)
 
 
-TOOLS = [get_plan_step, check_unlock, get_month_review]
+@tool_function(SOURCE)
+def get_behaviors(cap: str = "", caller: Caller = "agent") -> ToolResult:
+    """讀取模擬財務人生到目前為止的行為紀錄（例如預備金不足時投資、大跌時賠錢賣出、偏離計畫），不含金額。
+
+    Args:
+        cap: 能力憑證（由系統綁定）
+        caller: 呼叫者（由系統綁定）
+    """
+    try:
+        capability = authorize(cap, "D")
+    except CapabilityError as exc:
+        return _forbidden("get_behaviors", exc)
+    if not life.started(capability.pid):
+        return _not_started("get_behaviors")
+    log_access(capability, "get_behaviors", "D", ["behaviors"], None, caller)
+    return ok("get_behaviors", SOURCE, {"behaviors": life.behaviors_view(capability.pid)})
+
+
+@tool_function(SOURCE)
+def get_life_review(cap: str = "", caller: Caller = "agent") -> ToolResult:
+    """讀取年終資產盤點：六項指標的燈號、行為紀錄與參考等第（完成 12 個月後才有）。
+
+    Args:
+        cap: 能力憑證（由系統綁定）
+        caller: 呼叫者（由系統綁定）
+    """
+    try:
+        capability = authorize(cap, "D")
+    except CapabilityError as exc:
+        return _forbidden("get_life_review", exc)
+    if not life.finished(capability.pid):
+        return failed("get_life_review", SOURCE, "NOT_FOUND: 還沒完成 12 個月")
+    raw = has_raw(capability)
+    data = life_review.review_input(life.year_end(capability.pid), raw)
+    log_access(capability, "get_life_review", "R" if raw else "D", ["life_review"], None, caller)
+    return ok("get_life_review", SOURCE, data)
+
+
+TOOLS = [get_plan_step, get_life_month, get_behaviors, get_life_review]
 
 
 def build_server() -> FastMCP:

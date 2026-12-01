@@ -396,3 +396,23 @@ A5 的目的是確保學生遇到可疑訊息時知道可以找誰，不是評�
 **口試問題：模擬到一半改了收入，數字會亂掉嗎？**
 
 不會。開始模擬時把檔案存一份快照（life_runs.plan_json 的 profile），12 個月都以快照計算；計畫 v1 也同時鎖定，要改得先重新開始模擬。
+
+## 模擬財務人生 L3：MCP 工具、客戶資料表與教練
+
+施工規格：docs/spec/architecture_life.md 第 12、13、15.1 節；決策 D-27 至 D-29。
+
+| 檔案 | 改了什麼 | 主要函式（輸入 → 輸出） | 互動 |
+| --- | --- | --- | --- |
+| servers/finlit_practice.py | 新增 get_life_month、get_behaviors、get_life_review（D；R 才有金額）；移除 check_unlock、get_month_review；get_plan_step 加上模擬進度 | 工具都只用代稱，不含卡片效果 | shared/life/service |
+| servers/finlit_profile.py | 新增 get_fact_sheet（客戶資料表：D 為比例與月數，R 加上年薪、總資產、淨值） | `get_fact_sheet(cap, caller)` | `life.fact_sheet(pid, raw)` |
+| shared/life/service.py、shared/life/cards.py | 工具用的資料：客戶資料表、月份資料（卡片金額在沒有 R 時遮掉）、行為紀錄 | `fact_sheet`、`month_view`、`behaviors_view`、`cards.view(hide_amount)` | |
+| system2/life_prepare.py、system2/plan_prepare.py | 第 7 步的預先呼叫（客戶資料表 → 本月狀況 → 年終盤點 → 檢索）、允許清單（沒有 propose_plan_update）、步驟說明、盲測詞、降級回覆；並行呼叫抽成共用的 `run_specs` | `prepare_life(...) -> PlanContext`、`allowed_tools(levels, finished)` | Coordinator 的 plan 模式 |
+| system2/coordinator.py、system2/plan_stream.py | 第 7 步改用 life_coach 提示詞；盲測詞進入 G-O4 遮罩；串流時每一句先遮再送出 | `TurnSettings.life_prompt_file` | |
+| system2/prompts/life_coach_v1.md | 照規格第 15.1 節原文建立 | | |
+| shared/plan/flow.py | 移除舊的每月追蹤函式；第 7 步的憑證沒有 W | | |
+| ui/life_page.py | 「請教練看看我的選擇」按鈕（step_feedback） | | 教練面板 |
+| tests/test_life_servers.py、tests/test_life_coach.py | 權限分層、盲測、存取紀錄、偽造憑證；提示詞、預先呼叫順序、允許清單、名稱與年份被遮罩（含串流） | | |
+
+**口試問題：AI 在盲測中會不會說出真實的股票？**
+
+三層防護：工具結果本身只用代稱；提示詞第 7 條要求只用代稱與「第 n 個月」；萬一模型自己猜出真實名稱或年份，輸出 Guardrail G-O4 會換成代稱與「某一年」，串流時則是每一句送出前先遮。測試用「長榮航」「2022 年」驗證三種路徑。

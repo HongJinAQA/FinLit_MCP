@@ -94,6 +94,13 @@ def plan_reply_stream(profile_id: str, session_id: str, step: int, trigger: Plan
                                                     gate.token, gate.masked_question))
 
 
+def _mask(sentence: str, sheet) -> str:
+    """串流中的一句先遮盲測詞再送到畫面（第 7 步；最後的 OUTPUT_GUARD 會再完整檢查一次）。"""
+    if not sheet.blind_terms:
+        return sentence
+    return guardrails.mask_blind_terms(sentence, sheet.blind_terms, sheet.blind_replacements)[0]
+
+
 def _sentence_audit(run: _Run, hidden: list[list[str]], records: list, flags, message: str, text: str) -> AuditReport:
     """串流中逐句查核用的規則（不寫步驟紀錄，最後的完整查核才寫）。"""
     settings = run.settings
@@ -128,6 +135,7 @@ def _stream_turn(run: _Run, message: str, stream: StreamFn) -> Iterator[PlanStre
     # PREPARE（並行預先呼叫）
     t0 = time.perf_counter()
     sheet = prepare_plan(run, req, message)
+    flags.blind_terms = sheet.blind_terms           # 第 7 步（盲測）才有
     records = list(sheet.records)
     run.records_snapshot = records
     run.event("prepare", passed=True, latency_ms=_ms(t0),
@@ -158,14 +166,14 @@ def _stream_turn(run: _Run, message: str, stream: StreamFn) -> Iterator[PlanStre
                         break
                     emitted += sentence
                     if sentence.strip():
-                        yield PlanStreamEvent(type="sentence", text=sentence)
+                        yield PlanStreamEvent(type="sentence", text=_mask(sentence, sheet))
                 if report is not None:
                     break
             if report is None and buffer.strip():
                 check = _sentence_audit(run, sheet.hidden_order, records, flags, message, emitted + buffer)
                 if check.passed:
                     emitted += buffer
-                    yield PlanStreamEvent(type="sentence", text=buffer)
+                    yield PlanStreamEvent(type="sentence", text=_mask(buffer, sheet))
                 else:
                     candidate, report = emitted + buffer, check
         except Exception as exc:  # noqa: BLE001 — 串流出錯時改用非串流的草稿
@@ -225,7 +233,7 @@ def _stream_turn(run: _Run, message: str, stream: StreamFn) -> Iterator[PlanStre
 
     # OUTPUT_GUARD 與 FINALIZE
     names = codes_and_names(records)[1]
-    text, out_events = guardrails.check_output(text, flags, "plan", False, names, {})
+    text, out_events = guardrails.check_output(text, flags, "plan", False, names, sheet.blind_replacements)
     _guard_events(run, out_events)
     t0 = time.perf_counter()
     final = finalize_detailed(text, records)

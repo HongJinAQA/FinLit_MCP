@@ -168,12 +168,18 @@ def _fill(text: str, card: Card, amount: int, market: LifeMarket, month: int) ->
     return text
 
 
-def view(card: Card, amount: int, market: LifeMarket, month: int) -> CardView:
-    """畫面與工具用的卡片內容（不含效果）。"""
+HIDDEN_AMOUNT = "（金額見畫面）"
+
+
+def view(card: Card, amount: int, market: LifeMarket, month: int, hide_amount: bool = False) -> CardView:
+    """畫面與工具用的卡片內容（不含效果）。hide_amount 為 True 時金額換成「（金額見畫面）」（沒有 R 權限的工具結果）。"""
+    def fill(text: str) -> str:
+        filled = _fill(text, card, amount, market, month)
+        return filled.replace(f"{amount:,} 元", HIDDEN_AMOUNT) if hide_amount and amount else filled
+
     return CardView(id=card.id, category=card.category, category_label=CATEGORY_LABELS[card.category], afp=card.afp,
-                    title=card.title, text=_fill(card.text, card, amount, market, month), kind=card.kind,
-                    amount=amount,
-                    options=[{"id": o.id, "label": _fill(o.label, card, amount, market, month)} for o in card.options])
+                    title=card.title, text=fill(card.text), kind=card.kind, amount=0 if hide_amount else amount,
+                    options=[{"id": o.id, "label": fill(o.label)} for o in card.options])
 
 
 def effect(card: Card, option_id: str | None, amount: int, insured: bool) -> CardEffect:

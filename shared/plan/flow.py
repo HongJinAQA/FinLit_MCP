@@ -14,7 +14,6 @@ from shared import db
 from shared.db import VersionConflict
 from shared.plan import calc, service
 from shared.plan.models import ALLOCATION_LABELS, PRIORITY_LABELS, Allocation, PlanProfile
-from shared.plan.personas import PlanEvent, draw_event, load_persona
 
 STEP_TITLES: dict[int, str] = {
     1: "界定範圍", 2: "蒐集資料", 3: "財務健檢", 4: "優先順序", 5: "方案試算", 6: "我的規劃書", 7: "模擬財務人生",
@@ -380,7 +379,7 @@ def submit_reason(profile_id: str, reason: str, grade: dict | None = None) -> St
     return _save(profile_id, version, state)
 
 
-# ---------------------------------------------------------------- 步驟 7：每月追蹤
+# ---------------------------------------------------------------- 試算月數
 
 
 def _months() -> int:
@@ -391,123 +390,3 @@ def _months() -> int:
         return load_config().plan.months
     except Exception:  # noqa: BLE001
         return 12
-
-
-def _persona(profile: PlanProfile):
-    """練習角色（自己的數字模式為 None）。"""
-    return load_persona(profile.persona_id) if profile.mode == "persona" and profile.persona_id else None
-
-
-def preview_month(profile_id: str) -> dict:
-    """下一個月的預告：月份、事件卡與目前的分配（推進前讓使用者先看到事件並調整）。"""
-    _, state = load_state(profile_id)
-    profile = service.require_profile(profile_id)
-    month = state.month + 1
-    event = draw_event(_persona(profile), profile_id, month)
-    return {"month": month, "event": event.model_dump() if event else None,
-            "allocation": (chosen_allocation(profile_id) or Allocation()).model_dump(),
-            "surplus": service.summary(profile).data["surplus"] + state.income_delta,
-            "finished": state.finished}
-
-
-def _last_balances(profile_id: str) -> dict | None:
-    """最近一個月的帳面。"""
-    months = db.list_plan_months(profile_id)
-    return months[-1]["balances"] if months else None
-
-
-def advance_month(profile_id: str, expected_month: int, idem_key: str, adjustment: Allocation | None = None,
-                  actual_living: int | None = None) -> dict:
-    """步驟 7：推進一個月（冪等）。
-
-    expected_month 是使用者畫面上看到的「下一個月」；與實際不符代表畫面過時（例如連點或另一個分頁已推進），
-    同一個 idem_key 重送時回傳已經寫入的那個月，不會重複推進。
-    """
-    version, state = load_state(profile_id)
-    _require(state, 7)
-    existing = next((m for m in db.list_plan_months(profile_id) if m["month"] == expected_month), None)
-    if existing is not None:
-        if existing["idem_key"] == idem_key:
-            return {"row": existing, "state": state, "repeated": True}
-        raise VersionConflict(f"第 {expected_month} 個月已經推進過，請重新整理畫面")
-    if expected_month != state.month + 1:
-        raise VersionConflict(f"畫面已過時：下一個月是第 {state.month + 1} 個月")
-    if state.finished:
-        raise StepError("練習已經結束")
-    profile = service.require_profile(profile_id)
-    rules = service.rules()
-    allocation = adjustment or chosen_allocation(profile_id) or Allocation()
-    base = service.summary(profile).data
-    event: PlanEvent | None = draw_event(_persona(profile), profile_id, expected_month)
-    income_delta = state.income_delta + (event.amount if event and event.type == "raise" else 0)
-    surplus = base["surplus"] + income_delta
-    if allocation.total() > max(surplus, 0):
-        raise StepError(f"分配合計 {allocation.total():,} 元超過本月結餘 {surplus:,} 元")
-    living = actual_living if actual_living is not None else base["living_expenses"]
-    shock = event.amount if event and event.type in ("expense_shock", "income_bonus") else 0
-    free_cash = surplus - allocation.total() - (living - base["living_expenses"])
-    stored = _last_balances(profile_id)
-    month_state = calc.MonthState.from_balances(profile, stored) if stored else calc.MonthState(profile)
-    interest = month_state.step(allocation, free_cash, "avalanche", shock)
-    outflow = month_state.outflow()
-    emergency = calc.ratio(month_state.cash / outflow) if outflow > 0 else None
-    balances = month_state.snapshot() | {"emergency_months": emergency, "interest": interest,
-                                         "high_interest_left": month_state.high_interest_left(rules)}
-    planned = {"income": base["income_total"] + state.income_delta, "living": base["living_expenses"],
-               **(chosen_allocation(profile_id) or Allocation()).model_dump()}
-    actual = {"income": base["income_total"] + income_delta + (shock if shock > 0 else 0),
-              "living": living + (-shock if shock < 0 else 0), **allocation.model_dump()}
-    row = db.insert_plan_month(profile_id, expected_month, idem_key, planned, actual,
-                               event.model_dump() if event else None, balances)
-
-    badges = list(state.badges)
-    initial_high = service.summary(profile).data["high_interest_debt"]
-    if initial_high > 0 and balances["high_interest_left"] == 0 and "debt_cleared" not in badges:
-        badges.append("debt_cleared")
-    for months_needed, badge in ((3, "emergency_3"), (6, "emergency_6")):
-        if emergency is not None and emergency >= months_needed and badge not in badges:
-            badges.append(badge)
-    if expected_month >= 3 and "streak_3" not in badges:
-        badges.append("streak_3")
-    state.month = expected_month
-    state.income_delta = income_delta
-    state.badges = badges
-    state.unlocked = unlock_status(profile, balances)["unlocked"]
-    state.finished = expected_month >= _months()
-    if state.finished:
-        _complete(state, 7)
-    _save(profile_id, version, state)
-    return {"row": row, "state": state, "repeated": False,
-            "variance": calc.variance(planned, actual, rules).data}
-
-
-def unlock_status(profile: PlanProfile, balances: dict | None = None) -> dict:
-    """投資練習的解鎖條件：預備金達標且高利負債還清（規則檔的 unlock）。"""
-    rules = service.rules()
-    if balances is None:
-        stored = _last_balances(profile.profile_id)
-        if stored is None:
-            s = service.summary(profile).data
-            balances = {"emergency_months": s["emergency_months"], "high_interest_left": s["high_interest_debt"]}
-        else:
-            balances = stored
-    months = balances.get("emergency_months") or 0
-    high_left = int(balances.get("high_interest_left", 0))
-    need = rules.unlock.emergency_months
-    conditions = [
-        {"name": f"緊急預備金至少 {need:g} 個月", "met": months >= need, "current": months},
-        {"name": "高利負債還清", "met": high_left == 0 or not rules.unlock.high_interest_debt_cleared,
-         "current": high_left},
-    ]
-    return {"unlocked": all(c["met"] for c in conditions), "conditions": conditions}
-
-
-def month_review(profile_id: str, month: int | None = None) -> dict | None:
-    """某個月份的計畫、實際、事件、差異與帳面；month 省略時為最近一個月。沒有任何月份時為 None。"""
-    months = db.list_plan_months(profile_id)
-    if not months:
-        return None
-    row = months[-1] if month is None else next((m for m in months if m["month"] == month), None)
-    if row is None:
-        return None
-    return {**row, "variance": calc.variance(row["planned"], row["actual"], service.rules()).data}
