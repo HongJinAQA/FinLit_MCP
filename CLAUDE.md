@@ -25,7 +25,7 @@ docs/design/product_design_proposal.md 是理財規劃練習室的產品設計�
 5. 模型 ID、temperature、top_k、歷史輪數等設定一律從 config.yaml 讀取；金鑰只從 .env 讀取，不得寫進程式碼、紀錄、報告或 Git。
 6. 不得替 System 1 加入計算工具、輸出檢查、因回答內容而重試、學習者檔案、資料來源與時效標記、抓取失敗通知或 Guardrail；這些屬於 System 2。指南第 0.3 節列出的已知缺口不得「順手修正」。
 7. （已刪除：原為 System 1+（S1+）的例外規則；S1+ 已於 2026-10-30 刪除，只比較 S1 與 S2，見 docs/spec/project_master.md 第 4.2 節。）
-8. 市場資料只能透過 system1/market_context.py 接入，且這是 System 1 知識問答中唯一可以呼叫外部 API 的地方。System 2 中只有 servers/finlit_market.py 可以呼叫外部 API。
+8. 市場資料只能透過 system1/market_context.py 接入，且這是 System 1 知識問答中唯一可以呼叫外部 API 的地方。System 2 中只有 servers/finlit_market.py 可以呼叫外部 API。例外：scripts/fetch_history.py 是開發用的歷史行情下載工具（使用者於 2026-12-01 允許），只在開發時手動執行，結果存成 data/history/ 的 CSV；System 1、System 2 與測試執行時都不得呼叫它。
 9. （已刪除：原為「不要建立 system2/ 或 servers/ 資料夾」，System 2 依架構書 v3 建立。）
 10. 模擬引擎（shared/sim/）是練習中所有數字的唯一標準答案來源：只用 Python 標準函式庫，不呼叫 LLM、不連網。S1 教練的提示詞只能包含帳戶狀態、價格表與事件的文字，不得放入引擎算出的任何指標或試算結果。
 11. 盲測練習中，介面與教練提示詞一律使用代稱與「第 n 個月」，不得出現真實代號、名稱或年月；揭曉只在帳戶結束後於介面顯示。
