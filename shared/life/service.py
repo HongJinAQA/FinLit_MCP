@@ -350,6 +350,11 @@ def behaviors_view(profile_id: str) -> list[dict]:
             for log in history(profile_id) for b in log.behaviors]
 
 
+def save_ai_review(profile_id: str, ai: dict) -> None:
+    """寫入年終 AI 評等（年終盤點本身不變）。"""
+    db.save_life_review(profile_id, year_end(profile_id).model_dump(), ai)
+
+
 def restart(profile_id: str) -> None:
     """刪除模擬資料，可以重新開始（計畫 v1 依目前第 6 步的選擇）。"""
     db.delete_life_data(profile_id)

@@ -105,3 +105,34 @@ def test_fallback_uses_fact_sheet() -> None:
     assert result.audit is not None
     if result.audit.fallback:
         assert "預備金約" in result.text and "元" not in result.text.split("。")[0]
+
+
+def _finish(pid: str) -> None:
+    """月結 12 個月（決策卡選第一個選項）。"""
+    from shared.life.models import CardChoice, MonthDecisions
+
+    for n in range(1, 13):
+        preview = life.preview(pid)
+        option = preview.card.options[0]["id"] if preview.card.kind == "decision" else None
+        life.advance(pid, n, f"k{n}", MonthDecisions(card=CardChoice(card_id=preview.card.id, option_id=option)))
+
+
+def test_life_review_saved_once_and_reruns_are_limited() -> None:
+    """年終 AI 評等：第一次產生並保存；重新整理不重跑；重跑次數有上限；LLM 不合格時用模板。"""
+    pid = _started()
+    assert plan_answer.life_review(pid, llm=FakeLLM(["{}"])) is None          # 還沒完成 12 個月
+    _finish(pid)
+    llm = FakeLLM(["不是 JSON"])
+    first = plan_answer.life_review(pid, llm=llm)
+    assert first["source"] == "template" and first["runs"] == 1 and llm.count == 2
+    assert first["grade"] == life.year_end(pid).reference_grade
+    again = plan_answer.life_review(pid, llm=llm)
+    assert again == first and llm.count == 2                                   # 沒有再呼叫 LLM
+    for expected_runs in (2, 3, 4):
+        assert plan_answer.life_review(pid, rerun=True, llm=llm)["runs"] == expected_runs
+    assert plan_answer.life_review(pid, rerun=True, llm=llm)["runs"] == 4      # 超過上限不再重跑
+    prompt = llm.calls[0]["messages"][0]["content"]
+    assert "年終盤點評審" in prompt
+    data_zone = llm.calls[0]["messages"][1]["content"]
+    terms, _ = life.load_market().blind_terms()
+    assert not [t for t in terms if t in data_zone]

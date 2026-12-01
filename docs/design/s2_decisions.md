@@ -33,3 +33,5 @@
 | D-27 | 2026-12-01 | 第 7 步沿用 step_feedback 觸發（使用者按「請教練看看我的選擇」），不新增 card_feedback | 觸發種類寫在 turns 的型別與多個模組；沿用既有觸發，由 life_prepare 的步驟說明區分語意，改動最少 | 規格第 13 節的 card_feedback 改由 step_feedback 實作 |
 | D-28 | 2026-12-01 | 沒有 R 權限時，get_life_month 的卡片金額換成「（金額見畫面）」 | 卡片金額由收入或生活支出縮放而來，例如年終 = 月收入 × 1.5，直接給 LLM 等於透露收入；使用者自己的畫面上仍看得到金額 | shared/life/cards.view(hide_amount=True) |
 | D-29 | 2026-12-01 | 舊的每月追蹤（flow.advance_month、unlock_status、month_review）與 check_unlock、get_month_review 工具在 L3 移除，連同對應測試 | 畫面已在 L2 改成模擬財務人生；工具與函式留著會讓 LLM 拿到過時的資料 | plan_months 資料表與匯出匯入保留（D-21） |
+| D-30 | 2026-12-01 | 年終 AI 評等的輸入多加 <thresholds>（燈號門檻的文字），數字檢查以輸入資料為準，容許 1% 誤差 | AI 解釋燈號時常會引用門檻（例如「預備金 3 個月」），不提供就會被數字檢查擋下而一直降級成模板 | 規格第 9.4、14 節的輸入多一個欄位；提示詞不變 |
+| D-31 | 2026-12-01 | AI 評等的重跑次數：第一次產生算 1 次，之後「重新評等」最多 life.review_max_reruns（3）次；斷路器打開或 LLM 出錯時直接用模板並保存 | 控制免費額度；畫面上永遠有評語可看 | system2/plan_answer.life_review |

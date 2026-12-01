@@ -194,3 +194,17 @@ def review_input(review: YearEndReview, raw: bool = False) -> dict:
                  for b in review.behaviors]
     return {"indicators": items, "behaviors": behaviors, "reference_grade": review.reference_grade,
             "allowed_grades": review.allowed_grades}
+
+
+def thresholds(rules: LifeRules) -> dict[str, str]:
+    """燈號門檻的說明（給 AI 評等，讓它可以引用門檻數字）。"""
+    lights = rules.lights
+    return {
+        "liquidity": f"預備金 ≥ {lights['liquidity'].green_from:g} 個月為綠燈，≥ {lights['liquidity'].yellow_from:g} 個月為黃燈",
+        "savings": f"平均儲蓄率 ≥ {lights['savings'].green_from * 100:g}% 為綠燈，≥ {lights['savings'].yellow_from * 100:g}% 為黃燈",
+        "debt": "高利負債還清為綠燈，比年初少為黃燈，沒有減少或動用循環為紅燈",
+        "execution": f"偏離計畫 ≤ {lights['execution'].green_max:g} 個月為綠燈，≤ {lights['execution'].yellow_max:g} 個月為黃燈",
+        "investing": "沒有需要注意的投資行為為綠燈，1 種為黃燈，2 種以上為紅燈",
+        "fraud": "識破詐騙為綠燈，受騙為紅燈",
+        "months": f"模擬期間 {rules.months} 個月",
+    }

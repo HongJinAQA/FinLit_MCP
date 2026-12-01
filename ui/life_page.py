@@ -256,13 +256,17 @@ def year_end_page(pid: str) -> None:
             shown = {"avoided": "識破詐騙", "victim": "誤信詐騙", "none": "沒有遇到"}.get(str(value), str(value))
         cols[i % 3].metric(f"{LIGHT_ICON[item.light]} {item.label}", shown)
     st.markdown(f"**參考等第：{review.reference_grade}**（只看燈號：紅燈與黃燈的個數，不使用權重）")
-    ai = life.ai_review(pid)
+    ai = _ai_review(pid)
     if ai:
-        st.markdown(f"**AI 評等：{ai['grade']}**　{ai['reason']}")
+        tag = "（AI 暫時無法使用，以下為系統依燈號產生的評語）" if ai.get("source") == "template" else ""
+        st.markdown(f"**AI 評等：{ai['grade']}**{tag}　{ai['reason']}")
         c1, c2 = st.columns(2)
         c1.markdown("**做得好的地方**  \n" + "  \n".join(f"- {s['text']}" for s in ai["strengths"]))
         c2.markdown("**行為建議**  \n" + "  \n".join(f"- {s['text']}" for s in ai["suggestions"]))
         st.markdown(f"**下一輪可以試試**：{ai['next_round']}")
+        if st.button("重新評等", key="life_rerun_review"):
+            _ai_review(pid, rerun=True)
+            st.rerun()
     if review.behaviors:
         with st.expander("這一年的行為紀錄"):
             for b in review.behaviors:
@@ -288,6 +292,17 @@ def year_end_page(pid: str) -> None:
     if st.button("重新開始模擬", key="life_restart"):
         life.restart(pid)
         st.rerun()
+
+
+def _ai_review(pid: str, rerun: bool = False) -> dict | None:
+    """年終 AI 評等：第一次顯示時產生並保存（之後重新整理不重跑）；rerun 時重新評等。"""
+    from shared import entry
+
+    stored = life.ai_review(pid)
+    if stored and not rerun:
+        return stored
+    with st.spinner("AI 評審正在看你這一年的紀錄…"):
+        return entry.life_review(pid, rerun)
 
 
 def full_plan_markdown(pid: str) -> str:
