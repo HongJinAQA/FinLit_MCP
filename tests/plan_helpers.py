@@ -1,4 +1,4 @@
-"""理財規劃測試共用的資料：小陳的檔案（docs/architecture_plan.md 第 5.5 節的驗證值）與規則。"""
+"""理財規劃測試共用的資料：小陳的檔案（docs/spec/architecture_plan.md 第 5.5 節的驗證值）與規則。"""
 
 from shared.plan.models import AssetItem, DebtItem, ExpenseItem, IncomeItem, Insurance, PlanProfile
 from shared.plan.rules import PlanRules, load_rules

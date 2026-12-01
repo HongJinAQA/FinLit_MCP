@@ -201,7 +201,7 @@ class LearnerSettings(BaseModel):
 
 
 class PlanSettings(BaseModel):
-    """理財規劃練習室（System 2 的 plan 模式）的設定（docs/architecture_plan.md 第 4 節）；預設值等於 config.yaml。"""
+    """理財規劃練習室（System 2 的 plan 模式）的設定（docs/spec/architecture_plan.md 第 4 節）；預設值等於 config.yaml。"""
 
     prompt_version: str = "plan-v1"
     coach_prompt_file: str = "system2/prompts/plan_coach_v1.md"

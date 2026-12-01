@@ -1,4 +1,4 @@
-"""理財檔案的讀寫與衍生資料（docs/architecture_plan.md 第 6、8.1 節）。
+"""理財檔案的讀寫與衍生資料（docs/spec/architecture_plan.md 第 6、8.1 節）。
 
 - 資料庫一律透過 shared/db.py；這裡負責 PlanProfile 與 dict 的轉換、樂觀鎖、同意項目與待確認變更。
 - 摘要與優先順序以 (profile_id, version, rule_version) 快取；儲存檔案時立即預先計算（事件驅動的預先計算）。

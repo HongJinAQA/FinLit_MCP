@@ -6,7 +6,7 @@
 
 ### 0.1 範圍
 
-本文件是 docs/product_design_proposal.md（產品設計提案）的施工規格，涵蓋開發順序 P1 至 P6 的 MVP。
+本文件是 docs/design/product_design_proposal.md（產品設計提案）的施工規格，涵蓋開發順序 P1 至 P6 的 MVP。
 
 - 主軸：CFP 服務項目「現金流與負債管理（含緊急預備金）」，以練習與教育為目的。
 - 這是一般產品，沒有研究者視角：不做 S1 對照、研究模式或腳本評分。理財規劃只有 System 2 版本。
@@ -17,11 +17,11 @@
 
 | 文件 | 關係 |
 | --- | --- |
-| docs/product_design_proposal.md | 產品設計；本文件把它落實成 MVP 的程式規格 |
-| docs/architecture_s2.md | 既有 System 2（知識問答與投資練習教練）。本文件沿用它的 MCP Client、Coordinator、Audit、Guardrail、Context 與引用產生，只寫新增與修改的部分 |
-| docs/architecture_s1.md | 共用元件（資料庫、LLM 用戶端、設定檔、介面） |
-| docs/s2_decisions.md | 開發中自行做的決定與理由（使用者授權：規格沒寫到的地方自行決定並記錄） |
-| docs/code_tour.md | 各階段的程式導覽 |
+| docs/design/product_design_proposal.md | 產品設計；本文件把它落實成 MVP 的程式規格 |
+| docs/spec/architecture_s2.md | 既有 System 2（知識問答與投資練習教練）。本文件沿用它的 MCP Client、Coordinator、Audit、Guardrail、Context 與引用產生，只寫新增與修改的部分 |
+| docs/spec/architecture_s1.md | 共用元件（資料庫、LLM 用戶端、設定檔、介面） |
+| docs/design/s2_decisions.md | 開發中自行做的決定與理由（使用者授權：規格沒寫到的地方自行決定並記錄） |
+| docs/reports/code_tour.md | 各階段的程式導覽 |
 
 ### 0.3 產品提案與 MVP 的對照
 
@@ -508,7 +508,7 @@ app.py 側欄的模式新增「理財規劃練習」，呼叫 `ui.plan_page.rend
 
 | 階段 | 內容 | 驗收 |
 | --- | --- | --- |
-| P0 | 本文件、docs/s2_decisions.md、CLAUDE.md 的 s2-mvp 規則 | 文件 |
+| P0 | 本文件、docs/design/s2_decisions.md、CLAUDE.md 的 s2-mvp 規則 | 文件 |
 | P1 | rules/、shared/plan/models.py、rules.py、calc.py | tests/test_plan_calc.py |
 | P2 | exercises/plan/、personas.py、service.py、resilience.py、shared/db.py 的 plan 資料表 | tests/test_plan_db.py |
 | P3 | flow.py、learning.py、ui/plan_page.py、app.py 第三種模式 | tests/test_plan_flow.py、tests/test_plan_app.py |

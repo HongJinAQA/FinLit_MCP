@@ -1,4 +1,4 @@
-"""finlit-plan MCP Server：理財規劃的純計算（docs/architecture_plan.md 第 6.4 節）。
+"""finlit-plan MCP Server：理財規劃的純計算（docs/spec/architecture_plan.md 第 6.4 節）。
 
 - 權限等級 C：不碰資料庫、不連網，只用呼叫時帶入的數字計算；與畫面使用同一套 shared/plan/calc。
 - 給 LLM 回答「如果……會怎樣」的試算，例如使用者自己說出的金額。

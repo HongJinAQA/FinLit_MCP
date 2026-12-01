@@ -1,6 +1,6 @@
 # project_master 待確認的地方
 
-整理架構書（architecture_s1.md、architecture_s2.md）時，發現 docs/project_master.md 可能需要修改的地方。是否修改由組內決定；改完後刪除對應項目。
+整理架構書（architecture_s1.md、architecture_s2.md）時，發現 docs/spec/project_master.md 可能需要修改的地方。是否修改由組內決定；改完後刪除對應項目。
 
 | # | 位置 | 問題 | 建議 |
 | --- | --- | --- | --- |

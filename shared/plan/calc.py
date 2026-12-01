@@ -1,4 +1,4 @@
-"""理財規劃的純計算（docs/architecture_plan.md 第 5.4 節）。
+"""理財規劃的純計算（docs/spec/architecture_plan.md 第 5.4 節）。
 
 - 只用 Python 標準函式庫與 pydantic，不連網、不呼叫 LLM、不碰資料庫。
 - 畫面上的數字與 MCP 工具（finlit-profile、finlit-plan）都呼叫這裡的函式，數字只有一個來源。

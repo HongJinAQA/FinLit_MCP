@@ -1,4 +1,4 @@
-"""回應性與穩定性的小工具（docs/architecture_plan.md 第 8 節）：TTL 快取、斷路器、速率限制、TurnGate。
+"""回應性與穩定性的小工具（docs/spec/architecture_plan.md 第 8 節）：TTL 快取、斷路器、速率限制、TurnGate。
 
 全部只用標準函式庫，執行緒安全；時間來源可以注入（測試用）。
 """

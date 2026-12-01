@@ -1,4 +1,4 @@
-"""逐句查核串流、並行與逾時、保護元件與預先產生（docs/architecture_plan.md 第 8 節）。
+"""逐句查核串流、並行與逾時、保護元件與預先產生（docs/spec/architecture_plan.md 第 8 節）。
 
 FakeStream / FakeLLM + InProcessCaller；不連網、不呼叫 Cloudflare。
 """

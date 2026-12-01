@@ -6,7 +6,7 @@
 
 ## 1. 摘要
 
-依 docs/product_design_proposal.md 完成「理財規劃練習室」MVP 的 P0 到 P6。主軸是 CFP 服務項目「現金流與負債管理（含緊急預備金）」，以練習與教育為目的。
+依 docs/design/product_design_proposal.md 完成「理財規劃練習室」MVP 的 P0 到 P6。主軸是 CFP 服務項目「現金流與負債管理（含緊急預備金）」，以練習與教育為目的。
 
 - **流程**：使用者可以照 CFP 步驟走完：界定範圍、蒐集資料、財務健檢、排優先順序、方案試算、規劃書、每月追蹤。沒有 AI 也能走完全部步驟。
 - **AI 教練**：在旁邊解釋與追問；回答中的每個數字都經過查核，逐句通過才顯示。
@@ -27,7 +27,7 @@
 
 | 階段 | 完成項目 | 驗收測試 |
 | --- | --- | --- |
-| P0 | 施工規格 docs/architecture_plan.md、決策紀錄 docs/s2_decisions.md、CLAUDE.md 加入 s2-mvp 連續開發規則 | — |
+| P0 | 施工規格 docs/spec/architecture_plan.md、決策紀錄 docs/design/s2_decisions.md、CLAUDE.md 加入 s2-mvp 連續開發規則 | — |
 | P1 | 計算核心 shared/plan/calc.py：健檢摘要、預備金、還款試算（先還高利率或先還小額）、優先順序、每月模擬、方案比較、差異、資料檢查；規則檔附版本號 | test_plan_calc.py（17） |
 | P2 | 7 張資料表（樂觀鎖、冪等、刪除、保存期限）、三個練習角色與可重現的事件卡、檔案服務（快取、同意項目、待確認變更、匯出匯入） | test_plan_db.py（14） |
 | P3 | 步驟狀態機與規則評分、規劃書、月份推進、徽章、解鎖條件、學習角落、Streamlit 畫面 | test_plan_flow.py（12）、test_plan_app.py（4） |
@@ -118,7 +118,7 @@ s2-mvp 包含 m7-onward 的 63 個 commit，加上本次的 15 個 commit（P0�
 
 ## 10. 開發中的決定
 
-共 18 項，完整理由見 docs/s2_decisions.md。最重要的幾項：
+共 18 項，完整理由見 docs/design/s2_decisions.md。最重要的幾項：
 
 - **D-01**：以 m7-onward 為基礎。
 - **D-03**：匿名 profile 放在網址。

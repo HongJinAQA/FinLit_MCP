@@ -1,4 +1,4 @@
-"""finlit-practice MCP Server：規劃步驟、解鎖條件與月份回顧（docs/architecture_plan.md 第 6.4 節）。
+"""finlit-practice MCP Server：規劃步驟、解鎖條件與月份回顧（docs/spec/architecture_plan.md 第 6.4 節）。
 
 - 只提供查詢（等級 D）。送出答案、推進月份等會改變狀態的動作只能從畫面發動（shared/plan/flow.py），
   不是 MCP 工具，LLM 無從呼叫。

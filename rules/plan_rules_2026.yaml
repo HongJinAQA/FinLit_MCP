@@ -1,4 +1,4 @@
-# 理財規劃練習室的規則檔（docs/architecture_plan.md 第 5.2 節）。
+# 理財規劃練習室的規則檔（docs/spec/architecture_plan.md 第 5.2 節）。
 # 規則變動時改 version 與 effective_date；計算結果都會帶 rule_version，舊的試算可以辨認出用的是哪一版規則。
 version: "plan-rules-2026.1"
 effective_date: "2026-01-01"

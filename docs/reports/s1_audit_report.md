@@ -92,7 +92,7 @@
 
 ## 里程碑現況
 
-### S1：M5 批次測試與 Log（docs/architecture_s1.md 第 6、7 節）— 部分完成
+### S1：M5 批次測試與 Log（docs/spec/architecture_s1.md 第 6、7 節）— 部分完成
 
 | 驗收或交付 | 現況 |
 | --- | --- |

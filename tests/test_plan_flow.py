@@ -1,4 +1,4 @@
-"""理財規劃的步驟狀態機、評分與月份推進（docs/architecture_plan.md 第 7.1、7.2 節；不呼叫 LLM）。"""
+"""理財規劃的步驟狀態機、評分與月份推進（docs/spec/architecture_plan.md 第 7.1、7.2 節；不呼叫 LLM）。"""
 
 from collections.abc import Iterator
 from pathlib import Path

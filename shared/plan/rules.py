@@ -1,4 +1,4 @@
-"""讀取理財規劃的規則檔（docs/architecture_plan.md 第 5.2 節）。"""
+"""讀取理財規劃的規則檔（docs/spec/architecture_plan.md 第 5.2 節）。"""
 
 from functools import lru_cache
 from pathlib import Path

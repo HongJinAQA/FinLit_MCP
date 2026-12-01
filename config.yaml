@@ -1,6 +1,6 @@
 llm:
   base_url: "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/ai/v1"
-  # 原本的 @cf/qwen/qwen3-30b-a3b-fp8 已於 2026-11 被 Cloudflare 停用（docs/s2_decisions.md D-14、D-19）
+  # 原本的 @cf/qwen/qwen3-30b-a3b-fp8 已於 2026-11 被 Cloudflare 停用（docs/design/s2_decisions.md D-14、D-19）
   model: "@cf/zai-org/glm-4.7-flash"
   temperature: 0.2
   max_tokens: 800
@@ -104,7 +104,7 @@ learner:
   fields: ["horizon_months", "investable_amount", "monthly_budget", "risk_preference", "completed_exercises"]
 ui:
   dev_switch: true           # true 時側欄「開發用」顯示 S1／S2 切換（只在展示與測試時開啟，主文件 7.7）
-# ---------- 理財規劃練習室（docs/architecture_plan.md 第 4 節） ----------
+# ---------- 理財規劃練習室（docs/spec/architecture_plan.md 第 4 節） ----------
 plan:
   prompt_version: "plan-v1"
   coach_prompt_file: "system2/prompts/plan_coach_v1.md"

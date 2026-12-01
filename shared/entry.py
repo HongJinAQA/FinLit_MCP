@@ -70,7 +70,7 @@ def coach_reply(
 
 def plan_reply(profile_id: str, session_id: str, step: int, trigger: str, message: str,
                history: list[Turn]):
-    """理財規劃教練（docs/architecture_plan.md 第 7.6 節）；回傳 system2.plan_answer.PlanReply，永遠不丟例外。"""
+    """理財規劃教練（docs/spec/architecture_plan.md 第 7.6 節）；回傳 system2.plan_answer.PlanReply，永遠不丟例外。"""
     from system2.plan_answer import plan_reply as s2_plan_reply
 
     return s2_plan_reply(profile_id, session_id, step, trigger, message, history)  # type: ignore[arg-type]

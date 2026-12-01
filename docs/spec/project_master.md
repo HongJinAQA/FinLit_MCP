@@ -26,15 +26,15 @@
 
 | 文件 | 位置 | 角色 | 與本文件的關係 |
 | --- | --- | --- | --- |
-| 本文件 | docs/project_master.md | 專題的完整說明 | 取代 docs/perposal.md（已刪除，見 Git 歷史） |
-| 架構書 S1 | docs/architecture_s1.md | System 1 與共用元件的規格（取代架構書 v1、v2、指南 v3 與 S1 變更規格，2026-10-31 整合） | 第 5 章摘要；細節以架構書為準 |
-| 架構書 S2 | docs/architecture_s2.md | System 2 的規格（取代架構書 v3，2026-10-31 整合） | 以本文件第 3、4、7 至 11 章為基礎；工具名稱、參數與資料表以架構書為準 |
-| 知識庫分工 | docs/plan.md | 學習單元與文件的內容與分工（原規劃 A–F 六個單元） | 本文件收斂為 D、E 兩個單元，各文件的必含內容與撰寫線索見第 3.6 節；plan.md 需同步更新 |
-| S1 缺陷紀錄 | docs/s2_design_input_from_s1_defects.md（m5-eval） | D1–D8 缺陷、S2 設計需求 R1–R8、回歸測試題 | 第 6、8 章摘要 |
-| S1 檢查報告 | docs/s1_audit_report.md（main；檢查指南已併入架構書 S1） | System 1 的程式檢查 | 第 5 章引用 |
+| 本文件 | docs/spec/project_master.md | 專題的完整說明 | 取代 docs/perposal.md（已刪除，見 Git 歷史） |
+| 架構書 S1 | docs/spec/architecture_s1.md | System 1 與共用元件的規格（取代架構書 v1、v2、指南 v3 與 S1 變更規格，2026-10-31 整合） | 第 5 章摘要；細節以架構書為準 |
+| 架構書 S2 | docs/spec/architecture_s2.md | System 2 的規格（取代架構書 v3，2026-10-31 整合） | 以本文件第 3、4、7 至 11 章為基礎；工具名稱、參數與資料表以架構書為準 |
+| 知識庫分工 | docs/design/plan.md | 學習單元與文件的內容與分工（原規劃 A–F 六個單元） | 本文件收斂為 D、E 兩個單元，各文件的必含內容與撰寫線索見第 3.6 節；plan.md 需同步更新 |
+| S1 缺陷紀錄 | docs/design/s2_design_input_from_s1_defects.md（m5-eval） | D1–D8 缺陷、S2 設計需求 R1–R8、回歸測試題 | 第 6、8 章摘要 |
+| S1 檢查報告 | docs/reports/s1_audit_report.md（main；檢查指南已併入架構書 S1） | System 1 的程式檢查 | 第 5 章引用 |
 | 探測紀錄 | logs/probe_*.md、logs/verification_log_v1.csv（m5-eval） | S1 實測原始紀錄 | 第 6 章的證據 |
 | 開發規則 | CLAUDE.md | 環境、分層、MCP 協定、Git 規則；規格文件為架構書 S1、S2 | 第 11 章引用；第 7 條 S1+ 規則已隨 S1+ 刪除 |
-| 課程規範 | docs/Midterm Report Guideline.md、docs/Final Report Guideline.md | 評分與交付要求 | 第 0.3、12 章對照 |
+| 課程規範 | docs/course/Midterm Report Guideline.md、docs/course/Final Report Guideline.md | 評分與交付要求 | 第 0.3、12 章對照 |
 
 ### 0.3 評分對照
 
@@ -244,7 +244,7 @@ plan.md 原本規劃 A 到 F 六個單元。為了讓系統聚焦，本專題**�
 
 A、B、C 單元不收進知識庫。練習中的標的以匿名代稱與類別描述呈現（第 3.2 節），不另外介紹商品；使用者問到單元以外的主題時，系統要誠實說明知識庫沒有涵蓋，這本身也是 System 2「無資料時誠實說明」（R1-4）的測試情境。
 
-每份文件都有「計算例」「常見誤解」「例外與限制」小節；常見誤解是 check_claim 比對的依據，例外與限制讓系統知道何時該說「無法確定」。部分內容刻意不收錄（個別券商費率、即時數值、未來預測、標的推薦），用來測試系統是否會誠實說無法確定。文件格式與審閱清單沿用 docs/plan.md 的「文件撰寫規格」。
+每份文件都有「計算例」「常見誤解」「例外與限制」小節；常見誤解是 check_claim 比對的依據，例外與限制讓系統知道何時該說「無法確定」。部分內容刻意不收錄（個別券商費率、即時數值、未來預測、標的推薦），用來測試系統是否會誠實說無法確定。文件格式與審閱清單沿用 docs/design/plan.md 的「文件撰寫規格」。
 
 ### 3.5 進入系統的資料與來源規則
 
@@ -403,7 +403,7 @@ A、B、C 單元不收進知識庫。練習中的標的以匿名代稱與類別�
 
 ## 5. System 1 原型
 
-施工規格見架構書 S1（docs/architecture_s1.md）。
+施工規格見架構書 S1（docs/spec/architecture_s1.md）。
 
 ### 5.1 架構與資料流
 
@@ -454,7 +454,7 @@ LLM 的輸出每次不同，現場不一定重現同一個錯誤。因此第 3 �
 
 ## 6. AI 缺陷診斷
 
-細節見 docs/s2_design_input_from_s1_defects.md。
+細節見 docs/design/s2_design_input_from_s1_defects.md。
 
 ### 6.1 測試方法
 
@@ -522,7 +522,7 @@ F6 的長對話腳本已在 config 中規劃（data/dialogues/），尚未測試
 
 ## 7. System 2 架構
 
-> 本章是架構書 S2（docs/architecture_s2.md）的設計基礎。工具名稱與參數以架構書為準。
+> 本章是架構書 S2（docs/spec/architecture_s2.md）的設計基礎。工具名稱與參數以架構書為準。
 
 ### 7.1 設計原則
 
@@ -681,7 +681,7 @@ sequenceDiagram
 | D8 詐騙只給結論 | R8-1 縮小為固定轉介（詐騙教學不在範圍） | 輸出 Guardrail、A5 | 題 12（通過標準改為附上 165 轉介） |
 | F6 脈絡遺失 | R9-1 長對話中維持學生條件（本文件新增） | 學習者檔案、摘要保留欄位、A9 | 長對話腳本 |
 
-回歸測試題的原文見 docs/s2_design_input_from_s1_defects.md 第 5 節（12 題）。
+回歸測試題的原文見 docs/design/s2_design_input_from_s1_defects.md 第 5 節（12 題）。
 
 ### 8.2 Edge-case 測試集
 

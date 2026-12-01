@@ -1,4 +1,4 @@
-"""shared/plan/calc.py 的單元測試（docs/architecture_plan.md 第 5 節；不連網、不呼叫 LLM、不碰資料庫）。"""
+"""shared/plan/calc.py 的單元測試（docs/spec/architecture_plan.md 第 5 節；不連網、不呼叫 LLM、不碰資料庫）。"""
 
 import time
 

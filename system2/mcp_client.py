@@ -46,7 +46,7 @@ SERVER_MODULES: dict[str, str] = {
     "finlit-market": "servers.finlit_market",
     "finlit-sim": "servers.finlit_sim",
     "finlit-learner": "servers.finlit_learner",
-    # 理財規劃練習室（docs/architecture_plan.md 第 6.4 節）
+    # 理財規劃練習室（docs/spec/architecture_plan.md 第 6.4 節）
     "finlit-profile": "servers.finlit_profile",
     "finlit-plan": "servers.finlit_plan",
     "finlit-practice": "servers.finlit_practice",

@@ -1,4 +1,4 @@
-"""理財規劃的練習角色（exercises/plan/plan_*.yaml；docs/architecture_plan.md 第 6.2 節）。"""
+"""理財規劃的練習角色（exercises/plan/plan_*.yaml；docs/spec/architecture_plan.md 第 6.2 節）。"""
 
 import random
 from functools import lru_cache

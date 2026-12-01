@@ -26,7 +26,7 @@ _SERVER_KIND: dict[str, Kind] = {
     "finlit-market": "market", "finlit_market": "market", "market": "market",
     "finlit-sim": "sim", "finlit_sim": "sim", "sim": "sim",
     "finlit-learner": "learner", "finlit_learner": "learner", "learner": "learner",
-    # 理財規劃練習室（docs/architecture_plan.md）
+    # 理財規劃練習室（docs/spec/architecture_plan.md）
     "finlit-profile": "plan", "finlit-plan": "plan", "finlit-practice": "plan",
 }
 _PLAN_TITLES: dict[str, str] = {

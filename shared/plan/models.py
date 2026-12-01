@@ -1,4 +1,4 @@
-"""理財規劃練習室的資料結構（docs/architecture_plan.md 第 5.1、5.3 節）。
+"""理財規劃練習室的資料結構（docs/spec/architecture_plan.md 第 5.1、5.3 節）。
 
 金額一律為整數元；利率為小數（15% 存成 0.15）。
 """

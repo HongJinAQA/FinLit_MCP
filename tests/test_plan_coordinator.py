@@ -1,4 +1,4 @@
-"""Coordinator 的 plan 模式與 plan_answer 入口（docs/architecture_plan.md 第 7.3–7.6、8.4 節）。
+"""Coordinator 的 plan 模式與 plan_answer 入口（docs/spec/architecture_plan.md 第 7.3–7.6、8.4 節）。
 
 腳本化 FakeLLM + InProcessCaller（假知識庫、暫存 DB），不連網、不呼叫 Cloudflare。
 """
