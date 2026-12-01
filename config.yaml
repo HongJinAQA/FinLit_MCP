@@ -124,3 +124,12 @@ plan:
   cap_ttl_s: 60               # 能力憑證有效秒數
   retention_days: 90          # 對話與工具紀錄保存天數
   prefetch_opening: false     # true 時進入步驟就在背景預先產生教練開場評語（會消耗額度）
+# ---------- 模擬財務人生（docs/spec/architecture_life.md） ----------
+life:
+  history_dir: "data/history"           # 2022 年真實行情（scripts/fetch_history.py 下載），直接讀 CSV、不匯入資料庫
+  market_file: "exercises/life/market.yaml"
+  cards_file: "exercises/life/cards.yaml"
+  rules_file: "rules/life_rules_2026.yaml"
+  coach_prompt_file: "system2/prompts/life_coach_v1.md"
+  review_prompt_file: "system2/prompts/life_review_v1.md"
+  review_max_reruns: 3                  # 年終 AI 評等每輪最多重跑次數

@@ -1,0 +1,16 @@
+# 模擬財務人生的行情與盲測代稱（docs/spec/architecture_life.md 第 3.1 節）。
+# 行情來自 data/history/（scripts/fetch_history.py 下載的 2022 年真實資料）。
+# 畫面、工具結果與教練提示詞只用 alias 與「第 n 個月」；真實代號、名稱與期間只在年終揭曉。
+period_label: "2022 年 1 月至 12 月"
+start_month: "2022-01"
+base_month: "2021-12"
+benchmark: "0050"
+instruments:
+  - {code: "0050",   alias: "ETF A",  kind_label: "市值型 ETF"}
+  - {code: "00878",  alias: "ETF B",  kind_label: "高股息 ETF（季配息）"}
+  - {code: "0056",   alias: "ETF C",  kind_label: "高股息 ETF（年配息）"}
+  - {code: "00679B", alias: "ETF D",  kind_label: "債券 ETF"}
+  - {code: "2330",   alias: "股票 A", kind_label: "上市個股"}
+  - {code: "2609",   alias: "股票 B", kind_label: "上市個股"}
+  - {code: "2618",   alias: "股票 C", kind_label: "上市個股"}
+  - {code: "2303",   alias: "股票 D", kind_label: "上市個股"}

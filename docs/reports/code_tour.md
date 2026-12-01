@@ -360,3 +360,22 @@ A5 的目的是確保學生遇到可疑訊息時知道可以找誰，不是評�
 **口試問題：串流時錯的數字會不會先被看到？**
 
 不會。文字累積到一整句才查核，通過才送到畫面；有一句不通過就停止串流、顯示「正在修正數字…」，最後以通過查核的全文取代（test_stream_stops_at_bad_sentence_and_rewrites）。
+
+## 模擬財務人生 L1：每月引擎與年終指標
+
+施工規格：docs/spec/architecture_life.md 第 3–7、9 節；決策 D-20 起。模擬財務人生取代練習室第 7 步，數字全部由 shared/life/ 的純函式計算（不呼叫 LLM、不連網、不讀寫資料庫）。
+
+| 檔案 | 改了什麼 | 主要函式（輸入 → 輸出） | 互動 |
+| --- | --- | --- | --- |
+| config.yaml、shared/config.py | 新增 life 區段（行情、代稱、卡片、規則、提示詞路徑） | `Config.life: LifeSettings` | |
+| rules/life_rules_2026.yaml、shared/life/rules.py | 循環利率、保費門檻、債券 ETF 稅率、恐慌與集中度門檻、偏離門檻、燈號門檻與參考等第，有版本號 | `load_rules(path) -> LifeRules` | engine、behaviors、review |
+| exercises/life/market.yaml、shared/life/market.py | 8 檔標的的代稱（ETF A–D、股票 A–D）、第 n 個月 ↔ 行情月份、盲測詞；直接讀 data/history/ 的 CSV | `load_market() -> LifeMarket`、`price(code, n)`、`change(code, n)`、`blind_terms()` | shared/sim/history.MarketData |
+| shared/life/models.py | 計畫 v1、帳面、決定、卡片效果、交易、行為、月明細 | `LifePlan`、`LifeState`、`MonthDecisions`、`CardEffect`、`MonthLog` | |
+| shared/life/engine.py | 每月 12 個步驟：收支、保費、負債（沿用 calc.debt_month）、目標儲蓄、股利、定期定額、下單（先賣後買，費用沿用 sim/costs）、額外還款、現金不足轉循環、月結 | `start_state(profile, plan_rules) -> LifeState`、`step(state, plan, decisions, effect, ctx) -> MonthResult`、`quote(...)`、`preview_orders(...)` | behaviors |
+| shared/life/behaviors.py | 預備金不足時投資、恐慌賣出、集中單一個股、動用循環、賣股還債、詐騙、偏離計畫 | `detect(before_buy, after, log, effect, outflow, ctx) -> list[BehaviorEvent]` | engine 月結時呼叫 |
+| shared/life/review.py | 六項指標各自亮燈（不用權重）、參考等第、允許的 AI 等第、資產負債表、揭曉、參考欄、給 AI 的輸入（不含原始金額） | `build_review(logs, start, end, market, rules) -> YearEndReview`、`review_input(review, raw) -> dict` | L4 的 AI 評等 |
+| tests/test_life_engine.py、tests/test_life_review.py | 小陳前兩個月與手算一致、12 個月可重現、費用與稅、股利、拒單、恐慌與集中、賣股還債、循環、卡片效果；燈號邊界、參考等第、揭曉 | | |
+
+**口試問題：玩家在大跌時看得到跌幅嗎？會不會偷看未來？**
+
+看得到「當月」的跌幅，看不到之後的。下單以第 n 個月收盤價成交，畫面先顯示當月收盤再讓玩家決定（D-24），所以玩家會在大跌月面對真實的跌幅，練習不恐慌；下個月的價格要月結後才出現。
