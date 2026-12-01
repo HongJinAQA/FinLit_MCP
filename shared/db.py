@@ -204,6 +204,31 @@ CREATE TABLE IF NOT EXISTS plan_access_log (
   created_at   TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_plan_access ON plan_access_log (profile_id, id);
+-- 模擬財務人生（docs/spec/architecture_life.md 第 10.1 節）
+CREATE TABLE IF NOT EXISTS life_runs (
+  profile_id  TEXT PRIMARY KEY,
+  plan_json   TEXT    NOT NULL,
+  start_json  TEXT    NOT NULL,
+  version     INTEGER NOT NULL,
+  started_at  TEXT    NOT NULL
+);
+CREATE TABLE IF NOT EXISTS life_months (
+  profile_id      TEXT    NOT NULL,
+  month           INTEGER NOT NULL,
+  idem_key        TEXT    NOT NULL,
+  decisions_json  TEXT    NOT NULL,
+  card_json       TEXT,
+  state_json      TEXT    NOT NULL,
+  log_json        TEXT    NOT NULL,
+  created_at      TEXT    NOT NULL,
+  PRIMARY KEY (profile_id, month)
+);
+CREATE TABLE IF NOT EXISTS life_reviews (
+  profile_id   TEXT PRIMARY KEY,
+  review_json  TEXT NOT NULL,
+  ai_json      TEXT,
+  created_at   TEXT NOT NULL
+);
 """
 
 # 舊版資料庫沒有的欄位：欄位名稱 → 型別；_connect() 發現缺少時以 ALTER TABLE 補上
@@ -1064,8 +1089,105 @@ def list_plan_access(profile_id: str, limit: int = 100) -> list[dict]:
     return result
 
 
+def create_life_run(profile_id: str, plan: dict, start: dict) -> dict:
+    """建立模擬財務人生（計畫 v1 鎖定）；已存在時回傳既有的那一列，不覆蓋。"""
+    with closing(_connect()) as conn, conn:
+        conn.execute(
+            "INSERT OR IGNORE INTO life_runs (profile_id, plan_json, start_json, version, started_at)"
+            " VALUES (?, ?, ?, 0, ?)",
+            (profile_id, _dumps(plan), _dumps(start), _now()),
+        )
+        row = conn.execute("SELECT * FROM life_runs WHERE profile_id = ?", (profile_id,)).fetchone()
+    return _life_run_row(row)
+
+
+def _life_run_row(row: sqlite3.Row) -> dict:
+    """life_runs 的一列轉成 dict（JSON 欄位已還原）。"""
+    data = dict(row)
+    data["plan"] = json.loads(data.pop("plan_json"))
+    data["start"] = json.loads(data.pop("start_json"))
+    return data
+
+
+def get_life_run(profile_id: str) -> dict | None:
+    """讀取模擬財務人生的設定；沒有時為 None。"""
+    with closing(_connect()) as conn:
+        row = conn.execute("SELECT * FROM life_runs WHERE profile_id = ?", (profile_id,)).fetchone()
+    return None if row is None else _life_run_row(row)
+
+
+def insert_life_month(profile_id: str, month: int, idem_key: str, decisions: dict, card: dict | None,
+                      state: dict, log: dict) -> tuple[dict, bool]:
+    """寫入一個月的月結（冪等）；回傳（該列, 是否為重送）。
+
+    同一個 (profile_id, month) 以相同 idem_key 重送時回傳既有的那一列；不同 idem_key 時丟出 VersionConflict。
+    """
+    with closing(_connect()) as conn, conn:
+        row = conn.execute("SELECT * FROM life_months WHERE profile_id = ? AND month = ?",
+                           (profile_id, month)).fetchone()
+        if row is not None:
+            if row["idem_key"] != idem_key:
+                raise VersionConflict(f"第 {month} 個月已經月結過")
+            return _life_month_row(row), True
+        conn.execute(
+            "INSERT INTO life_months (profile_id, month, idem_key, decisions_json, card_json, state_json, log_json,"
+            " created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (profile_id, month, idem_key, _dumps(decisions), None if card is None else _dumps(card), _dumps(state),
+             _dumps(log), _now()),
+        )
+        conn.execute("UPDATE life_runs SET version = version + 1 WHERE profile_id = ?", (profile_id,))
+        row = conn.execute("SELECT * FROM life_months WHERE profile_id = ? AND month = ?",
+                           (profile_id, month)).fetchone()
+    return _life_month_row(row), False
+
+
+def _life_month_row(row: sqlite3.Row) -> dict:
+    """life_months 的一列轉成 dict（JSON 欄位已還原）。"""
+    data = dict(row)
+    for key in ("decisions", "card", "state", "log"):
+        raw = data.pop(f"{key}_json")
+        data[key] = None if raw is None else json.loads(raw)
+    return data
+
+
+def list_life_months(profile_id: str) -> list[dict]:
+    """列出已月結的月份（依月份排序）。"""
+    with closing(_connect()) as conn:
+        rows = conn.execute("SELECT * FROM life_months WHERE profile_id = ? ORDER BY month", (profile_id,)).fetchall()
+    return [_life_month_row(row) for row in rows]
+
+
+def save_life_review(profile_id: str, review: dict, ai: dict | None = None) -> None:
+    """寫入或更新年終盤點；ai 為 None 時保留原本的 AI 評等。"""
+    with closing(_connect()) as conn, conn:
+        conn.execute(
+            "INSERT INTO life_reviews (profile_id, review_json, ai_json, created_at) VALUES (?, ?, ?, ?)"
+            " ON CONFLICT(profile_id) DO UPDATE SET review_json = excluded.review_json,"
+            " ai_json = COALESCE(excluded.ai_json, life_reviews.ai_json)",
+            (profile_id, _dumps(review), None if ai is None else _dumps(ai), _now()),
+        )
+
+
+def get_life_review(profile_id: str) -> dict | None:
+    """讀取年終盤點：{"review": ..., "ai": ...}；沒有時為 None。"""
+    with closing(_connect()) as conn:
+        row = conn.execute("SELECT * FROM life_reviews WHERE profile_id = ?", (profile_id,)).fetchone()
+    if row is None:
+        return None
+    return {"review": json.loads(row["review_json"]),
+            "ai": None if row["ai_json"] is None else json.loads(row["ai_json"]), "created_at": row["created_at"]}
+
+
+def delete_life_data(profile_id: str) -> None:
+    """刪除模擬財務人生的全部資料（重新開始模擬時使用）。"""
+    with closing(_connect()) as conn, conn:
+        for table in LIFE_TABLES:
+            conn.execute(f"DELETE FROM {table} WHERE profile_id = ?", (profile_id,))
+
+
+LIFE_TABLES = ("life_runs", "life_months", "life_reviews")
 PLAN_TABLES = ("plan_profiles", "plan_consents", "plan_sessions", "plan_scenarios", "plan_months",
-               "plan_pending_changes", "plan_access_log")
+               "plan_pending_changes", "plan_access_log", *LIFE_TABLES)
 
 
 def delete_plan_data(profile_id: str) -> None:

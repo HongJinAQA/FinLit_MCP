@@ -17,7 +17,7 @@ from shared.plan.models import ALLOCATION_LABELS, PRIORITY_LABELS, Allocation, P
 from shared.plan.personas import PlanEvent, draw_event, load_persona
 
 STEP_TITLES: dict[int, str] = {
-    1: "界定範圍", 2: "蒐集資料", 3: "財務健檢", 4: "優先順序", 5: "方案試算", 6: "我的規劃書", 7: "每月追蹤",
+    1: "界定範圍", 2: "蒐集資料", 3: "財務健檢", 4: "優先順序", 5: "方案試算", 6: "我的規劃書", 7: "模擬財務人生",
 }
 TOPIC = "cashflow_debt"
 TOPIC_LABEL = "現金流與負債管理（含緊急預備金）"
@@ -115,6 +115,36 @@ def go_to(profile_id: str, step: int) -> StepState:
         raise StepError("步驟必須介於 1 與 7")
     _require(state, step)
     state.step = step
+    return _save(profile_id, version, state)
+
+
+def life_locked(profile_id: str) -> bool:
+    """模擬財務人生已開始時，計畫 v1 鎖定（第 5、6 步不能再修改）。"""
+    return db.get_life_run(profile_id) is not None
+
+
+def _require_unlocked(profile_id: str) -> None:
+    """計畫 v1 已鎖定時丟出 StepError。"""
+    if life_locked(profile_id):
+        raise StepError("模擬財務人生已經開始，計畫已鎖定；要修改請先在第 7 步重新開始模擬")
+
+
+def complete_life(profile_id: str) -> StepState:
+    """模擬財務人生完成 12 個月：第 7 步標為完成（shared/life/service.py 呼叫）。"""
+    version, state = load_state(profile_id)
+    if 7 not in state.completed:
+        state.completed = sorted(state.completed + [7])
+    state.finished = True
+    return _save(profile_id, version, state)
+
+
+def reopen_life(profile_id: str) -> StepState:
+    """重新開始模擬：第 7 步改回未完成。"""
+    version, state = load_state(profile_id)
+    state.completed = [s for s in state.completed if s != 7]
+    state.finished = False
+    if state.step > 7:
+        state.step = 7
     return _save(profile_id, version, state)
 
 
@@ -227,6 +257,7 @@ def default_allocation(profile: PlanProfile) -> Allocation:
 
 def save_scenario(profile_id: str, label: Literal["A", "B"], allocation: Allocation) -> dict:
     """試算一個方案並保存（同一個 label 只留最新的）；回傳試算結果與 id。"""
+    _require_unlocked(profile_id)
     version, state = load_state(profile_id)
     _require(state, 5)
     profile = service.require_profile(profile_id)
@@ -259,6 +290,7 @@ def review_scenario(profile: PlanProfile, allocation: Allocation) -> dict:
 
 def choose_scenario(profile_id: str, scenario_id: int) -> tuple[StepState, dict]:
     """步驟 5：選定一個方案。回傳（狀態, 規則評分）。"""
+    _require_unlocked(profile_id)
     version, state = load_state(profile_id)
     _require(state, 5)
     scenario = next((s for s in db.list_plan_scenarios(profile_id) if s["id"] == scenario_id), None)
@@ -334,6 +366,7 @@ def rule_grade_reason(reason: str, profile: PlanProfile) -> dict:
 
 def submit_reason(profile_id: str, reason: str, grade: dict | None = None) -> StepState:
     """步驟 6：寫下理由（至少 20 字）；grade 為 LLM 評分結果，沒有時用規則評分。"""
+    _require_unlocked(profile_id)
     text = reason.strip()
     if len(text) < MIN_REASON_CHARS:
         raise StepError(f"理由至少要 {MIN_REASON_CHARS} 個字")
