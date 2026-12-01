@@ -116,6 +116,7 @@ class TurnSettings(BaseModel):
     coach_prompt_file: str = "system2/prompts/coach_v1.md"
     judge_prompt_file: str = "system2/prompts/judge_a9_v1.md"
     plan_prompt_file: str = "system2/prompts/plan_coach_v1.md"
+    life_prompt_file: str = "system2/prompts/life_coach_v1.md"   # plan 模式第 7 步（模擬財務人生）
     plan_audit_rules: list[str] = ["A1", "A2", "A3", "A5", "A6", "A10"]
     plan_max_llm_calls: int = 4
     plan_max_retries: int = 2
@@ -145,6 +146,9 @@ class TurnSettings(BaseModel):
                            ("cap_ttl_s", "plan_cap_ttl_s")):
             if key in plan:
                 values[field] = plan[key]
+        life = config_section("life")
+        if "coach_prompt_file" in life:
+            values["life_prompt_file"] = life["coach_prompt_file"]
         return cls(**values, audit=AuditParams.from_config(), guard=GuardParams.from_config(),
                    context=ContextParams.from_config())
 
@@ -393,7 +397,8 @@ def prepare_plan(run: _Run, req: TurnRequest, message: str) -> AnswerSheet:
     for tool in ctx.skipped:
         run.event("tool_call", rule=tool, passed=False, detail={"skipped": "timeout"})
     return AnswerSheet(records=ctx.records, aux_records=ctx.aux_records, notes=ctx.notes,
-                       allowed_tools=ctx.allowed_tools, hidden_order=ctx.hidden_order)
+                       allowed_tools=ctx.allowed_tools, hidden_order=ctx.hidden_order,
+                       blind_terms=ctx.blind_terms, blind_replacements=ctx.blind_replacements)
 
 
 # ---------------------------------------------------------------- DRAFT 與 AUDIT
@@ -402,7 +407,8 @@ def prepare_plan(run: _Run, req: TurnRequest, message: str) -> AnswerSheet:
 def _messages(run: _Run, sheet: AnswerSheet, flags: GuardFlags, message: str) -> list[dict]:
     """組出第一版草稿的訊息；觸發方式以額外的系統區訊息放在資料區之後。"""
     req = run.req
-    prompt_file = {"coach": run.settings.coach_prompt_file, "plan": run.settings.plan_prompt_file}.get(
+    plan_prompt = run.settings.life_prompt_file if (req.plan_step or 0) >= 7 else run.settings.plan_prompt_file
+    prompt_file = {"coach": run.settings.coach_prompt_file, "plan": plan_prompt}.get(
         req.mode, run.settings.tutor_prompt_file)
     messages = build_messages(req.mode, load_prompt(prompt_file), sheet.records, message, req.history, flags,
                               sheet.profile, run.settings.context,
@@ -529,6 +535,7 @@ def _run_turn(run: _Run, message: str) -> TurnOutcome:
         sheet = prepare_qa(run, message)
     elif req.mode == "plan":
         sheet = prepare_plan(run, req, message)
+        flags.blind_terms = sheet.blind_terms       # 第 7 步（盲測）才有
     else:
         sheet = prepare_coach(run, req)
         run.round_no = sheet.round_no

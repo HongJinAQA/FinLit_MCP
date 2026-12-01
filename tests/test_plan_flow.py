@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from shared import db
+
 from shared.config import load_config
 from shared.plan import flow, learning, service
 from shared.plan.models import Allocation
@@ -121,65 +121,6 @@ def test_reason_must_be_long_enough() -> None:
     _through_step(pid, 5)
     with pytest.raises(flow.StepError, match="20"):
         flow.submit_reason(pid, "先還債")
-
-
-def test_advance_month_is_idempotent_and_reproducible() -> None:
-    """第 7 步：同一個冪等鍵重送不會重複推進；過時的畫面會被拒絕；12 個月後結束並完成第 7 步。"""
-    pid = service.create_profile("persona", "plan_xiaochen").profile_id
-    _through_step(pid, 6)
-    preview = flow.preview_month(pid)
-    assert preview["month"] == 1
-    first = flow.advance_month(pid, 1, "k-1")
-    again = flow.advance_month(pid, 1, "k-1")
-    assert again["repeated"] is True and again["row"] == first["row"]
-    with pytest.raises(db.VersionConflict):
-        flow.advance_month(pid, 1, "k-other")
-    with pytest.raises(db.VersionConflict):
-        flow.advance_month(pid, 3, "k-3")
-    for month in range(2, 13):
-        result = flow.advance_month(pid, month, f"k-{month}")
-    state = result["state"]
-    assert state.finished and 7 in state.completed
-    assert "debt_cleared" in state.badges and "streak_3" in state.badges
-    with pytest.raises(flow.StepError, match="結束"):
-        flow.advance_month(pid, 13, "k-13")
-    events = [m["event"] for m in db.list_plan_months(pid)]
-    assert any(e is not None for e in events)
-    review = flow.month_review(pid, 2)
-    assert review is not None and "variance" in review
-
-
-def test_same_profile_gets_same_events() -> None:
-    """事件卡可以重現：同一個 profile 推進同一個月份，看到的事件相同。"""
-    pid = service.create_profile("persona", "plan_xiaochen").profile_id
-    _through_step(pid, 6)
-    assert flow.preview_month(pid)["event"] == flow.preview_month(pid)["event"]
-
-
-def test_expense_shock_reduces_cash_and_shows_in_variance() -> None:
-    """支出事件會減少現金，並出現在實際的生活支出。"""
-    pid = service.create_profile("persona", "plan_xiaochen").profile_id
-    _through_step(pid, 6)
-    month = next(m for m in range(1, 13) if (flow.draw_event(flow._persona(service.require_profile(pid)), pid, m)
-                                              or None) is not None)
-    for m in range(1, month):
-        flow.advance_month(pid, m, f"k{m}")
-    event = flow.preview_month(pid)["event"]
-    result = flow.advance_month(pid, month, f"k{month}")
-    actual = result["row"]["actual"]
-    if event["amount"] < 0:
-        assert actual["living"] == 23500 - event["amount"]
-    else:
-        assert actual["income"] >= 36000 + event["amount"]
-
-
-def test_unlock_requires_emergency_and_no_high_interest() -> None:
-    """解鎖條件：預備金 3 個月且高利負債還清。"""
-    profile = service.create_profile("persona", "plan_xiaochen")
-    status = flow.unlock_status(profile)
-    assert status["unlocked"] is False
-    assert [c["met"] for c in status["conditions"]] == [False, False]
-    assert flow.unlock_status(profile, {"emergency_months": 3.2, "high_interest_left": 0})["unlocked"] is True
 
 
 def test_learning_docs_for_steps() -> None:

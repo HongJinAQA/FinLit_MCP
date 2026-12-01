@@ -186,8 +186,29 @@ def propose_plan_update(field: str, value: float, reason: str, cap: str = "", ca
                                               "status": "pending", "note": "使用者在畫面上按「確認」後才會生效"})
 
 
+@tool_function(SOURCE)
+def get_fact_sheet(cap: str = "", caller: Caller = "agent") -> ToolResult:
+    """讀取客戶資料表：收入穩定度、負債比、資產組成、儲蓄率、預備金月數、計畫 v1 的分配比例與行為紀錄；
+    使用者同意讀取原始金額時，另外提供年薪、總資產、總負債與淨值。
+
+    Args:
+        cap: 能力憑證（由系統綁定）
+        caller: 呼叫者（由系統綁定）
+    """
+    try:
+        capability = authorize(cap, "D")
+    except CapabilityError as exc:
+        return _forbidden("get_fact_sheet", exc)
+    from shared.life import service as life
+
+    raw = has_raw(capability)
+    data = life.fact_sheet(capability.pid, raw)
+    log_access(capability, "get_fact_sheet", "R" if raw else "D", ["fact_sheet"], None, caller)
+    return ok("get_fact_sheet", SOURCE, data)
+
+
 TOOLS = [get_plan_summary, get_plan_priorities, try_allocation, validate_plan_profile, get_plan_raw,
-         propose_plan_update]
+         propose_plan_update, get_fact_sheet]
 
 
 def build_server() -> FastMCP:

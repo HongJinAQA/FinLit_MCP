@@ -254,6 +254,102 @@ def ai_review(profile_id: str) -> dict | None:
     return None if stored is None else stored["ai"]
 
 
+def _ratio(part: float, whole: float) -> float | None:
+    """比例（小數四位）；分母為 0 時為 None。"""
+    return calc.ratio(part / whole) if whole else None
+
+
+def fact_sheet(profile_id: str, raw: bool) -> dict:
+    """客戶資料表（規格第 12.2 節）：預設只有衍生數值；raw 為 True（使用者同意）時加上金額。"""
+    profile = profile_of(profile_id) if started(profile_id) else plan_service.require_profile(profile_id)
+    ctx = _context(profile)
+    state = current_state(profile_id) if started(profile_id) else engine.start_state(profile, plan_service.rules())
+    logs = history(profile_id) if started(profile_id) else []
+    last = logs[-1] if logs else None
+    market_value = last.market_value if last else 0
+    assets = state.cash + state.goal + state.other_assets + market_value
+    living = ctx.living + state.living_delta
+    min_payments = sum(d.min_payment for d in state.debts if d.balance > 0)
+    outflow = living + min_payments
+    plan = plan_of(profile_id) if started(profile_id) else None
+    total_alloc = plan.allocation.total() if plan else 0
+    data: dict = {
+        "month": state.month,
+        "income_stability": "單一固定收入" if len(profile.incomes) == 1 else "多項收入",
+        "debt_ratio": _ratio(state.debt_total, assets),
+        "has_high_interest_debt": state.high_interest_left > 0,
+        "asset_mix": {"cash": _ratio(state.cash, assets), "goal": _ratio(state.goal, assets),
+                      "investments": _ratio(market_value, assets), "other": _ratio(state.other_assets, assets)},
+        "savings_rate": last.savings_rate if last else _ratio(ctx.income - living - min_payments, ctx.income),
+        "emergency_months": last.emergency_months if last else engine.emergency_months(state.cash, outflow),
+        "debt_service_ratio": _ratio(min_payments, ctx.income),
+        "plan_allocation_share": None if plan is None else {
+            k: _ratio(v, total_alloc) for k, v in plan.allocation.model_dump().items() if v},
+        "dca_alias": None if plan is None or plan.dca_code is None else ctx.market.alias(plan.dca_code),
+        "deviated_last_month": bool(last and last.deviated),
+        "behaviors": [{"id": b.id, "month": b.month} for log in logs for b in log.behaviors],
+    }
+    if raw:
+        bonus = 0
+        if started(profile_id):
+            card, amount = card_for(profile_id, 1, profile)
+            bonus = amount if card.category == "yearend" else 0
+        data |= {"monthly_income": ctx.income, "annual_income": ctx.income * 12 + bonus, "cash": state.cash,
+                 "goal": state.goal, "market_value": market_value, "total_assets": assets,
+                 "total_debt": state.debt_total, "net_worth": assets - state.debt_total,
+                 "plan_allocation": None if plan is None else plan.allocation.model_dump()}
+    return data
+
+
+def month_view(profile_id: str, month: int | None, raw: bool) -> dict:
+    """工具用的月份資料（規格第 12.1 節 get_life_month）：卡片（不含效果）、行情漲跌、持股比例與帳面指標。
+
+    month 省略時為目前要處理的月份（還沒月結）；全部完成時為最後一個月。只用代稱，不含真實代號、名稱與年份。
+    """
+    profile = profile_of(profile_id)
+    ctx = _context(profile)
+    logs = history(profile_id)
+    current = len(logs) + 1 if len(logs) < ctx.rules.months else ctx.rules.months
+    n = current if month is None else month
+    if not 1 <= n <= min(current, ctx.rules.months):
+        raise LifeError(f"沒有第 {n} 個月的資料")
+    done = n <= len(logs)
+    state = LifeState(**_months(profile_id)[n - 1]["state"]) if done else current_state(profile_id)
+    card, amount = card_for(profile_id, n, profile)
+    view = cards.view(card, amount, ctx.market, n, hide_amount=not raw)
+    values = {h.code: h.shares * ctx.market.price(h.code, n) for h in state.holdings}
+    total = sum(values.values())
+    data: dict = {
+        "month": n, "status": "settled" if done else "deciding",
+        "card": {"title": view.title, "category": view.category_label, "text": view.text, "kind": view.kind,
+                 "options": [o["label"] for o in view.options]},
+        "market": [{"alias": ctx.market.alias(c), "kind": ctx.market.kind_label(c),
+                    "change": calc.ratio(ctx.market.change(c, n))} for c in ctx.market.codes()],
+        "holdings_share": [{"alias": ctx.market.alias(c), "share": _ratio(v, total)} for c, v in values.items()],
+        "high_interest_cleared": state.high_interest_left == 0,
+    }
+    if done:
+        log = logs[n - 1]
+        chosen = _months(profile_id)[n - 1]["card"] or {}
+        option = next((o["label"] for o in view.options if o["id"] == chosen.get("option_id")), None)
+        data |= {"chosen_option": option, "emergency_months": log.emergency_months, "savings_rate": log.savings_rate,
+                 "deviated": log.deviated, "behaviors": [b.id for b in log.behaviors]}
+        if raw:
+            data |= {"cash": log.cash_end, "debt_total": log.debt_total, "market_value": log.market_value,
+                     "net_worth": log.net_worth, "interest": log.interest, "dividends": log.dividends}
+    elif raw:
+        data |= {"cash": state.cash, "debt_total": state.debt_total}
+    return data
+
+
+def behaviors_view(profile_id: str) -> list[dict]:
+    """工具用的行為紀錄（不含金額）。"""
+    from shared.life.behaviors import BEHAVIOR_LABELS
+
+    return [{"id": b.id, "label": BEHAVIOR_LABELS.get(b.id, b.id), "month": b.month, **b.detail}
+            for log in history(profile_id) for b in log.behaviors]
+
+
 def restart(profile_id: str) -> None:
     """刪除模擬資料，可以重新開始（計畫 v1 依目前第 6 步的選擇）。"""
     db.delete_life_data(profile_id)

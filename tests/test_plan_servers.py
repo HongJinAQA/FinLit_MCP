@@ -108,28 +108,6 @@ def test_get_plan_raw_requires_purpose_and_is_logged() -> None:
     assert log["fields"] == ["expenses", "debts"]
 
 
-def test_month_review_hides_amounts_without_raw() -> None:
-    """沒有 R：月份回顧的收入、生活支出只給差異，不給金額。"""
-    pid = service.create_profile("persona", "plan_xiaochen").profile_id
-    flow.complete_scope(pid, True)
-    flow.complete_data(pid)
-    flow.submit_problem(pid, "卡債")
-    flow.submit_ranking(pid, ["high_interest_debt", "emergency_fund", "insurance", "goal_saving", "investing"])
-    sc = flow.save_scenario(pid, "A", flow.default_allocation(service.require_profile(pid)))
-    flow.choose_scenario(pid, sc["id"])
-    flow.submit_reason(pid, "先還卡債再存預備金，卡債利率太高，預備金也不夠用。")
-    assert _code(finlit_practice.get_month_review(cap=_cap(pid, ["D"]))) == "NOT_FOUND"
-    flow.advance_month(pid, 1, "k1")
-    derived = finlit_practice.get_month_review(cap=_cap(pid, ["D"])).data
-    assert set(derived["variance"]["living"]) == {"diff", "diff_rate"} and "balances" not in derived
-    raw = finlit_practice.get_month_review(cap=_cap(pid, ["D", "R"])).data
-    assert raw["variance"]["living"]["planned"] == 23500 and "balances" in raw
-    step = finlit_practice.get_plan_step(cap=_cap(pid, ["D"])).data
-    assert step["month"] == 1 and step["ranking_submitted"] is True
-    unlock = finlit_practice.check_unlock(cap=_cap(pid, ["D"])).data
-    assert all("current" not in c for c in unlock["conditions"] if c["name"] == "高利負債還清")
-
-
 def test_propose_update_needs_w_and_only_creates_pending() -> None:
     """W：只建立待確認的變更；不存在的項目為 BAD_ARGS。"""
     pid = service.create_profile("persona", "plan_xiaochen").profile_id
@@ -156,8 +134,8 @@ def test_allowlist_by_step() -> None:
     lv = ["D", "W"]
     assert "get_plan_priorities" not in plan_prepare.allowed_tools(4, False, lv)
     assert "get_plan_priorities" in plan_prepare.allowed_tools(4, True, lv)
-    assert "get_month_review" not in plan_prepare.allowed_tools(6, True, lv)
-    assert "get_month_review" in plan_prepare.allowed_tools(7, True, lv)
+    assert "get_life_month" not in plan_prepare.allowed_tools(6, True, lv)
+    assert "get_life_month" in plan_prepare.allowed_tools(7, True, lv)
     assert "plan_cashflow" not in plan_prepare.allowed_tools(2, False, lv)
 
 

@@ -76,5 +76,5 @@ def detect(before_buy: LifeState, after: LifeState, log: MonthLog, effect: CardE
 
     if log.deviated:
         events.append(BehaviorEvent(id="deviation", month=n,
-                                    detail={"planned_total_vs_used": "over_plan" if effect.over_plan else "allocation"}))
+                                    detail={"reason": "卡片的選擇超出計畫" if effect.over_plan else "調整了本月分配"}))
     return events

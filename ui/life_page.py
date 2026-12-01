@@ -92,12 +92,18 @@ def _card(preview: life.MonthPreview) -> str | None:
     with st.container(border=True):
         st.markdown(f"**🃏 {card.title}**　`{card.category_label}`")
         st.markdown(card.text)
+        picked_id = None
         if card.kind == "decision":
             labels = [o["label"] for o in card.options]
             picked = st.radio("你的選擇", labels, index=None, key=f"life_card_{preview.month}")
-            return None if picked is None else card.options[labels.index(picked)]["id"]
-        st.caption("這是事件卡，月結時自動生效。")
-    return None
+            picked_id = None if picked is None else card.options[labels.index(picked)]["id"]
+            if picked is not None and st.button("請教練看看我的選擇", key=f"life_ask_{preview.month}"):
+                from ui.plan_page import ask_coach
+
+                ask_coach("step_feedback", f"第 {preview.month} 個月的卡片「{card.title}」，我選了：{picked}")
+        else:
+            st.caption("這是事件卡，月結時自動生效。")
+    return picked_id
 
 
 def _allocation(preview: life.MonthPreview) -> Allocation | None:
