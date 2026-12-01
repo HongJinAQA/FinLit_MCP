@@ -1,0 +1,77 @@
+"""模擬財務人生的連線測試（@pytest.mark.live：呼叫 Cloudflare，消耗免費額度）。
+
+執行：.venv\\Scripts\\python.exe -m pytest -m live tests/test_life_live.py -s
+暫存資料庫；知識庫與金鑰沿用正式設定。驗收（docs/spec/architecture_life.md 第 0.2 節 L5）：
+真的模型跑一個月的教練回覆與年終評等，都沒有錯誤、沒有盲測詞。
+"""
+
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+
+from shared.config import load_config
+from shared.life import service as life
+from shared.life.models import CardChoice, MonthDecisions
+from shared.plan import service
+from system2 import plan_answer
+from system2.mcp_client import InProcessCaller
+from tests.fakes import write_config
+from tests.plan_helpers import ready_for_life
+
+pytestmark = pytest.mark.live
+
+
+@pytest.fixture(autouse=True)
+def live_config(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
+    """暫存資料庫、inprocess transport；模型與金鑰沿用正式設定。"""
+    path = write_config(tmp_path / "config.yaml", {"paths": {"db": str(tmp_path / "live.db")},
+                                                    "mcp": {"transport": "inprocess"}})
+    monkeypatch.setenv("FINLIT_CONFIG_PATH", str(path))
+    load_config.cache_clear()
+    service.clear_cache()
+    plan_answer.reset_guards()
+    yield
+    load_config.cache_clear()
+
+
+def _blind_leaks(text: str) -> list[str]:
+    """文字中出現的盲測詞。"""
+    terms, _ = life.load_market().blind_terms()
+    return [t for t in terms if t in text]
+
+
+def _settle(pid: str, month: int) -> None:
+    """月結一個月（決策卡選第一個選項）。"""
+    preview = life.preview(pid)
+    option = preview.card.options[0]["id"] if preview.card.kind == "decision" else None
+    life.advance(pid, month, f"live-{month}",
+                 MonthDecisions(card=CardChoice(card_id=preview.card.id, option_id=option)))
+
+
+def test_live_month_coach_reply() -> None:
+    """真的模型：第 3 個月（熱門股卡）的教練回覆通過查核或降級，沒有錯誤、沒有盲測詞。"""
+    pid = ready_for_life()
+    life.start(pid, "0050")
+    for month in (1, 2):
+        _settle(pid, month)
+    reply = plan_answer.plan_reply(pid, "live", 7, "chat", "同事推薦的那檔股票我要不要跟著買？", [],
+                                   caller=InProcessCaller())
+    print("\n--- 第 3 個月 ---\n", reply.text, "\n", reply.audit, reply.latency_ms)
+    assert reply.error is None and reply.audit is not None
+    assert not _blind_leaks(reply.text)
+
+
+def test_live_year_end_review() -> None:
+    """真的模型：完成 12 個月後的年終評等通過程式檢查（或降級成模板），等第在允許範圍內、沒有盲測詞。"""
+    pid = ready_for_life()
+    life.start(pid, "0050")
+    for month in range(1, 13):
+        _settle(pid, month)
+    review = plan_answer.life_review(pid)
+    print("\n--- 年終評等 ---\n", review)
+    assert review is not None
+    assert review["grade"] in life.year_end(pid).allowed_grades
+    text = " ".join([review["reason"], review["next_round"], *[i["text"] for i in review["strengths"]],
+                     *[i["text"] for i in review["suggestions"]]])
+    assert not _blind_leaks(text)

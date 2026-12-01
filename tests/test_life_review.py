@@ -170,6 +170,7 @@ def test_ai_review_check_accepts_grounded_review() -> None:
     ({"strengths": GOOD["strengths"][:2]}, "strengths 要剛好"),
     ({"suggestions": [{"basis": "nope", "text": "x"}] + GOOD["suggestions"][1:]}, "basis 不存在"),
     ({"reason": "儲蓄紀律不錯。"}, "reason 要提到：流動性"),
+    ({"strengths": [{"basis": "liquidity", "text": "預備金還可以。"}] + GOOD["strengths"][1:]}, "紅燈指標為依據"),
     ({"next_round": "下一輪把儲蓄率提高到 45%。"}, "數字 45%"),
     ({"next_round": "建議買進股票 A。"}, "不得推薦"),
     ({"next_round": "2022 年的陽明跌很多。"}, "真實代號"),
@@ -198,3 +199,4 @@ def test_ai_review_falls_back_to_template() -> None:
     assert "流動性" in result.reason and result.failed_checks
     keys = {i["key"] for i in INPUT["indicators"]} | {b["id"] for b in INPUT["behaviors"]}
     assert all(i.basis in keys for i in result.strengths + result.suggestions)
+    assert not [i for i in result.strengths if i.basis == "liquidity"]          # 紅燈不能當成做得好的地方
