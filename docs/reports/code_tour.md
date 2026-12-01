@@ -416,3 +416,21 @@ A5 的目的是確保學生遇到可疑訊息時知道可以找誰，不是評�
 **口試問題：AI 在盲測中會不會說出真實的股票？**
 
 三層防護：工具結果本身只用代稱；提示詞第 7 條要求只用代稱與「第 n 個月」；萬一模型自己猜出真實名稱或年份，輸出 Guardrail G-O4 會換成代稱與「某一年」，串流時則是每一句送出前先遮。測試用「長榮航」「2022 年」驗證三種路徑。
+
+## 模擬財務人生 L4：年終 AI 評等與行為建議
+
+施工規格：docs/spec/architecture_life.md 第 9.4、14、15.2 節；決策 D-30、D-31。
+
+| 檔案 | 改了什麼 | 主要函式（輸入 → 輸出） | 互動 |
+| --- | --- | --- | --- |
+| system2/agents/life_reviewer.py | 年終評審：LLM 輸出 JSON → 程式檢查（等第範圍、依據存在、理由提到紅燈或黃燈、數字來自資料、沒有越權與盲測詞）→ 不通過回饋重寫 1 次 → 仍不通過用模板 | `review(inp, llm, blind_terms) -> (AIReview, usage)`、`check(review, inp, terms) -> list[str]`、`template(inp) -> AIReview` | |
+| system2/prompts/life_review_v1.md | 照規格第 15.2 節原文建立 | | |
+| shared/life/review.py | 燈號門檻的文字（給 AI 引用） | `thresholds(rules) -> dict` | |
+| system2/plan_answer.py、shared/entry.py | 年終評等的入口：第一次產生並保存、重新整理不重跑、重跑有上限、斷路器 | `life_review(pid, rerun) -> dict` | 畫面只呼叫 entry |
+| shared/life/service.py | 保存 AI 評等 | `save_ai_review(pid, ai)` | db.save_life_review |
+| ui/life_page.py | 年終頁顯示 AI 評等、做得好的地方、行為建議、下一輪建議；模板時標示；「重新評等」 | | |
+| tests/test_life_review.py、tests/test_life_coach.py、tests/test_life_app.py | 每一項檢查的通過與擋下、重寫後通過、降級成模板、保存與重跑上限、輸入沒有盲測詞 | | |
+
+**口試問題：AI 給的評等可信嗎？會不會每次都不一樣？**
+
+評等不是 AI 自由發揮：程式先依燈號算出參考等第，AI 只能給參考等第或相鄰一級，而且理由必須提到所有紅燈指標、每一項建議都要對應到某個指標或行為紀錄、數字都要能在資料中找到。任何一項不符合就重寫，再不行就改用模板。所以結果可以重現，也看得到依據。

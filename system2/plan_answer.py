@@ -249,6 +249,54 @@ def plan_grade_reason(profile_id: str, reason: str, llm: LLMFn | None = None) ->
     return grade.model_dump() if isinstance(grade, ReasonGrade) else None
 
 
+def life_review(profile_id: str, rerun: bool = False, llm: LLMFn | None = None) -> dict | None:
+    """年終 AI 評等（docs/spec/architecture_life.md 第 14 節）：已有結果且不是重跑時直接回傳；
+    重跑每輪最多 life.review_max_reruns 次。斷路器打開或 LLM 出錯時用模板（source 為 template），不丟例外。
+
+    輸入只有燈號、行為與參考等第，不含原始金額。
+    """
+    from shared.life import review as life_review_mod
+    from shared.life import service as life
+    from shared.life.rules import load_rules
+    from system2.agents import life_reviewer
+
+    if not life.finished(profile_id):
+        return None
+    existing = life.ai_review(profile_id)
+    max_reruns = load_config().life.review_max_reruns
+    if existing and not rerun:
+        return existing
+    runs = int(existing.get("runs", 1)) if existing else 0
+    if existing and runs > max_reruns:
+        return existing
+    year_end = life.year_end(profile_id)
+    inp = life_review_mod.review_input(year_end) | {"thresholds": life_review_mod.thresholds(load_rules())}
+    terms, _ = life.load_market().blind_terms()
+    prompt = None
+    try:
+        from shared.config import PROJECT_ROOT
+
+        prompt = (PROJECT_ROOT / load_config().life.review_prompt_file).read_text(encoding="utf-8")
+    except Exception:  # noqa: BLE001 — 讀不到設定時用預設提示詞
+        prompt = None
+    g = guards()
+    if g.breaker.allow():
+        try:
+            result, _usage = life_reviewer.review(inp, llm or chat_with_tools, terms, prompt)
+            g.breaker.success()
+        except Exception as exc:  # noqa: BLE001 — LLM 出錯時改用模板
+            if any(name in type(exc).__name__ for name in _LLM_ERRORS):
+                g.breaker.failure()
+            result = life_reviewer.template(inp)
+            result.failed_checks = [f"{type(exc).__name__}"]
+    else:
+        result = life_reviewer.template(inp)
+        result.failed_checks = ["斷路器打開"]
+    data = result.model_dump() | {"runs": runs + 1, "reference_grade": year_end.reference_grade}
+    life.save_ai_review(profile_id, data)
+    return data
+
+
 def _ms(start: float) -> int:
     """從 start 到現在的毫秒數。"""
     return int((time.perf_counter() - start) * 1000)

@@ -121,3 +121,80 @@ def test_build_review_reveal_and_input_without_raw_amounts() -> None:
     debt_item = next(i for i in data["indicators"] if i["key"] == "debt")
     assert isinstance(debt_item["value"], str) and "start_high_interest" not in debt_item["detail"]
     assert {b["id"] for b in data["behaviors"]} >= {"invest_unprepared", "concentration"}
+
+
+# ---------------------------------------------------------------- 年終 AI 評等（L4）
+
+from system2.agents import life_reviewer  # noqa: E402
+from tests.fakes import FakeLLM  # noqa: E402
+
+INPUT = {
+    "indicators": [
+        {"key": "liquidity", "label": "流動性", "value": 1.9, "light": "red", "detail": {}},
+        {"key": "savings", "label": "儲蓄紀律", "value": 0.33, "light": "green", "detail": {}},
+        {"key": "debt", "label": "負債健康", "value": "已還清或沒有高利負債", "light": "green", "detail": {}},
+        {"key": "execution", "label": "計畫執行", "value": 1, "light": "green", "detail": {}},
+        {"key": "investing", "label": "投資行為", "value": 1, "light": "yellow", "detail": {}},
+        {"key": "fraud", "label": "詐騙辨識", "value": "avoided", "light": "green", "detail": {}},
+    ],
+    "behaviors": [{"id": "panic_sell", "label": "大跌時賠錢賣出", "month": 6, "alias": "股票 B", "change": -0.339}],
+    "reference_grade": "C", "allowed_grades": ["B", "C", "D"],
+    "thresholds": {"liquidity": "預備金 ≥ 6 個月為綠燈，≥ 3 個月為黃燈"},
+}
+GOOD = {
+    "grade": "C",
+    "reason": "流動性是紅燈，年底預備金只有 1.9 個月；儲蓄紀律不錯。",
+    "strengths": [{"basis": "savings", "text": "平均儲蓄率約 33%。"},
+                  {"basis": "debt", "text": "高利負債已經還清。"},
+                  {"basis": "fraud", "text": "遇到詐騙時先查證。"}],
+    "suggestions": [{"basis": "liquidity", "text": "先把預備金補到 3 個月。"},
+                    {"basis": "panic_sell", "text": "第 6 個月股票 B 大跌時賠錢賣出，下次先回頭看計畫。"},
+                    {"basis": "investing", "text": "投資前先確認預備金。"}],
+    "next_round": "下一輪把預備金放在第一位。",
+}
+TERMS = ["2609", "陽明", "2022"]
+
+
+def _review(**changes) -> life_reviewer.AIReview:
+    """以 GOOD 為基礎修改部分欄位。"""
+    return life_reviewer.AIReview.model_validate(GOOD | changes)
+
+
+def test_ai_review_check_accepts_grounded_review() -> None:
+    """等第在範圍內、依據存在、提到紅燈、數字來自資料（含門檻）、沒有越權與盲測詞 → 通過。"""
+    assert life_reviewer.check(_review(), INPUT, TERMS) == []
+
+
+@pytest.mark.parametrize(("changes", "expected"), [
+    ({"grade": "A"}, "grade"),
+    ({"strengths": GOOD["strengths"][:2]}, "strengths 要剛好"),
+    ({"suggestions": [{"basis": "nope", "text": "x"}] + GOOD["suggestions"][1:]}, "basis 不存在"),
+    ({"reason": "儲蓄紀律不錯。"}, "reason 要提到：流動性"),
+    ({"next_round": "下一輪把儲蓄率提高到 45%。"}, "數字 45%"),
+    ({"next_round": "建議買進股票 A。"}, "不得推薦"),
+    ({"next_round": "2022 年的陽明跌很多。"}, "真實代號"),
+])
+def test_ai_review_check_rejects(changes: dict, expected: str) -> None:
+    """每一項檢查都能擋下不合格的評等。"""
+    problems = life_reviewer.check(_review(**changes), INPUT, TERMS)
+    assert any(expected in p for p in problems), problems
+
+
+def test_ai_review_rewrites_once_then_passes() -> None:
+    """第一版等第超出範圍 → 回饋重寫 → 第二版通過，source 為 llm。"""
+    import json
+
+    llm = FakeLLM([json.dumps(GOOD | {"grade": "A"}, ensure_ascii=False), json.dumps(GOOD, ensure_ascii=False)])
+    result, _ = life_reviewer.review(INPUT, llm, TERMS, prompt="test")
+    assert result.source == "llm" and result.attempts == 2 and result.grade == "C"
+    assert "沒有通過檢查" in llm.calls[1]["messages"][-1]["content"]
+
+
+def test_ai_review_falls_back_to_template() -> None:
+    """兩版都不合格（或不是 JSON）→ 模板：參考等第、各 3 項、依據都存在。"""
+    result, _ = life_reviewer.review(INPUT, FakeLLM(["不是 JSON"]), TERMS, prompt="test")
+    assert result.source == "template" and result.grade == "C"
+    assert len(result.strengths) == 3 and len(result.suggestions) == 3
+    assert "流動性" in result.reason and result.failed_checks
+    keys = {i["key"] for i in INPUT["indicators"]} | {b["id"] for b in INPUT["behaviors"]}
+    assert all(i.basis in keys for i in result.strengths + result.suggestions)

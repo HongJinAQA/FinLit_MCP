@@ -83,6 +83,13 @@ def plan_grade_reason(profile_id: str, reason: str) -> dict | None:
     return s2_grade(profile_id, reason)
 
 
+def life_review(profile_id: str, rerun: bool = False) -> dict | None:
+    """模擬財務人生的年終 AI 評等（只有 System 2）；已有結果時直接回傳，rerun 為 True 時重新評等。"""
+    from system2.plan_answer import life_review as s2_life_review
+
+    return s2_life_review(profile_id, rerun)
+
+
 def plan_reply_stream(profile_id: str, session_id: str, step: int, trigger: str, message: str,
                       history: list[Turn]):
     """理財規劃教練的逐句查核串流；回傳 system2.plan_stream.PlanStreamEvent 的迭代器，最後一個事件為 done。"""

@@ -30,8 +30,19 @@ def temp_db(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
     plan_service.clear_cache()
     monkeypatch.setattr(entry, "plan_prefetch_opening", lambda *a, **k: None)
     monkeypatch.setattr(entry, "plan_cached_opening", lambda *a, **k: None)
+    monkeypatch.setattr(entry, "life_review", _template_review)
     yield
     load_config.cache_clear()
+
+
+def _template_review(pid: str, rerun: bool = False) -> dict:
+    """假的年終 AI 評等：直接用模板（不呼叫 LLM），並保存。"""
+    from shared.life import review
+    from system2.agents import life_reviewer
+
+    data = life_reviewer.template(review.review_input(life.year_end(pid))).model_dump() | {"runs": 1}
+    life.save_ai_review(pid, data)
+    return data
 
 
 def _app(pid: str) -> AppTest:
@@ -85,6 +96,7 @@ def test_persona_plays_twelve_months_on_screen(persona: str) -> None:
     assert any("年終資產盤點" in s.value for s in app.subheader)
     text = _page_text(app)
     assert "參考等第" in text and "2022 年 1 月至 12 月" in text
+    assert "AI 評等" in text and "行為建議" in text
 
 
 def test_start_page_requires_chosen_plan_and_shows_dca_choice() -> None:
