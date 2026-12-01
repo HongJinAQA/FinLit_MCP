@@ -5,8 +5,11 @@
 2. docs/spec/architecture_s1.md（System 1 與共用元件）
 3. docs/spec/architecture_s2.md（System 2：知識問答與投資練習教練）
 4. docs/spec/architecture_plan.md（理財規劃練習室，System 2 的 plan 模式；與前三份重疊的部分以前三份為準）
+5. docs/spec/architecture_life.md（模擬財務人生，System 2 改版 L0 建立；改版範圍內以它與 docs/design/s2_revamp_plan.md 為準）
 
-docs/design/product_design_proposal.md 是理財規劃練習室的產品設計，docs/design/s2_decisions.md 是 s2-mvp 開發中自行做的決定。開始任何階段或里程碑前，先讀相關章節；規格沒寫到的地方先問，不要自行假設（s2-mvp 的例外見「s2-mvp 連續開發」）。
+docs/design/s2_revamp_plan.md 是 System 2 改版計畫（理財規劃練習室 × 模擬財務人生），docs/design/product_design_proposal.md 是理財規劃練習室的產品設計，docs/design/s2_decisions.md 是開發中自行做的決定。開始任何階段或里程碑前，先讀相關章節；規格沒寫到的地方先問，不要自行假設（改版的例外見「S2 改版連續開發」）。
+
+System 1 已凍結（使用者於 2026-12-01 決定只開發 System 2）：S1 的程式與測試保留，維持可執行，但不再新增功能；第 6、15 條只在修改 S1 時適用。
 
 ## 環境
 - 專案使用根目錄的 .venv 虛擬環境（Python 3.11 以上）。若 .venv 不存在，停下來請使用者先完成 M0，不要自行建立。
@@ -35,22 +38,30 @@ docs/design/product_design_proposal.md 是理財規劃練習室的產品設計�
 15. 指南的第一部分（檢查）是唯讀的：除了建立 docs/reports/s1_audit_report.md，不得修改任何檔案，也不得 commit。
 16. MCP 一律使用 2026-07-28 修訂版（無狀態），依架構書 v3 第 2 節：建立 Client 時都傳入 `mode=MCP_PROTOCOL`（system2/mcp_client.py 的常數），不得使用 `"auto"` 或 `"legacy"`；Server 不得保存跨請求的狀態；不得使用 `ping`、logging capability 等 2026-07-28 已移除或棄用的功能。測試中直接建立的 `fastmcp.Client` 也一樣。
 
-## s2-mvp 連續開發（使用者於 2026-11-30 授權）
-適用於 s2-mvp 分支上的理財規劃練習室 P0 至 P6（docs/spec/architecture_plan.md），其他分支與里程碑仍依上方規則。
-1. 開發規則第 1 條的例外：P1 至 P6 每個階段驗收通過並 commit 後，直接進入下一個階段，不停下來。
-2. 規格沒寫到的地方自行決定，寫進 docs/design/s2_decisions.md；只有牽涉費用、隱私或法規時才停下來詢問。
-3. Git 規則第 2、6 條的例外：所有階段都在 s2-mvp 分支，每個階段一個或多個 commit，可以直接 push 到 s2-mvp；完成後開一個 PR 給組員審查。仍不得 push 到 main、不得 force push。
+## S2 改版連續開發（使用者於 2026-12-01 授權）
+適用於模擬財務人生的里程碑 L0 至 L5（docs/design/s2_revamp_plan.md 第 10 節；L0 為施工規格 docs/spec/architecture_life.md）。
+| 代號 | 內容 | 分支 |
+| --- | --- | --- |
+| L0 | 施工規格：資料結構、燈號門檻、卡片格式、MCP 工具、提示詞原文 | life-l0-spec |
+| L1 | shared/life/ 引擎整合、匯入 2022 年行情 | life-l1-engine |
+| L2 | 卡片、行為紀錄、模擬財務人生畫面 | life-l2-cards-ui |
+| L3 | 客戶資料表、MCP 工具、教練角色、盲測查核 | life-l3-coach |
+| L4 | 年終燈號、參考等第、AI 評等與行為建議 | life-l4-review |
+| L5 | 單元測試、連線測試、試玩準備 | life-l5-polish |
+1. 開發規則第 1 條的例外：每個里程碑驗收通過、合併到 main 後，直接進入下一個，不停下來。
+2. 規格沒寫到的地方自行決定，寫進 docs/design/s2_decisions.md（接續編號）；只有牽涉費用、隱私或法規時才停下來詢問。
+3. 提示詞檔（開發規則第 12 條）的原文寫在 L0 的施工規格中，之後照規格原文建立。
 4. 允許執行 @pytest.mark.live 的連線測試（消耗 Cloudflare 免費額度）。
 5. 同一個驗收項目修正 3 次仍不通過時，停下來回報，不得跳過。
-6. Commit 訊息的里程碑代號為 [P0] 至 [P6]，例如 feat(plan): [P1] add cash-flow calculator。
+6. Commit 訊息的里程碑代號為 [L0] 至 [L5]，例如 feat(life): [L1] add monthly life engine。
 
 ## Git 與 GitHub
 1. 遠端儲存庫在 GitHub（私有）；main 分支必須隨時可以執行。
-2. 每個階段或里程碑開一個分支：m4c-audit-fix、m5-eval、m6-market、m7-history、m8-engine、m9-practice、m10-coach、m11-eval-coach；System 2 依架構書 v3 第 9 節：s2-2-servers-a、s2-3-servers-b、s2-4-coordinator、s2-5-audit、s2-6-verify、s2-7-compare。開始前先執行 git switch main 與 git pull，再用 git switch -c 建立分支。
+2. 每個里程碑開一個短分支（名稱見「S2 改版連續開發」；臨時修正用 fix-簡述）。開始前先執行 git switch main 與 git pull，再用 git switch -c 建立分支；合併後刪除該分支（本機與遠端）。
 3. 驗收指令全部通過後才 commit；一個 commit 只做一件事，一個里程碑可以有多個 commit。
 4. Commit 訊息格式：類型(範圍): [里程碑] 英文摘要。類型用 feat、fix、test、docs、chore，例如：feat(sim): [M8] add stock split handling；修正檢查項目用 fix(db): [A-L1] summary。
 5. commit 前先執行 git status 與 git diff --staged 檢查；不得提交 .env、.venv/、data/chroma/、data/finlit.db、__pycache__/。這些必須列在 .gitignore。
-6. commit 後詢問使用者是否 push 分支；不得直接 push 到 main。合併到 main 由使用者在 GitHub 開 Pull Request，經另一位組員看過後合併。
+6. 分支可以直接 push。里程碑驗收通過後由 Claude 自行合併到 main，不需要組員審查（使用者於 2026-12-01 授權）：有 gh CLI 時開 Pull Request 並以 merge commit 合併；沒有時在本機執行 git switch main、git pull、git merge --no-ff 分支名，跑完全部單元測試通過後再 push main。不得直接在 main 上 commit。
 7. 不得使用 git push --force、git reset --hard，也不得改寫已經 push 的紀錄。
 8. 若發現金鑰已經進入 commit，立刻停止並告知使用者；金鑰需要到 Cloudflare 撤銷重發，只刪檔案不夠。
 
@@ -61,5 +72,6 @@ docs/design/product_design_proposal.md 是理財規劃練習室的產品設計�
 - 驗收指令與實際輸出
 - 所在分支與 commit 訊息
 - 程式導覽（指南第 7 節），並累積寫入 docs/reports/code_tour.md
+- 連續開發時，每個里程碑完成後在對話中簡短回報，全部完成後再給一份總報告（docs/reports/）
 
-完成的定義：本次階段或里程碑的所有驗收指令都執行通過，且已 commit（第一部分檢查除外，它只產出報告、不 commit）。
+完成的定義：本次階段或里程碑的所有驗收指令都執行通過，且已 commit 並合併到 main（第一部分檢查除外，它只產出報告、不 commit）。
