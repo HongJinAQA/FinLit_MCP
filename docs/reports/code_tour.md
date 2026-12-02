@@ -464,3 +464,21 @@ A5 的目的是確保學生遇到可疑訊息時知道可以找誰，不是評�
 **口試問題：把「排序」從評分改成使用者自己決定，不就沒有教育意義了嗎？**
 
 教育意義從「猜對答案」移到「看見後果」：使用者依自己的排序設計 2–3 個方案，系統用同一組指標（預備金何時到 3 個月、目標何時達成、利息、突發支出後還撐得住幾個月）呈現每個方案的後果，不標好壞。原本的建議順序（priority_check）仍保留在研究紀錄，用來比較「使用者自覺的問題」和「指標顯示的問題」。
+
+## 規劃流程修訂 F2：第 2 步對話式蒐集
+
+施工規格：docs/spec/architecture_flow.md 第 7、14.1 節；決策 D-41～D-45、D-51。
+
+| 檔案 | 改了什麼 | 主要函式（輸入 → 輸出） | 互動 |
+| --- | --- | --- | --- |
+| system2/prompts/plan_intake_v1.md | 照規格第 14.1 節原文建立 | | |
+| shared/plan/intake.py（新） | 程式端：口語數字（3萬6、一年）、數字驗證（只收使用者說過的數字）、草稿合併（同名項目分次補齊）、套上草稿的檔案、缺漏與模板追問、不含金額的已蒐集摘要 | `verify_numbers(updates, texts) -> (accepted, rejected)`、`merge(draft, accepted)`、`effective(profile, draft)`、`template_question`、`collected_summary` | 不呼叫 LLM |
+| system2/agents/intake.py（新） | 資料蒐集員：一輪一次 LLM，輸出 updates 與 reply；reply 檢查建議用語、捏造數字、依序列出五件事、長度 | `run(...) -> IntakeDraft`、`check_reply`、`lists_order` | |
+| shared/lexicon.py | 規劃建議用語（「你應該先存預備金」「建議先還卡債」） | `find_plan_advice(text)` | 報告（F3）也會用 |
+| system2/plan_answer.py、shared/entry.py | 入口：速率限制、斷路器、個資遮蔽 → 抽取 → 驗證 → 草稿 → 追問（模板退回）→ 詐騙附 165 → 寫 turns（trigger intake） | `plan_intake(pid, session_id, message, history) -> IntakeReply` | 畫面只呼叫 entry |
+| ui/plan_page.py | 第 2 步右側改為資料蒐集員的對話與固定提醒；左側確認表顯示草稿（尚未確認），按「確認寫入」才存檔 | `intake_panel`、`confirmation_form(..., suffix)` | |
+| tests/test_plan_intake.py（新） | 抽取進草稿、捏造數字被丟棄、分次補齊、模板退回、斷路器、個資遮蔽與紀錄、畫面流程 | | |
+
+**口試問題：讓 AI 從聊天中抓數字，不怕它聽錯或自己算錯嗎？**
+
+AI 只負責「聽」：它抽出的每個數字都要能在使用者自己的話裡找到（3萬6、一年這類口語由程式先換算），找不到就整項丟棄並告訴使用者；年薪換月薪這類換算不讓 AI 做。抽出的內容先放在草稿，使用者在確認表看過、按「確認寫入」才算數。

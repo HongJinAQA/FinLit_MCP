@@ -5,6 +5,7 @@
 - 匿名 profile_id 放在網址的 ?pid=（決策 D-03）。
 """
 
+import hashlib
 import json
 import uuid
 
@@ -12,7 +13,7 @@ import pandas as pd
 import streamlit as st
 
 from shared.db import VersionConflict
-from shared.plan import calc, flow, learning, service
+from shared.plan import calc, flow, intake, learning, service
 from shared.plan.models import (
     ALLOCATION_LABELS,
     PRIORITY_LABELS,
@@ -213,8 +214,11 @@ def _ranking_inputs(current: list[str], key: str) -> list[str] | None:
     return [keys[labels.index(label)] for label in picked]
 
 
-def confirmation_form(pid: str, profile: PlanProfile, draft_note: str | None = None) -> None:
-    """資料確認表：量化資料、目標、優先順序與擔心的事；按「確認寫入」才存檔。"""
+def confirmation_form(pid: str, profile: PlanProfile, draft_note: str | None = None, suffix: str = "") -> None:
+    """資料確認表：量化資料、目標、優先順序與擔心的事；按「確認寫入」才存檔。
+
+    profile 是套上草稿後的檔案；suffix 隨草稿改變，讓表格重新載入資料蒐集員整理的新內容。
+    """
     cc = st.column_config
     if draft_note:
         st.info(draft_note)
@@ -222,22 +226,22 @@ def confirmation_form(pid: str, profile: PlanProfile, draft_note: str | None = N
         st.markdown("**每月收入**")
         incomes = _editor([i.model_dump() for i in profile.incomes],
                           {"name": cc.TextColumn("項目", required=True), "monthly": cc.NumberColumn("每月金額", min_value=0, step=1000)},
-                          "plan_s2_income")
+                          f"plan_s2_income{suffix}")
         st.markdown("**每月生活支出**（不含負債的每月還款）")
         expenses = _editor([e.model_dump() for e in profile.expenses],
                            {"name": cc.TextColumn("項目", required=True), "monthly": cc.NumberColumn("每月金額", min_value=0, step=500),
-                            "essential": cc.CheckboxColumn("必要支出", default=True)}, "plan_s2_expense")
+                            "essential": cc.CheckboxColumn("必要支出", default=True)}, f"plan_s2_expense{suffix}")
         st.markdown("**資產**")
         assets = _editor([a.model_dump() for a in profile.assets],
                          {"name": cc.TextColumn("項目", required=True), "value": cc.NumberColumn("金額", min_value=0, step=1000),
-                          "liquid": cc.CheckboxColumn("隨時可動用", default=True)}, "plan_s2_asset")
+                          "liquid": cc.CheckboxColumn("隨時可動用", default=True)}, f"plan_s2_asset{suffix}")
         st.markdown("**負債**")
         debts = _editor([{**d.model_dump(), "annual_rate": round(d.annual_rate * 100, 4)} for d in profile.debts],
                         {"name": cc.TextColumn("項目", required=True), "balance": cc.NumberColumn("餘額", min_value=0, step=1000),
                          "annual_rate": cc.NumberColumn("年利率（%）", min_value=0.0, max_value=100.0, step=0.1),
                          "min_payment": cc.NumberColumn("每月還款", min_value=0, step=500),
-                         "kind": cc.SelectboxColumn("種類", options=DEBT_KINDS, default="other")}, "plan_s2_debt")
-        no_debt = st.checkbox("我沒有任何負債", value=profile.no_debt_confirmed)
+                         "kind": cc.SelectboxColumn("種類", options=DEBT_KINDS, default="other")}, f"plan_s2_debt{suffix}")
+        no_debt = st.checkbox("我沒有任何負債", value=profile.no_debt_confirmed, key=f"plan_s2_nodebt{suffix}")
         st.markdown("**基本保障**")
         cols = st.columns(3)
         choice = {"有": True, "沒有": False}
@@ -247,16 +251,17 @@ def confirmation_form(pid: str, profile: PlanProfile, draft_note: str | None = N
             options = ["請選擇", "有", "沒有"]
             index = 0 if current is None else (1 if current else 2)
             with col:
-                picked = st.selectbox(label, options, index=index, key=f"plan_s2_ins_{key}")
+                picked = st.selectbox(label, options, index=index, key=f"plan_s2_ins_{key}{suffix}")
             answers[key] = choice.get(picked)
-        dependents = st.number_input("需要扶養的人數", min_value=0, max_value=20, value=profile.dependents)
+        dependents = st.number_input("需要扶養的人數", min_value=0, max_value=20, value=profile.dependents,
+                                     key=f"plan_s2_dependents{suffix}")
         st.markdown("**你的目標**（最多 3 個：想存多少錢、希望幾個月內達成）")
         goals = _editor([g.model_dump() for g in profile.goals],
                         {"name": cc.TextColumn("目標", required=True), "amount": cc.NumberColumn("金額", min_value=1, step=1000),
-                         "months": cc.NumberColumn("幾個月內", min_value=1, max_value=120, step=1)}, "plan_s2_goals")
+                         "months": cc.NumberColumn("幾個月內", min_value=1, max_value=120, step=1)}, f"plan_s2_goals{suffix}")
         st.markdown("**這五件事，你會怎麼排？**（1 最先處理；沒有標準答案，依你自己的想法）")
-        ranking = _ranking_inputs(profile.priority_ranking, "plan_s2_rank")
-        worries = st.text_area("你最擔心的事是什麼？", value=profile.worries, max_chars=300, key="plan_s2_worries")
+        ranking = _ranking_inputs(profile.priority_ranking, f"plan_s2_rank{suffix}")
+        worries = st.text_area("你最擔心的事是什麼？", value=profile.worries, max_chars=300, key=f"plan_s2_worries{suffix}")
         saved = st.form_submit_button("確認寫入")
     if saved:
         try:
@@ -289,10 +294,17 @@ def confirmation_form(pid: str, profile: PlanProfile, draft_note: str | None = N
 
 
 def step2(pid: str, profile: PlanProfile, state: flow.StepState) -> None:
-    """步驟 2：蒐集資料（資料確認表；對話式蒐集在右側）。"""
+    """步驟 2：蒐集資料（左側資料確認表；右側資料蒐集員的對話，整理的內容先放在草稿）。"""
     st.header("② 蒐集資料")
     st.caption("金額都以「每月」計算；利率請填年利率（例如 15% 填 15）。")
-    confirmation_form(pid, profile)
+    draft = state.intake_draft
+    note = None
+    suffix = ""
+    if draft:
+        note = ("資料蒐集員整理了這些資料（AI 整理，尚未確認）：" + "、".join(intake.draft_sections(draft))
+                + "。請檢查後按「確認寫入」。")
+        suffix = "_" + hashlib.sha1(json.dumps(draft, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:8]
+    confirmation_form(pid, intake.effective(profile, draft), note, suffix)
     result = service.validate(profile).data
     st.progress(result["completeness"], text=f"完整度 {result['completeness'] * 100:.0f}%")
     for item in result["missing"]:
@@ -773,6 +785,34 @@ def coach_panel(pid: str, profile: PlanProfile, state: flow.StepState) -> None:
         _pending_cards_hint(pid)
 
 
+INTAKE_NOTICE = "你在對話中輸入的內容（含金額）會傳給 AI 服務處理；不想提供的話，可以直接在左邊的資料確認表填寫。"
+
+
+def intake_panel(pid: str, profile: PlanProfile, state: flow.StepState) -> None:
+    """第 2 步右側：資料蒐集員的對話（決策 D-42：一律開啟，固定顯示提醒）。"""
+    from shared import entry
+
+    st.subheader("🗂️ 資料蒐集員")
+    st.caption(INTAKE_NOTICE)
+    messages: list[dict] = st.session_state.setdefault(f"plan_intake_{pid}", [])
+    if not messages:
+        messages.append({"role": "assistant", "content": intake.opening(intake.effective(profile, state.intake_draft))})
+    question = st.chat_input("跟資料蒐集員說…", key="plan_intake_input")
+    if question:
+        session_id = st.session_state.setdefault("plan_session_id", uuid.uuid4().hex)
+        history = [Turn(role=m["role"], content=m["content"]) for m in messages[1:]]
+        with st.spinner("整理中…"):
+            reply = entry.plan_intake(pid, session_id, question, history)
+        messages.append({"role": "user", "content": question})
+        messages.append({"role": "assistant", "content": reply.text, "applied": reply.applied})
+        st.rerun()
+    for msg in messages[-20:]:
+        with st.chat_message(msg["role"]):
+            st.markdown(msg["content"].replace("$", "\\$"))
+            if msg.get("applied"):
+                st.caption("已整理到左邊的確認表：" + "、".join(msg["applied"]))
+
+
 def _pending_cards_hint(pid: str) -> None:
     """本輪有新的待確認變更時，提醒使用者在上方確認。"""
     if service.pending_changes(pid):
@@ -819,4 +859,7 @@ def render() -> None:
              3: lambda: step3(pid, profile, state), 4: lambda: step4(pid, profile, state),
              5: lambda: step5(pid, profile, state), 6: lambda: step6(pid, profile, state)}[step]()
     with side:
-        coach_panel(pid, profile, state)
+        if page.startswith("2."):
+            intake_panel(pid, profile, state)
+        else:
+            coach_panel(pid, profile, state)

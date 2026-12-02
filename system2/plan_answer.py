@@ -350,3 +350,120 @@ def cached_opening(profile_id: str, step: int) -> PlanReply | None:
     if reply is not None:
         _openings.put(key, None)
     return reply
+
+
+# ---------------------------------------------------------------- 第 2 步：對話式蒐集（docs/spec/architecture_flow.md 第 7.3 節）
+
+INTAKE_PROMPT_VERSION = "plan-intake-v1"
+REJECTED_NOTE = "（有些數字我沒有在你的話裡找到，先沒有記下：{items}。可以再說一次，或直接在左邊的確認表填寫。）"
+
+
+class IntakeReply(BaseModel):
+    """資料蒐集員的一輪回覆；applied 為這輪整理進草稿的類別，rejected 為因數字對不上而沒記下的項目。"""
+
+    text: str
+    applied: list[str] = []
+    rejected: list[str] = []
+    source: Literal["llm", "template"] = "template"
+    failed_checks: list[str] = []
+    error: str | None = None
+    latency_ms: int = 0
+
+
+def _intake_prompt() -> str | None:
+    """資料蒐集員的提示詞（config 的 plan.intake_prompt_file）；讀不到時用預設檔。"""
+    try:
+        from shared.config import PROJECT_ROOT
+
+        return (PROJECT_ROOT / load_config().plan.intake_prompt_file).read_text(encoding="utf-8")
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _intake_history_turns() -> int:
+    """送給資料蒐集員的最近對話輪數。"""
+    try:
+        return load_config().plan.intake_history_turns
+    except Exception:  # noqa: BLE001
+        return 6
+
+
+def plan_intake(profile_id: str, session_id: str, message: str, history: list[Turn],
+                llm: LLMFn | None = None) -> IntakeReply:
+    """第 2 步的資料蒐集員：抽取欄位（程式驗證數字）→ 合併進草稿 → 追問；永遠不丟例外。
+
+    速率限制與斷路器沿用教練的；LLM 無法使用或回覆沒有通過檢查時改用模板追問（決策 D-44）。
+    """
+    from shared.plan import flow
+    from shared.plan import intake as plan_intake_mod
+    from system2.agents import intake as intake_agent
+
+    start = time.perf_counter()
+    g = guards()
+    masked, _ = guardrails.mask_pii(message)
+    if not g.rate.allow(profile_id):
+        return IntakeReply(text=RATE_LIMIT_TEXT, error="RATE_LIMITED", latency_ms=_ms(start))
+    error: str | None = None
+    failed: list[str] = []
+    applied: list[str] = []
+    rejected: list[str] = []
+    source: Literal["llm", "template"] = "template"
+    reply_text = ""
+    llm_calls = 0
+    try:
+        profile = service.require_profile(profile_id)
+        _, state = flow.load_state(profile_id)
+        draft = dict(state.intake_draft)
+        before = plan_intake_mod.effective(profile, draft)
+        keep = _intake_history_turns() * 2
+        recent = history[-keep:] if keep > 0 else []
+        user_texts = [masked] + [t.content for t in history if t.role == "user"]
+        result = None
+        if g.breaker.allow():
+            try:
+                result, usage = intake_agent.run(
+                    plan_intake_mod.collected_summary(before),
+                    [label for _, label in plan_intake_mod.missing_items(before)], recent, masked, user_texts,
+                    list(service.rules().priority_order), llm or chat_with_tools, _intake_prompt())
+                llm_calls = usage.calls
+                g.breaker.success()
+            except Exception as exc:  # noqa: BLE001 — LLM 出錯時改用模板追問
+                if any(name in type(exc).__name__ for name in _LLM_ERRORS):
+                    g.breaker.failure()
+                error = _describe(exc)
+                failed = [type(exc).__name__]
+        else:
+            failed = ["斷路器打開"]
+        if result is not None:
+            accepted, rejected = plan_intake_mod.verify_numbers(result.updates, user_texts)
+            if accepted:
+                draft = plan_intake_mod.merge(draft, accepted)
+                flow.save_intake_draft(profile_id, draft)
+                applied = list(dict.fromkeys(plan_intake_mod.SECTION_LABELS[k] for k in accepted))
+            failed = result.problems
+            if result.json_ok and not result.problems:
+                reply_text, source = result.reply, "llm"
+        if not reply_text:
+            after = plan_intake_mod.effective(profile, draft)
+            reply_text = plan_intake_mod.template_question(plan_intake_mod.missing_items(after), bool(draft))
+        if rejected:
+            reply_text += REJECTED_NOTE.format(items="、".join(rejected))
+    except Exception as exc:  # noqa: BLE001 — 例如資料庫錯誤
+        error = _describe(exc)
+        reply_text = ERROR_TEXT
+    if lexicon_fraud(masked) and "165" not in reply_text:
+        reply_text = f"{reply_text}\n\n{guardrails.FRAUD_REFERRAL}"
+    latency = _ms(start)
+    record = _base_record(None, masked, reply_text, profile_id, session_id, _model(), INTAKE_PROMPT_VERSION, latency,
+                          error, None, None, "plan")
+    record.update({"trigger": "intake", "llm_calls": llm_calls})
+    _, error = _log(record, None, error)
+    return IntakeReply(text=reply_text, applied=applied, rejected=rejected, source=source, failed_checks=failed,
+                       error=error, latency_ms=latency)
+
+
+def lexicon_fraud(text: str) -> bool:
+    """使用者的訊息是否有詐騙特徵（G-I4 的判斷）。"""
+    from shared import lexicon
+
+    return lexicon.fraud_triggered(lexicon.find_fraud(text))

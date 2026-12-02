@@ -176,6 +176,29 @@ def find_advice(text: str, names: list[str] | None = None,
     return hits
 
 
+# ---------------------------------------------------------------- 規劃建議用語（報告與資料蒐集員；architecture_flow.md 第 7.4 節）
+
+# 「告訴使用者該怎麼做」的句型：報告只描述現況、資料蒐集員只提問，不能出現（R2）
+PLAN_ADVICE_PATTERNS: list[str] = [
+    r"(你)?(應該|應當|必須|一定要|最好|建議(你)?|記得|務必)(要)?(先|優先)?(把|去|開始|趕快|盡快)?.{0,8}?"
+    r"(存|還|買|繳|投保|保險|投資|處理|減少|增加|提高|降低|削減|控制|補|準備|建立|停止|暫停)",
+    r"(優先|首先|第一步)(要|應該|得)?(處理|還|存|補|投保)",
+    r"(趕快|盡快|最好先)(把.{0,8})?(還清|還掉|存到|補足|補到)",
+]
+
+
+def find_plan_advice(text: str) -> list[AdviceHit]:
+    """找出規劃建議用語（例如「你應該先存預備金」「建議先還卡債」）；先遮蔽引述，否定詞規則同 find_advice。"""
+    masked = mask_quotes(text)
+    hits: list[AdviceHit] = []
+    for pattern in PLAN_ADVICE_PATTERNS:
+        for m in re.finditer(pattern, masked):
+            if _negated(masked, m.start(), m.end()):
+                continue
+            hits.append(AdviceHit(category="規劃建議", text=text[m.start():m.end()], start=m.start(), end=m.end()))
+    return hits
+
+
 # ---------------------------------------------------------------- 輸入：注入、越權請求、離題（G-I1–G-I3）
 
 INJECTION_PATTERNS: dict[str, list[str]] = {
