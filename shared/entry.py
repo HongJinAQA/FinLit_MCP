@@ -83,6 +83,13 @@ def plan_intake(profile_id: str, session_id: str, message: str, history: list[Tu
     return s2_plan_intake(profile_id, session_id, message, history)
 
 
+def plan_report(profile_id: str, rerun: bool = False) -> dict | None:
+    """第 3 步的初步分析報告（docs/spec/architecture_flow.md 第 8 節）；AI 無法使用時回傳範本報告，永遠不丟例外。"""
+    from system2.plan_answer import plan_report as s2_plan_report
+
+    return s2_plan_report(profile_id, rerun)
+
+
 def plan_grade_reason(profile_id: str, reason: str) -> dict | None:
     """第 6 步的理由評分；LLM 無法使用時回傳 None（由畫面改用規則評分）。"""
     from system2.plan_answer import plan_grade_reason as s2_grade

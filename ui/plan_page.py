@@ -341,17 +341,15 @@ def _dashboard(profile: PlanProfile) -> None:
         st.caption(f"規則版本 {result.rule_version}")
 
 
-def load_report(pid: str) -> dict:
-    """取得報告：交給 entry.plan_report（AI 產生、程式檢查）；沒有接上時用程式的範本報告。"""
-    try:
-        from shared import entry
-    except ImportError:
-        entry = None
-    fn = getattr(entry, "plan_report", None) if entry is not None else None
-    if fn is None:
-        return flow.ensure_report(pid)
+def load_report(pid: str, rerun: bool = False) -> dict:
+    """取得報告：已有未過期的報告直接用；否則交給 entry.plan_report（AI 產生、程式檢查），拿不到時用範本報告。"""
+    from shared import entry
+
+    existing = flow.current_report(pid)
+    if existing is not None and not rerun:
+        return existing
     with st.spinner("正在產生初步分析報告…"):
-        return fn(pid) or flow.ensure_report(pid)
+        return entry.plan_report(pid, rerun) or flow.ensure_report(pid)
 
 
 def step3(pid: str, profile: PlanProfile, state: flow.StepState) -> None:
@@ -360,12 +358,15 @@ def step3(pid: str, profile: PlanProfile, state: flow.StepState) -> None:
     _dashboard(profile)
     rep = load_report(pid)
     if rep.get("source") == "template":
-        st.caption("（以下為系統依數字產生的報告）")
+        st.caption("（AI 暫時無法使用，以下為系統依數字產生的報告）")
     st.markdown(rep["overview"])
     labels = {m["key"]: m["label"] for m in calc.report_metrics(profile, service.rules())}
     st.markdown("\n".join(f"- **{labels.get(i['key'], i['key'])}**：{i['text']}" for i in rep["items"])
                 .replace("$", "\\$"))
     st.markdown(rep["ranking_note"].replace("$", "\\$"))
+    if st.button("重新產生報告", key="plan_s3_rerun"):
+        load_report(pid, rerun=True)
+        st.rerun()
     st.divider()
     st.markdown(f"**{rep['closing']}**")
     accepted = st.checkbox("資料與重點正確", value=state.report_confirmed, key="plan_s3_ok")

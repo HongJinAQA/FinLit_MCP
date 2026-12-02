@@ -18,8 +18,12 @@ TIMEOUT_S = 60
 @pytest.fixture(autouse=True)
 def temp_db(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
     """暫存資料庫。"""
+    import shared.entry as entry
+
     use_temp_config(monkeypatch, tmp_path)
     service.clear_cache()
+    # 第 3 步的報告不呼叫 LLM：直接用程式的範本報告（AI 報告另見 tests/test_plan_report.py）
+    monkeypatch.setattr(entry, "plan_report", lambda pid, rerun=False: flow.ensure_report(pid))
     yield
     load_config.cache_clear()
 

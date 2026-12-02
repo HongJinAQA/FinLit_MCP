@@ -467,3 +467,55 @@ def lexicon_fraud(text: str) -> bool:
     from shared import lexicon
 
     return lexicon.fraud_triggered(lexicon.find_fraud(text))
+
+
+# ---------------------------------------------------------------- 第 3 步：初步分析報告（docs/spec/architecture_flow.md 第 8.4、8.5 節）
+
+
+def _report_settings() -> tuple[str | None, int]:
+    """財務分析員的提示詞與重跑上限（讀不到設定時用預設檔與 3 次）。"""
+    try:
+        from shared.config import PROJECT_ROOT
+
+        plan = load_config().plan
+        return (PROJECT_ROOT / plan.report_prompt_file).read_text(encoding="utf-8"), plan.report_max_reruns
+    except Exception:  # noqa: BLE001
+        return None, 3
+
+
+def plan_report(profile_id: str, rerun: bool = False, llm: LLMFn | None = None) -> dict | None:
+    """第 3 步的初步分析報告：已有未過期的報告且不是重跑時直接回傳；重跑每個檔案版本最多 report_max_reruns 次。
+
+    AI 只寫白話說明，數字由程式算；不通過檢查、斷路器打開或 LLM 出錯時用範本報告（source 為 template）。
+    輸入依 raw_amounts 同意項目分層（決策 D-46）。永遠不丟例外；連範本都無法產生時回傳 None。
+    """
+    from shared.plan import flow
+    from shared.plan import report as plan_report_mod
+    from system2.agents import report_writer
+
+    try:
+        existing = flow.current_report(profile_id)
+        prompt, max_reruns = _report_settings()
+        if existing and (not rerun or int(existing.get("runs", 1)) > max_reruns):
+            return existing
+        profile = service.require_profile(profile_id)
+        rules = service.rules()
+        inp = plan_report_mod.report_input(profile, rules, service.raw_allowed(profile_id))
+        data = None
+        failed: list[str] = []
+        g = guards()
+        if g.breaker.allow():
+            try:
+                data, failed, _usage = report_writer.write(inp, llm or chat_with_tools, prompt)
+                g.breaker.success()
+            except Exception as exc:  # noqa: BLE001 — LLM 出錯時改用範本
+                if any(name in type(exc).__name__ for name in _LLM_ERRORS):
+                    g.breaker.failure()
+                failed = [type(exc).__name__]
+        else:
+            failed = ["斷路器打開"]
+        if data is None:
+            data = {**plan_report_mod.template_report(profile, rules), "failed_checks": failed}
+        return flow.save_report(profile_id, data)
+    except Exception:  # noqa: BLE001
+        return None
