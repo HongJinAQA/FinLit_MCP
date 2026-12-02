@@ -76,6 +76,13 @@ def plan_reply(profile_id: str, session_id: str, step: int, trigger: str, messag
     return s2_plan_reply(profile_id, session_id, step, trigger, message, history)  # type: ignore[arg-type]
 
 
+def plan_intake(profile_id: str, session_id: str, message: str, history: list[Turn]):
+    """第 2 步的資料蒐集員（docs/spec/architecture_flow.md 第 7 節）；回傳 system2.plan_answer.IntakeReply，永遠不丟例外。"""
+    from system2.plan_answer import plan_intake as s2_plan_intake
+
+    return s2_plan_intake(profile_id, session_id, message, history)
+
+
 def plan_grade_reason(profile_id: str, reason: str) -> dict | None:
     """第 6 步的理由評分；LLM 無法使用時回傳 None（由畫面改用規則評分）。"""
     from system2.plan_answer import plan_grade_reason as s2_grade
