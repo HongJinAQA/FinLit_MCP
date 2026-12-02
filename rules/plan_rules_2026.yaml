@@ -1,6 +1,6 @@
 # 理財規劃練習室的規則檔（docs/spec/architecture_plan.md 第 5.2 節）。
 # 規則變動時改 version 與 effective_date；計算結果都會帶 rule_version，舊的試算可以辨認出用的是哪一版規則。
-version: "plan-rules-2026.1"
+version: "plan-rules-2026.2"
 effective_date: "2026-01-01"
 high_interest_rate: 0.10       # 年利率 ≥ 10% 視為高利負債（信用卡循環利率上限為 15%，見知識庫 A-01）
 emergency_months_min: 3        # 緊急預備金至少 3 個月（知識庫 A-01：常見建議為 3 至 6 個月）
@@ -13,3 +13,13 @@ priority_order: [high_interest_debt, emergency_fund, insurance, goal_saving, inv
 unlock:
   emergency_months: 3
   high_interest_debt_cleared: true
+# ---- 規劃流程修訂（docs/spec/architecture_flow.md 第 4.2 節；2026.2 新增） ----
+debt_asset_warn: 0.5           # 負債比（負債 ÷ 資產）≥ 0.5 黃燈（示意）
+debt_asset_danger: 1.0         # ≥ 1.0 紅燈（示意）
+scenario_min: 2                # 選定前至少要存幾個方案
+scenario_max: 3
+scenario_diff_min: 0.10        # 兩個方案至少有一個用途相差達每月結餘的 10%
+default_weights: [0.5, 0.3, 0.2]   # 滑桿起點：依使用者排序的前三個適用用途分配（示意）
+shock_outflow_months: 1        # 衝擊測試的突發支出 = 1 個月的必要支出（示意）
+shock_month: 6                 # 衝擊發生在第 6 個月（示意）
+illustrative: [debt_asset_warn, debt_asset_danger, default_weights, shock_outflow_months, shock_month]

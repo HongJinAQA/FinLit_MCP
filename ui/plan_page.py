@@ -1,4 +1,4 @@
-"""理財規劃練習室的畫面（docs/spec/architecture_plan.md 第 9 節）；只負責畫面。
+"""理財規劃練習室的畫面（docs/spec/architecture_flow.md 第 15 節；原 architecture_plan.md 第 9 節）；只負責畫面。
 
 - 步驟、評分與月份推進：shared/plan/flow.py；數字：shared/plan/service.py 與 calc.py（與 MCP 工具同一套計算）。
 - AI 教練：shared/entry.plan_reply_stream() / plan_reply()（右側面板）。
@@ -20,6 +20,7 @@ from shared.plan.models import (
     AssetItem,
     DebtItem,
     ExpenseItem,
+    GoalItem,
     IncomeItem,
     Insurance,
     PlanProfile,
@@ -132,7 +133,7 @@ def start_page() -> None:
 
 
 def sidebar(profile: PlanProfile, state: flow.StepState) -> str:
-    """側欄：角色卡、步驟進度、徽章與頁面選擇；回傳選擇的頁面名稱。"""
+    """側欄：角色卡、步驟進度與頁面選擇；回傳選擇的頁面名稱。"""
     with st.sidebar:
         st.subheader(f"👤 {profile.display_name}")
         st.caption("練習角色（虛構數字）" if profile.mode == "persona" else "我自己的數字")
@@ -147,12 +148,17 @@ def sidebar(profile: PlanProfile, state: flow.StepState) -> str:
         if st.session_state.pop(NAV_RESET, False) or st.session_state.get(NAV_KEY) not in options:
             st.session_state[NAV_KEY] = current
         page = st.radio("前往", options, key=NAV_KEY)
-        if state.badges:
-            st.markdown("**徽章**  \n" + "  \n".join(flow.BADGE_LABELS[b] for b in state.badges))
         if st.button("換一個角色或重新開始", key="plan_restart"):
             _set_pid(None)
             st.rerun()
     return page
+
+
+def _go_next(pid: str, step: int) -> None:
+    """前往下一步並重新整理畫面。"""
+    _reset_nav()
+    flow.go_to(pid, step)
+    st.rerun()
 
 
 # ---------------------------------------------------------------- 各步驟
@@ -187,11 +193,31 @@ def _editor(rows: list[dict], columns: dict, key: str) -> list[dict]:
     return result
 
 
-def step2(pid: str, profile: PlanProfile, state: flow.StepState) -> None:
-    """步驟 2：蒐集資料。"""
-    st.header("② 蒐集資料")
-    st.caption("金額都以「每月」計算；利率請填年利率（例如 15% 填 15）。")
+RANK_BLANK = "請選擇"
+
+
+def _ranking_inputs(current: list[str], key: str) -> list[str] | None:
+    """五個排序下拉選單（第 1 位到第 5 位，預設空白）；完整且不重複時回傳排序，否則回傳 None。"""
+    labels = list(PRIORITY_LABELS.values())
+    keys = list(PRIORITY_LABELS)
+    cols = st.columns(5)
+    picked = []
+    for i, col in enumerate(cols):
+        default = PRIORITY_LABELS[current[i]] if len(current) == 5 else RANK_BLANK
+        with col:
+            choice = st.selectbox(f"第 {i + 1} 位", [RANK_BLANK] + labels, index=([RANK_BLANK] + labels).index(default),
+                                  key=f"{key}_{i}")
+        picked.append(choice)
+    if RANK_BLANK in picked or len(set(picked)) != 5:
+        return None
+    return [keys[labels.index(label)] for label in picked]
+
+
+def confirmation_form(pid: str, profile: PlanProfile, draft_note: str | None = None) -> None:
+    """資料確認表：量化資料、目標、優先順序與擔心的事；按「確認寫入」才存檔。"""
     cc = st.column_config
+    if draft_note:
+        st.info(draft_note)
     with st.form("plan_s2_form"):
         st.markdown("**每月收入**")
         incomes = _editor([i.model_dump() for i in profile.incomes],
@@ -224,9 +250,14 @@ def step2(pid: str, profile: PlanProfile, state: flow.StepState) -> None:
                 picked = st.selectbox(label, options, index=index, key=f"plan_s2_ins_{key}")
             answers[key] = choice.get(picked)
         dependents = st.number_input("需要扶養的人數", min_value=0, max_value=20, value=profile.dependents)
-        goal = st.number_input("你原本想每月投資多少錢？（沒有就填 0）", min_value=0, step=1000,
-                               value=profile.goal_invest_monthly)
-        saved = st.form_submit_button("儲存")
+        st.markdown("**你的目標**（最多 3 個：想存多少錢、希望幾個月內達成）")
+        goals = _editor([g.model_dump() for g in profile.goals],
+                        {"name": cc.TextColumn("目標", required=True), "amount": cc.NumberColumn("金額", min_value=1, step=1000),
+                         "months": cc.NumberColumn("幾個月內", min_value=1, max_value=120, step=1)}, "plan_s2_goals")
+        st.markdown("**這五件事，你會怎麼排？**（1 最先處理；沒有標準答案，依你自己的想法）")
+        ranking = _ranking_inputs(profile.priority_ranking, "plan_s2_rank")
+        worries = st.text_area("你最擔心的事是什麼？", value=profile.worries, max_chars=300, key="plan_s2_worries")
+        saved = st.form_submit_button("確認寫入")
     if saved:
         try:
             updated = profile.model_copy(update={
@@ -240,17 +271,28 @@ def step2(pid: str, profile: PlanProfile, state: flow.StepState) -> None:
                                    min_payment=int(r.get("min_payment") or 0), kind=r.get("kind") or "other")
                           for r in debts],
                 "no_debt_confirmed": no_debt, "insurance": Insurance(**answers), "dependents": int(dependents),
-                "goal_invest_monthly": int(goal),
+                "goals": [GoalItem(name=r["name"], amount=int(r.get("amount") or 0), months=int(r.get("months") or 0))
+                          for r in goals][:3],
+                "priority_ranking": ranking or [], "worries": worries.strip(),
             })
+            PlanProfile.model_validate(updated.model_dump())
             service.save_profile(updated)
+            flow.save_intake_draft(pid, {})
         except VersionConflict:
             st.error("資料已在別的分頁更新，請重新整理後再修改。")
             return
         except (ValueError, TypeError) as exc:
             st.error(f"有欄位不合法：{exc}")
             return
-        _flash("success", "已儲存")
+        _flash("success", "已寫入" if ranking else "已寫入；五件事的排序還沒排完整")
         st.rerun()
+
+
+def step2(pid: str, profile: PlanProfile, state: flow.StepState) -> None:
+    """步驟 2：蒐集資料（資料確認表；對話式蒐集在右側）。"""
+    st.header("② 蒐集資料")
+    st.caption("金額都以「每月」計算；利率請填年利率（例如 15% 填 15）。")
+    confirmation_form(pid, profile)
     result = service.validate(profile).data
     st.progress(result["completeness"], text=f"完整度 {result['completeness'] * 100:.0f}%")
     for item in result["missing"]:
@@ -268,21 +310,16 @@ def step2(pid: str, profile: PlanProfile, state: flow.StepState) -> None:
 
 
 def _dashboard(profile: PlanProfile) -> None:
-    """財務健檢的五個指標卡（每個數字的 help 是公式）。"""
+    """初步分析報告的燈號儀表板：七項指標（目標所需沒有燈號）；每個數字的 help 是公式。"""
     result = service.summary(profile)
+    metrics = calc.report_metrics(profile, service.rules())
+    for row in (metrics[:4], metrics[4:]):
+        cols = st.columns(4)
+        for col, m in zip(cols, row):
+            icon = f"{LIGHT_ICON[m['light']]} " if m["light"] else ""
+            col.metric(f"{icon}{m['label']}", m["display"], help=(
+                (_formula_help(result.formulas, m["formula"]) or "") + f"\n\n參考：{m['reference']}"))
     s = result.data
-    lights = s["lights"]
-    cols = st.columns(5)
-    cols[0].metric("每月結餘", money(s["surplus"]), help=_formula_help(result.formulas, "每月結餘"))
-    cols[1].metric(f"{LIGHT_ICON[lights['savings_rate']]} 儲蓄率", calc.pct(s["savings_rate"]),
-                   help=_formula_help(result.formulas, "儲蓄率"))
-    months = s["emergency_months"]
-    cols[2].metric(f"{LIGHT_ICON[lights['emergency_months']]} 預備金", "—" if months is None else f"{months:.1f} 個月",
-                   help=_formula_help(result.formulas, "預備金月數"))
-    cols[3].metric(f"{LIGHT_ICON[lights['debt_service']]} 還款負擔", calc.pct(s["debt_service_ratio"]),
-                   help=_formula_help(result.formulas, "每月還款負擔"))
-    cols[4].metric(f"{LIGHT_ICON[lights['high_interest_debt']]} 高利負債月息",
-                   money(s["high_interest_monthly_interest"]), help=_formula_help(result.formulas, "高利負債月息"))
     chart = pd.DataFrame({"金額": [s["income_total"], s["living_expenses"], s["min_payments"], max(s["surplus"], 0)]},
                          index=["收入", "生活支出", "最低還款", "結餘"])
     st.bar_chart(chart, horizontal=True, height=200)
@@ -292,190 +329,256 @@ def _dashboard(profile: PlanProfile) -> None:
         st.caption(f"規則版本 {result.rule_version}")
 
 
+def load_report(pid: str) -> dict:
+    """取得報告：交給 entry.plan_report（AI 產生、程式檢查）；沒有接上時用程式的範本報告。"""
+    try:
+        from shared import entry
+    except ImportError:
+        entry = None
+    fn = getattr(entry, "plan_report", None) if entry is not None else None
+    if fn is None:
+        return flow.ensure_report(pid)
+    with st.spinner("正在產生初步分析報告…"):
+        return fn(pid) or flow.ensure_report(pid)
+
+
 def step3(pid: str, profile: PlanProfile, state: flow.StepState) -> None:
-    """步驟 3：財務健檢（先作答，再揭曉）。"""
-    st.header("③ 財務健檢")
-    if state.problem_answer is None:
-        st.markdown("看儀表板之前，先用你自己的判斷回答：")
-        answer = st.text_area("你覺得目前最大的財務問題是什麼？", key="plan_s3_answer", max_chars=500)
-        if st.button("送出，看健檢結果", key="plan_s3_go", type="primary"):
-            try:
-                _, comment = flow.submit_problem(pid, answer)
-            except flow.StepError as exc:
-                st.error(str(exc))
-            else:
-                st.session_state["plan_s3_comment"] = comment
-                ask_coach("step_feedback", f"我覺得最大的問題是：{answer.strip()}")
-                st.rerun()
-        return
-    st.markdown(f"你的回答：「{state.problem_answer}」")
-    comment = st.session_state.get("plan_s3_comment") or flow.grade_problem(state.problem_answer, profile)[1]
-    (st.success if state.problem_grade == "correct" else st.info)(comment)
+    """步驟 3：初步分析報告（只描述現況）與確認區。"""
+    st.header("③ 初步分析報告")
     _dashboard(profile)
-    if st.button("下一步：排出優先順序", key="plan_s3_next", type="primary"):
-        _reset_nav()
-        flow.go_to(pid, 4)
-        st.rerun()
+    rep = load_report(pid)
+    if rep.get("source") == "template":
+        st.caption("（以下為系統依數字產生的報告）")
+    st.markdown(rep["overview"])
+    labels = {m["key"]: m["label"] for m in calc.report_metrics(profile, service.rules())}
+    st.markdown("\n".join(f"- **{labels.get(i['key'], i['key'])}**：{i['text']}" for i in rep["items"])
+                .replace("$", "\\$"))
+    st.markdown(rep["ranking_note"].replace("$", "\\$"))
+    st.divider()
+    st.markdown(f"**{rep['closing']}**")
+    accepted = st.checkbox("資料與重點正確", value=state.report_confirmed, key="plan_s3_ok")
+    st.caption("需要的話，可以在這裡調整你的排序：")
+    ranking = _ranking_inputs(profile.priority_ranking, "plan_s3_rank")
+    c1, c2 = st.columns(2)
+    if c1.button("確認報告，下一步", key="plan_s3_go", type="primary"):
+        try:
+            if ranking is None:
+                raise flow.StepError("五件事都要排進去，而且不能重複")
+            flow.confirm_report(pid, accepted, ranking)
+        except (flow.StepError, VersionConflict, ValueError) as exc:
+            st.error(str(exc))
+        else:
+            _go_next(pid, 4)
+    if c2.button("回到第 2 步修改", key="plan_s3_back"):
+        _go_next(pid, 2)
+
+
+def _month(value: int | None, empty: str = "期間內未達成") -> str:
+    """月份的顯示：0 為「已達到」，None 為 empty。"""
+    if value is None:
+        return empty
+    return "已達到" if value == 0 else f"第 {value} 個月"
+
+
+def _assumptions(profile: PlanProfile) -> None:
+    """方案試算的假設（設計原則 3）：規則版本、門檻、利率、策略與衝擊；示意的項目加註。"""
+    r = service.rules()
+    mark = lambda key: "（示意）" if key in r.illustrative else ""  # noqa: E731
+    rows = [
+        ("規則版本", r.version),
+        ("高利負債門檻", f"年利率 {r.high_interest_rate * 100:g}% 以上"),
+        ("預備金門檻", f"{r.emergency_months_min:g} 個月與 {r.emergency_months_target:g} 個月的必要支出"),
+        ("負債的年利率", "、".join(f"{d.name} {d.annual_rate * 100:g}%" for d in profile.debts) or "（沒有負債）"),
+        ("還款策略", "額外還款先還年利率最高的負債"),
+        ("投資", "以投入本金計算，不假設任何報酬"),
+        ("衝擊測試" + mark("shock_outflow_months"),
+         f"第 {r.shock_month} 個月發生 {r.shock_outflow_months:g} 個月必要支出的突發支出"),
+        ("起點的比例" + mark("default_weights"), "、".join(f"{w * 100:g}%" for w in r.default_weights)),
+        ("方案差異門檻", f"至少一個用途相差每月結餘的 {r.scenario_diff_min * 100:g}%"),
+        ("試算月數", f"{flow._horizon()} 個月"),
+    ]
+    with st.expander("試算的假設"):
+        st.dataframe(pd.DataFrame(rows, columns=["項目", "內容"]), hide_index=True, use_container_width=True)
+
+
+def _compare_table(items: list[dict]) -> pd.DataFrame:
+    """方案比較表：每個方案一欄，列出同一組指標（全部由程式計算，不排名）。"""
+    rows: dict[str, list[str]] = {}
+
+    def put(label: str, values: list[str]) -> None:
+        rows[label] = values
+
+    for key, label in ALLOCATION_LABELS.items():
+        put(f"每月{label}", [f"{getattr(s['allocation'], key):,} 元" for s in items])
+    metrics = [s["metrics"] or {} for s in items]
+    put("預備金達 3 個月", [_month(m.get("emergency_min_month")) for m in metrics])
+    put("預備金達 6 個月", [_month(m.get("emergency_target_month")) for m in metrics])
+    goal_names = [g["name"] for g in (metrics[0].get("goals") or [])] if metrics else []
+    for i, name in enumerate(goal_names):
+        put(f"目標「{name}」達成", [
+            f"{_month(m['goals'][i]['reach_month'])}（期限第 {m['goals'][i]['deadline']} 個月）" if m.get("goals") else "—"
+            for m in metrics])
+    put("前 12 個月利息", [f"{m.get('interest_12', 0):,} 元" for m in metrics])
+    put("高利負債還清", [_month(m.get("high_interest_free_month"), "期間內未還清") for m in metrics])
+    put("衝擊後預備金", [
+        "—" if (m.get("shock") or {}).get("emergency_months_after") is None
+        else f"{m['shock']['emergency_months_after']:.1f} 個月" for m in metrics])
+    put("衝擊的現金缺口", [f"{(m.get('shock') or {}).get('cash_shortfall', 0):,} 元" for m in metrics])
+    for i, name in enumerate(goal_names):
+        put(f"衝擊後「{name}」延後", [
+            "—" if m["shock"]["goals"][i]["delay_months"] is None else f"{m['shock']['goals'][i]['delay_months']} 個月"
+            for m in metrics])
+    return pd.DataFrame(rows, index=[s["name"] for s in items]).T
 
 
 def step4(pid: str, profile: PlanProfile, state: flow.StepState) -> None:
-    """步驟 4：自己排出五個項目的處理順序。"""
-    st.header("④ 優先順序")
-    st.markdown("依照你的狀況，這五件事你會怎麼排？（1 最先處理）")
-    items = list(PRIORITY_LABELS)
-    last = state.ranking_attempts[-1]["ranking"] if state.ranking_attempts else items
-    ranks = {}
-    cols = st.columns(5)
-    for col, item in zip(cols, items):
-        with col:
-            ranks[item] = st.selectbox(PRIORITY_LABELS[item], [1, 2, 3, 4, 5], index=last.index(item),
-                                       key=f"plan_s4_{item}")
-    if st.button("送出排序", key="plan_s4_go", type="primary"):
-        ordered = sorted(items, key=lambda k: ranks[k])
-        if len(set(ranks.values())) != 5:
-            st.error("每個名次只能用一次")
-        else:
-            try:
-                _, result = flow.submit_ranking(pid, ordered)
-            except flow.StepError as exc:
-                st.error(str(exc))
-            else:
-                st.session_state["plan_s4_result"] = result
-                ask_coach("step_feedback", "我的排序：" + " → ".join(PRIORITY_LABELS[k] for k in ordered))
-                st.rerun()
-    result = st.session_state.get("plan_s4_result")
-    if result:
-        st.markdown(f"順序一致度：{result['pair_score'] * 100:.0f}%")
-        for fb in result["feedback"]:
-            icon = "✅" if fb["ok"] else "❌"
-            st.markdown(f"{icon} **{fb['label']}**（建議第 {fb['expected_rank']} 位）：{fb['reason']}")
-    if 4 in state.completed:
-        if not (result or {}).get("all_correct", False) and state.ranking_attempts:
-            st.info("建議順序：" + " → ".join(service.priorities(profile).data["recommended_labels"]))
-        if st.button("下一步：方案試算", key="plan_s4_next", type="primary"):
-            _reset_nav()
-            flow.go_to(pid, 5)
-            st.rerun()
-    elif state.ranking_attempts:
-        st.warning("看完上面的回饋，調整後再送出一次。")
-
-
-def step5(pid: str, profile: PlanProfile, state: flow.StepState) -> None:
-    """步驟 5：用滑桿分配每月結餘，比較兩個方案並選定一個。"""
-    st.header("⑤ 方案試算")
-    if flow.life_locked(pid):
-        st.info("模擬財務人生已經開始，計畫已鎖定；要修改請先在第 7 步重新開始模擬。")
-    surplus = service.summary(profile).data["surplus"]
+    """步驟 4：自己設計 2–3 個方案，用同一組指標比較，選定一個（不評好壞）。"""
+    st.header("④ 方案試算與比較")
+    locked = flow.life_locked(pid)
+    if locked:
+        st.info(f"模擬財務人生已經開始，計畫已鎖定；要修改請先在第 {flow.LIFE_STEP} 步重新開始模擬。")
+    summary = service.summary(profile).data
+    surplus = summary["surplus"]
     if surplus <= 0:
         st.error(f"每月結餘是 {money(surplus)}，要先回到第 2 步調整收支。")
         return
-    st.markdown(f"每月結餘 **{money(surplus)}**，放開滑桿後會重新試算 12 個月。投資以投入本金計算，不假設報酬。")
-    default = flow.default_allocation(profile)
+    rules = service.rules()
+    st.markdown(f"每月結餘 **{money(surplus)}**（負債的最低還款 {money(summary['min_payments'])} 已先扣除，是必付項目）。"
+                f"請設計 {rules.scenario_min} 到 {rules.scenario_max} 個方案，每個方案都要把結餘剛好分完。")
+    if profile.priority_ranking:
+        st.caption("你的排序：" + " → ".join(PRIORITY_LABELS[k] for k in profile.priority_ranking))
+    _assumptions(profile)
+    items = flow.scenarios(pid)
+    saved = {s["slot"]: s for s in items}
+    slot = st.radio("要編輯哪一個方案？", list(flow.SLOTS), horizontal=True, key="plan_s4_slot",
+                    format_func=lambda x: saved[x]["name"] if x in saved else f"方案 {x}（空）")
+    existing = saved.get(slot)
+    start = existing["allocation"] if existing else flow.default_allocation(profile)
+    if existing is None:
+        st.caption("依你的排序試算（起點，不是推薦），你可以自由調整。")
+    name = st.text_input("方案名稱", value=existing["name"] if existing else f"方案 {slot}", max_chars=flow.NAME_MAX,
+                         key=f"plan_s4_name_{slot}")
     values = {}
     cols = st.columns(5)
     for col, key in zip(cols, ALLOCATION_LABELS):
         with col:
-            values[key] = st.slider(ALLOCATION_LABELS[key], 0, surplus, int(getattr(default, key)), step=500,
-                                    key=f"plan_s5_{key}")
+            values[key] = int(st.number_input(ALLOCATION_LABELS[key], 0, surplus, int(getattr(start, key)), step=500,
+                                              key=f"plan_s4_{slot}_{key}"))
     allocation = Allocation(**values)
     total = allocation.total()
-    if total > surplus:
-        st.error(f"分配合計 {money(total)} 超過每月結餘 {money(surplus)}")
-    else:
-        st.caption(f"已分配 {money(total)}，剩下 {money(surplus - total)} 會留在活存。")
-        preview = calc.simulate(profile, allocation, 12, service.rules()).data
-        c1, c2, c3 = st.columns(3)
-        c1.metric("12 個月後淨資產", money(preview["net_worth_end"]))
-        c2.metric("累計利息", money(preview["interest_paid_total"]))
-        hi = preview["high_interest_free_month"]
-        c3.metric("高利負債還清", "—" if hi is None else f"第 {hi} 個月")
+    st.progress(min(1.0, total / surplus), text=f"已分配 {money(total)}／每月結餘 {money(surplus)}，"
+                                                 f"{'還差 ' + money(surplus - total) if total <= surplus else '超過 ' + money(total - surplus)}")
+    errors = calc.validate_allocation(profile, allocation, rules)
+    for e in errors:
+        st.warning(e)
     b1, b2 = st.columns(2)
-    for col, label in ((b1, "A"), (b2, "B")):
-        if col.button(f"存成方案 {label}", key=f"plan_s5_save_{label}", disabled=total > surplus):
-            try:
-                flow.save_scenario(pid, label, allocation)
-            except flow.StepError as exc:
-                st.error(str(exc))
-            else:
-                st.rerun()
-    scenarios = flow.db.list_plan_scenarios(pid)
-    if scenarios:
-        chart = pd.DataFrame({f"方案 {s['label']}": [r["net_worth"] for r in s["result"]["rows"]] for s in scenarios},
-                             index=range(1, 13))
-        st.line_chart(chart, x_label="月份", y_label="淨資產")
-        cols = st.columns(len(scenarios))
-        for col, sc in zip(cols, scenarios):
-            r = sc["result"]
-            with col:
-                st.markdown(f"**方案 {sc['label']}**" + ("（已選定）" if sc["chosen"] else ""))
-                st.markdown("  \n".join(f"{ALLOCATION_LABELS[k]}：{v:,} 元" for k, v in sc["allocation"].items() if v))
-                st.markdown(f"累計利息 {money(r['interest_paid_total'])}；期末淨資產 {money(r['net_worth_end'])}")
-                if st.button(f"選定方案 {sc['label']}", key=f"plan_s5_choose_{sc['label']}"):
-                    _, review = flow.choose_scenario(pid, sc["id"])
-                    st.session_state["plan_s5_review"] = review
-                    st.rerun()
-    review = st.session_state.get("plan_s5_review") or state.scenario_review
-    if review:
-        if review["ok"]:
-            st.success("這個方案符合你排出的優先順序。")
-        for issue in review["issues"]:
-            st.warning(issue)
-    if 5 in state.completed and st.button("下一步：寫規劃書", key="plan_s5_next", type="primary"):
-        _reset_nav()
-        flow.go_to(pid, 6)
+    if b1.button(f"存成{name or '方案 ' + slot}", key="plan_s4_save", disabled=bool(errors) or locked, type="primary"):
+        try:
+            flow.save_scenario(pid, slot, allocation, name)
+        except flow.StepError as exc:
+            st.error(str(exc))
+        else:
+            st.rerun()
+    if existing and b2.button(f"刪除{existing['name']}", key="plan_s4_delete", disabled=locked):
+        flow.delete_scenario(pid, slot)
         st.rerun()
+    if not items:
+        return
+    st.subheader("方案比較")
+    st.caption("同一組指標，全部由系統計算；不排名、不標好壞，選哪一個由你決定。")
+    st.dataframe(_compare_table(items), use_container_width=True)
+    for w in flow.scenario_warnings(pid):
+        st.warning(w)
+    if len(items) < rules.scenario_min:
+        st.info(f"再存 {rules.scenario_min - len(items)} 個方案，才能比較並選定。")
+    cols = st.columns(len(items))
+    for col, s in zip(cols, items):
+        with col:
+            st.markdown(f"**{s['name']}**" + ("（已選定）" if s["chosen"] else ""))
+            if st.button(f"選定{s['name']}", key=f"plan_s4_choose_{s['slot']}", disabled=locked or s["chosen"]):
+                try:
+                    flow.choose_scenario(pid, s["id"])
+                except flow.StepError as exc:
+                    st.error(str(exc))
+                else:
+                    ask_coach("step_feedback", f"我選定了{s['name']}")
+                    st.rerun()
+    if 4 in state.completed and st.button("下一步：寫規劃書", key="plan_s4_next", type="primary"):
+        _go_next(pid, 5)
 
 
-def step6(pid: str, profile: PlanProfile, state: flow.StepState) -> None:
-    """步驟 6：規劃書與理由。"""
-    st.header("⑥ 我的規劃書")
+GOAL_OTHER = "其他（自己寫）"
+
+
+def step5(pid: str, profile: PlanProfile, state: flow.StepState) -> None:
+    """步驟 5：規劃書與結構化理由（目標 → 引用的數字 → 選擇的方案 → 接受的取捨）。"""
+    st.header("⑤ 我的規劃書")
     if flow.life_locked(pid):
-        st.info("模擬財務人生已經開始，計畫已鎖定；要修改請先在第 7 步重新開始模擬。")
+        st.info(f"模擬財務人生已經開始，計畫已鎖定；要修改請先在第 {flow.LIFE_STEP} 步重新開始模擬。")
     try:
         doc = flow.plan_document(pid)
     except flow.StepError as exc:
         st.error(str(exc))
         return
-    st.markdown(flow.plan_markdown(doc))
-    reason = st.text_area("用自己的話寫下：為什麼這樣安排？（至少 20 字）", value=state.reason or "",
-                          key="plan_s6_reason", max_chars=1000)
-    if st.button("送出理由", key="plan_s6_go", type="primary"):
+    st.markdown(flow.plan_markdown(doc).replace("$", "\\$"))
+    st.subheader("為什麼這樣安排？")
+    prior = state.reason_struct or {}
+    goal_options = [g.name for g in profile.goals] + [GOAL_OTHER]
+    with st.form("plan_s5_form"):
+        picked = st.selectbox("① 你的目標", goal_options, key="plan_s5_goal_pick")
+        goal_text = st.text_input("目標的說明（選「其他」時必填）", value=prior.get("goal", ""), max_chars=100,
+                                  key="plan_s5_goal")
+        number = st.text_input("② 從報告中引用一個數字", value=prior.get("number", ""), max_chars=100,
+                               placeholder="例如：預備金只能撐 1.8 個月", key="plan_s5_number")
+        why = st.text_area(f"③ 為什麼選「{doc['scenario_name']}」？", value=prior.get("scenario_why", ""),
+                           max_chars=200, key="plan_s5_why")
+        tradeoff = st.text_area("④ 這個方案放棄了什麼，或要承擔什麼風險？", value=prior.get("tradeoff", ""),
+                                max_chars=200, key="plan_s5_tradeoff")
+        sent = st.form_submit_button("送出理由", type="primary")
+    if sent:
+        goal = goal_text.strip() if picked == GOAL_OTHER else (f"{picked}：{goal_text.strip()}" if goal_text.strip()
+                                                               else picked)
+        fields = {"goal": goal, "number": number, "scenario_why": why, "tradeoff": tradeoff}
         try:
-            if len(reason.strip()) < flow.MIN_REASON_CHARS:
-                raise flow.StepError(f"理由至少要 {flow.MIN_REASON_CHARS} 個字")
-            grade = grade_reason(pid, reason)
-            flow.submit_reason(pid, reason, grade)
+            errors = flow.validate_reason(fields)
+            if errors:
+                raise flow.StepError(errors[0])
+            grade = grade_reason(pid, fields)
+            flow.submit_reason(pid, fields, grade)
         except flow.StepError as exc:
             st.error(str(exc))
         else:
-            ask_coach("step_feedback", f"我的理由：{reason.strip()}")
+            ask_coach("step_feedback", "我的理由：" + "；".join(str(v).strip() for v in fields.values()))
             st.rerun()
-    if state.reason_grade:
+    if state.reason_grade and state.reason_struct and "legacy" not in state.reason_struct:
         g = state.reason_grade
-        st.markdown(f"**回饋**（順序 {g['priority']}/2、數字 {g['numbers']}/2、取捨 {g['tradeoff']}/2）：{g['feedback']}")
-    st.download_button("下載規劃書（Markdown）", flow.plan_markdown(doc, state.reason), file_name="my_plan.md",
-                       mime="text/markdown", key="plan_s6_download")
-    if 6 in state.completed and st.button("開始模擬財務人生", key="plan_s6_next", type="primary"):
-        _reset_nav()
-        flow.go_to(pid, 7)
-        st.rerun()
+        verified = state.reason_struct.get("number_verified")
+        st.markdown(f"**回饋**（目標 {g.get('goal', 0)}/2、數字 {g.get('numbers', 0)}/2、取捨 {g.get('tradeoff', 0)}/2）："
+                    f"{g['feedback']}")
+        st.caption("引用的數字：" + ("✓ 已在報告中找到" if verified else "沒有在報告中找到"))
+    elif state.reason_struct and "legacy" in state.reason_struct:
+        st.info("流程改版後，理由改成四欄，請重新填寫。")
+    st.download_button("下載規劃書（Markdown）", flow.plan_markdown(doc, state.reason_struct), file_name="my_plan.md",
+                       mime="text/markdown", key="plan_s5_download")
+    if 5 in state.completed and st.button("開始模擬財務人生", key="plan_s5_next", type="primary"):
+        _go_next(pid, flow.LIFE_STEP)
 
 
-def grade_reason(pid: str, reason: str) -> dict | None:
-    """規劃書理由的評分：交給 AI 評分員；沒有接上 AI 時回傳 None（改用規則評分）。"""
+def grade_reason(pid: str, fields: dict) -> dict | None:
+    """結構化理由的評分：交給 AI 評分員；沒有接上 AI 時回傳 None（改用規則評分）。"""
     try:
         from shared import entry
     except ImportError:
         return None
-    grade_fn = getattr(entry, "plan_grade_reason", None)
+    grade_fn = getattr(entry, "plan_grade_reason_v2", None)
     if grade_fn is None:
         return None
     with st.spinner("評分中…"):
-        return grade_fn(pid, reason)
+        return grade_fn(pid, fields)
 
 
-def step7(pid: str, profile: PlanProfile, state: flow.StepState) -> None:
-    """步驟 7：模擬財務人生（ui/life_page.py）。"""
+def step6(pid: str, profile: PlanProfile, state: flow.StepState) -> None:
+    """步驟 6：模擬財務人生（ui/life_page.py）。"""
     from ui import life_page
 
     life_page.render(pid, profile, state)
@@ -714,7 +817,6 @@ def render() -> None:
             step = int(page.split(".")[0])
             {1: lambda: step1(pid, state), 2: lambda: step2(pid, profile, state),
              3: lambda: step3(pid, profile, state), 4: lambda: step4(pid, profile, state),
-             5: lambda: step5(pid, profile, state), 6: lambda: step6(pid, profile, state),
-             7: lambda: step7(pid, profile, state)}[step]()
+             5: lambda: step5(pid, profile, state), 6: lambda: step6(pid, profile, state)}[step]()
     with side:
         coach_panel(pid, profile, state)

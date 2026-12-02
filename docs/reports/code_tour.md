@@ -443,3 +443,24 @@ A5 的目的是確保學生遇到可疑訊息時知道可以找誰，不是評�
 | system2/agents/life_reviewer.py | 依連線測試的結果加強：優點不能以紅燈為依據；輸入列出必須提到的指標與可當優點的依據；模板不重複句子 | `must_mention(inp)`、`strength_candidates(inp)` | |
 | README.md | 新增「模擬財務人生」一節 | | |
 | docs/reports/s2_life_report.md | L0–L5 的總報告 | | |
+
+## 規劃流程修訂 F1：資料結構、計算、6 步狀態機與畫面
+
+施工規格：docs/spec/architecture_flow.md 第 4–6、8.1–8.3、9、10.1–10.2、13、15 節；決策 D-33～D-50。
+
+| 檔案 | 改了什麼 | 主要函式（輸入 → 輸出） | 互動 |
+| --- | --- | --- | --- |
+| shared/plan/models.py | 新增目標（GoalItem）、優先順序、擔心的事；排序項目與分配用途一一對應 | `PlanProfile.goals／priority_ranking／worries`、`PRIORITY_SLOTS` | |
+| rules/plan_rules_2026.yaml、shared/plan/rules.py | 規則版本 2026.2：負債比門檻（示意）、方案數上下限、差異門檻、起點比例、衝擊測試 | | |
+| shared/plan/calc.py | 負債比、保障缺口、目標每月所需；報告七項指標；滑桿起點、可行性檢查、方案差異、方案比較指標、衝擊測試；完整度 8 項 | `report_metrics`、`default_allocation`、`validate_allocation -> list[str]`、`scenario_distinct`、`scenario_metrics`、`assess_shock` | 畫面與 MCP 工具共用 |
+| shared/plan/report.py（新） | 報告的 AI 輸入（依 R 分層）、程式填寫的範本報告、擔心對照（研究紀錄） | `report_input(profile, rules, raw)`、`template_report(profile, rules)`、`worry_match` | |
+| shared/plan/flow.py | 6 步狀態機（LIFE_STEP = 6）；StepState v2 與舊狀態轉換；報告的保存與確認；方案槽 1–3（命名、刪除、兩兩差異、選定條件）；結構化理由與規則評分 | `load_state`（自動轉換）、`ensure_report`、`confirm_report`、`save_scenario`、`choose_scenario`、`submit_reason`、`verify_number` | 只有畫面呼叫，不是 MCP 工具 |
+| shared/db.py | plan_scenarios 新增 name 欄位（舊資料庫自動補上）；改名、刪除方案；turns 的 trigger 新增 intake | `rename_plan_scenario`、`delete_plan_scenario` | |
+| shared/life/service.py、system2/life_prepare.py、system2/coordinator.py | 模擬財務人生改為第 6 步，一律用 flow.LIFE_STEP | | |
+| system2/plan_prepare.py、servers/finlit_profile.py、servers/finlit_practice.py | 新的步驟說明與允許清單；W 只在第 3–5 步；移除 get_plan_priorities 與 A10 的隱藏順序；get_plan_step 的新欄位 | `allowed_tools(step, levels)` | |
+| ui/plan_page.py、ui/life_page.py | 資料確認表（目標、排序、擔心）、報告頁與確認區、方案設計與比較表（不排名）、四欄理由 | `confirmation_form`、`step3`、`step4`、`step5` | 報告與評分的 AI 入口在 F3、F4 接上 |
+| tests/ | 新流程的計算、狀態機、畫面；共用 helper `xiaochen_at(step)` | | |
+
+**口試問題：把「排序」從評分改成使用者自己決定，不就沒有教育意義了嗎？**
+
+教育意義從「猜對答案」移到「看見後果」：使用者依自己的排序設計 2–3 個方案，系統用同一組指標（預備金何時到 3 個月、目標何時達成、利息、突發支出後還撐得住幾個月）呈現每個方案的後果，不標好壞。原本的建議順序（priority_check）仍保留在研究紀錄，用來比較「使用者自覺的問題」和「指標顯示的問題」。

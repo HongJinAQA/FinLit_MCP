@@ -1,6 +1,7 @@
-"""Coordinator 的 plan 模式：步驟允許清單、並行預先呼叫與 FALLBACK 文字（docs/spec/architecture_plan.md 第 6.3、7.3、8.2 節）。
+"""Coordinator 的 plan 模式：步驟允許清單、並行預先呼叫與 FALLBACK 文字
+（docs/spec/architecture_flow.md 第 11 節；原 docs/spec/architecture_plan.md 第 6.3、7.3、8.2 節）。
 
-- 能力憑證由這裡依同意項目與步驟簽發（D 一律有；R 需要使用者同意；W 在步驟 2 以後）。
+- 能力憑證由這裡依同意項目與步驟簽發（D 一律有；R 需要使用者同意；W 在第 3–5 步）。
 - PREPARE 以執行緒池同時呼叫各工具；結果依固定順序編號，與完成先後無關。每個工具有時間預算，
   逾時則略過並記錄（知識檢索逾時時回答不附參考來源）。
 """
@@ -12,23 +13,23 @@ from concurrent.futures import TimeoutError as FutureTimeout
 from pydantic import BaseModel
 
 from shared.plan import capability, flow, service
-from shared.plan.models import PRIORITY_LABELS
+from shared.plan.flow import LIFE_STEP
 from shared.schemas import ToolCallRecord
 from system2.mcp_client import ToolCaller, call_record
 
 BASE_TOOLS = ["validate_plan_profile", "search_docs"]
 CALC_TOOLS = ["get_plan_summary", "plan_cashflow", "plan_emergency_fund", "plan_debt_payoff"]
+SCENARIO_TOOLS = ["try_allocation"]
 STEP_NOTES: dict[int, str] = {
     1: "使用者在第 1 步「界定範圍」：說明這次只處理收支、負債與緊急預備金，保險、退休與投資之後再談。",
-    2: "使用者在第 2 步「蒐集資料」：依 validate_plan_profile 的缺漏與異常值追問，一次只問一項；"
-       "使用者要改數字時，用 propose_plan_update 提出變更。",
-    3: "使用者在第 3 步「財務健檢」：他已經先寫下自己認為最大的問題，再看儀表板。依摘要回饋，指出最需要注意的紅燈。",
-    4: "使用者在第 4 步「優先順序」：他要自己排出五個項目的處理順序。",
-    5: "使用者在第 5 步「方案試算」：比較方案時說明利息、還清月份與預備金的差異；投資以本金計算，不假設報酬。",
-    6: "使用者在第 6 步「我的規劃書」：針對他寫下的理由追問，幫他把順序、數字與取捨說清楚。",
+    2: "使用者在第 2 步「蒐集資料」，資料由畫面上的資料蒐集員處理；請他在對話中說明或直接填寫資料確認表。",
+    3: "使用者在第 3 步「初步分析報告」：畫面上已有系統產生的報告。說明數字的意義、用提問引導；"
+       "不要說他應該先做什麼，也不要評論他的優先順序。",
+    4: "使用者在第 4 步「方案試算與比較」：他要自己設計 2 到 3 個方案。說明各方案在預備金、目標、利息與衝擊測試上的差異；"
+       "不要說哪個方案比較好，用提問幫他看清楚取捨。投資以本金計算，不假設報酬。",
+    5: "使用者在第 5 步「我的規劃書」：他要分四欄寫下理由（目標、引用的數字、選擇的方案、接受的取捨）。"
+       "針對還沒寫清楚的欄位提問，不替他寫。",
 }
-HIDDEN_NOTE = "使用者還沒送出排序：不要直接說出或依序列出五個項目的建議順序，用提問引導他思考。"
-SHOWN_NOTE = "使用者已經送出排序，可以依 get_plan_priorities 說明建議順序與理由。"
 TRIGGER_NOTES: dict[str, str] = {
     "step_opening": "觸發方式：step_opening。使用者剛進入這一步，請用兩三句話說明這一步要做什麼，再問一個問題。",
     "step_feedback": "觸發方式：step_feedback。使用者剛在畫面上送出這一步的作答，內容在 <user_message>，請針對他的作答回饋。",
@@ -46,7 +47,7 @@ class PlanContext(BaseModel):
     hidden_order: list[list[str]] = []
     skipped: list[str] = []          # 逾時而略過的工具
     step: int = 1
-    blind_terms: list[str] = []      # 第 7 步（盲測）：不得出現的真實代號、名稱、年份
+    blind_terms: list[str] = []      # 模擬財務人生（盲測）：不得出現的真實代號、名稱、年份
     blind_replacements: dict[str, str] = {}
 
 
@@ -55,24 +56,22 @@ def levels_for(profile_id: str, step: int) -> list[capability.Level]:
     levels: list[capability.Level] = ["D"]
     if service.raw_allowed(profile_id):
         levels.append("R")
-    if 2 <= step <= 6:            # 第 7 步（模擬財務人生）不能修改檔案
+    if 3 <= step < LIFE_STEP:     # 第 2 步由資料蒐集員處理；模擬財務人生不能修改檔案
         levels.append("W")
     return levels
 
 
-def allowed_tools(step: int, ranking_submitted: bool, levels: list[str]) -> list[str]:
-    """依步驟開放給 LLM 的工具（第 6.3 節的允許清單）；第 7 步見 system2/life_prepare.py。"""
-    if step >= 7:
+def allowed_tools(step: int, levels: list[str]) -> list[str]:
+    """依步驟開放給 LLM 的工具（docs/spec/architecture_flow.md 第 11.2 節）；模擬財務人生見 life_prepare。"""
+    if step >= LIFE_STEP:
         from system2 import life_prepare
 
         return life_prepare.allowed_tools(levels)
     tools = list(BASE_TOOLS)
     if step >= 3:
         tools += CALC_TOOLS
-    if step >= 5 or (step == 4 and ranking_submitted):
-        tools.append("get_plan_priorities")
-    if step >= 5:
-        tools.append("try_allocation")
+    if step >= 4:
+        tools += SCENARIO_TOOLS
     if "W" in levels:
         tools.append("propose_plan_update")
     if "R" in levels:
@@ -85,9 +84,7 @@ def _specs(step: int, state: flow.StepState, profile_id: str, message: str, want
     specs: list[tuple] = [("get_plan_summary", {}, True)]
     if step <= 2:
         specs.append(("validate_plan_profile", {}, True))
-    if step >= 5 or (step == 4 and state.ranking_submitted):
-        specs.append(("get_plan_priorities", {}, True))
-    if step in (5, 6):
+    if step == 5:
         allocation = flow.chosen_allocation(profile_id)
         if allocation is not None:
             specs.append(("try_allocation", {**allocation.model_dump(), "months": 12}, True))
@@ -127,8 +124,8 @@ def run_specs(caller: ToolCaller, specs: list[tuple], bound: dict, ctx: PlanCont
 def prepare_plan(caller: ToolCaller, profile_id: str, step: int, message: str, trigger: str | None,
                  cap: str, levels: list[str], next_ref: int, tool_timeout_s: float, search_timeout_s: float,
                  top_k: int = 3) -> PlanContext:
-    """plan 模式的 PREPARE：並行預先呼叫，依固定順序編號。第 7 步交給 system2/life_prepare.py。"""
-    if step >= 7:
+    """plan 模式的 PREPARE：並行預先呼叫，依固定順序編號。模擬財務人生交給 system2/life_prepare.py。"""
+    if step >= LIFE_STEP:
         from system2 import life_prepare
 
         return life_prepare.prepare_life(caller, profile_id, message, trigger, cap, levels, next_ref,
@@ -137,14 +134,9 @@ def prepare_plan(caller: ToolCaller, profile_id: str, step: int, message: str, t
     wants_search = (trigger or "chat") == "chat" and len(message.strip()) >= 4
     specs = _specs(step, state, profile_id, message, wants_search)
     bound = {"cap": cap, "caller": "coordinator", "user_id": profile_id}
-    ctx = PlanContext(step=step, allowed_tools=allowed_tools(step, state.ranking_submitted, levels))
+    ctx = PlanContext(step=step, allowed_tools=allowed_tools(step, levels))
     run_specs(caller, specs, bound, ctx, next_ref, tool_timeout_s, search_timeout_s, top_k)
     ctx.notes.append(STEP_NOTES[step])
-    if step == 4:
-        ctx.notes.append(SHOWN_NOTE if state.ranking_submitted else HIDDEN_NOTE)
-    if step <= 4 and not state.ranking_submitted:
-        recommended = service.priorities(service.require_profile(profile_id)).data["recommended"]
-        ctx.hidden_order = [[PRIORITY_LABELS[k], *flow.ITEM_KEYWORDS[k]] for k in recommended]
     if trigger in TRIGGER_NOTES:
         ctx.notes.append(TRIGGER_NOTES[trigger])
     if ctx.skipped:

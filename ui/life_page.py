@@ -1,4 +1,4 @@
-"""模擬財務人生的畫面（docs/spec/architecture_life.md 第 16 節）；理財規劃練習室的第 7 步，只負責畫面。
+"""模擬財務人生的畫面（docs/spec/architecture_life.md 第 16 節）；理財規劃練習室的最後一步，只負責畫面。
 
 數字全部來自 shared/life/service.py；第 1–12 個月只用代稱與「第 n 個月」，真實標的與期間在年終才揭曉。
 """
@@ -31,8 +31,8 @@ def months_text(value: float | None) -> str:
 
 
 def render(pid: str, profile: PlanProfile, state: flow.StepState) -> None:
-    """第 7 步的進入點：還沒開始 → 開始頁；進行中 → 每月頁；完成 → 年終盤點。"""
-    st.header("⑦ 模擬財務人生")
+    """模擬財務人生的進入點：還沒開始 → 開始頁；進行中 → 每月頁；完成 → 年終盤點。"""
+    st.header("⑥ 模擬財務人生")
     if not life.started(pid):
         start_page(pid)
     elif life.finished(pid):
@@ -51,7 +51,7 @@ def start_page(pid: str) -> None:
                 "每個月會有一張卡片，你也可以調整分配、買賣 ETF 與股票、額外還款。")
     allocation = flow.chosen_allocation(pid)
     if allocation is None:
-        st.warning("請先在第 5 步選定一個方案。")
+        st.warning("請先在第 4 步選定一個方案。")
         return
     st.markdown("**你的計畫 v1（每月）**  \n" + "  \n".join(
         f"{ALLOCATION_LABELS[k]}：{v:,} 元" for k, v in allocation.model_dump().items() if v) or "（沒有分配）")
@@ -306,9 +306,9 @@ def _ai_review(pid: str, rerun: bool = False) -> dict | None:
 
 
 def full_plan_markdown(pid: str) -> str:
-    """完整規劃書：第 6 步的規劃書 + 年終盤點 + AI 評等。"""
+    """完整規劃書：第 5 步的規劃書 + 年終盤點 + AI 評等。"""
     _, state = flow.load_state(pid)
-    parts = [flow.plan_markdown(flow.plan_document(pid), state.reason)]
+    parts = [flow.plan_markdown(flow.plan_document(pid), state.reason_struct)]
     review = life.year_end(pid)
     parts.append("\n## 年終資產盤點\n")
     parts += [f"- {LIGHT_ICON[i.light]} {i.label}" for i in review.indicators]

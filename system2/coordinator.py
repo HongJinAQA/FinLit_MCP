@@ -116,7 +116,7 @@ class TurnSettings(BaseModel):
     coach_prompt_file: str = "system2/prompts/coach_v1.md"
     judge_prompt_file: str = "system2/prompts/judge_a9_v1.md"
     plan_prompt_file: str = "system2/prompts/plan_coach_v1.md"
-    life_prompt_file: str = "system2/prompts/life_coach_v1.md"   # plan 模式第 7 步（模擬財務人生）
+    life_prompt_file: str = "system2/prompts/life_coach_v1.md"   # plan 模式的模擬財務人生（flow.LIFE_STEP）
     plan_audit_rules: list[str] = ["A1", "A2", "A3", "A5", "A6", "A10"]
     plan_max_llm_calls: int = 4
     plan_max_retries: int = 2
@@ -407,7 +407,8 @@ def prepare_plan(run: _Run, req: TurnRequest, message: str) -> AnswerSheet:
 def _messages(run: _Run, sheet: AnswerSheet, flags: GuardFlags, message: str) -> list[dict]:
     """組出第一版草稿的訊息；觸發方式以額外的系統區訊息放在資料區之後。"""
     req = run.req
-    plan_prompt = run.settings.life_prompt_file if (req.plan_step or 0) >= 7 else run.settings.plan_prompt_file
+    plan_prompt = (run.settings.life_prompt_file if (req.plan_step or 0) >= plan_prepare.LIFE_STEP
+                   else run.settings.plan_prompt_file)
     prompt_file = {"coach": run.settings.coach_prompt_file, "plan": plan_prompt}.get(
         req.mode, run.settings.tutor_prompt_file)
     messages = build_messages(req.mode, load_prompt(prompt_file), sheet.records, message, req.history, flags,
@@ -535,7 +536,7 @@ def _run_turn(run: _Run, message: str) -> TurnOutcome:
         sheet = prepare_qa(run, message)
     elif req.mode == "plan":
         sheet = prepare_plan(run, req, message)
-        flags.blind_terms = sheet.blind_terms       # 第 7 步（盲測）才有
+        flags.blind_terms = sheet.blind_terms       # 模擬財務人生（盲測）才有
     else:
         sheet = prepare_coach(run, req)
         run.round_no = sheet.round_no

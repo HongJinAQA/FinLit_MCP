@@ -23,6 +23,8 @@ profile:
     - {name: 學貸, balance: 300000, annual_rate: 0.0175, min_payment: 2500, kind: student_loan}
   insurance: {medical: false, accident: false, life: false}
   goal_invest_monthly: 10000
+  goals:
+    - {name: 出國旅遊, amount: 60000, months: 12}
 event_rate: 0.35
 events:
   - {id: scooter, type: expense_shock, amount: -30000, text: 機車大修，花了 30,000 元。}

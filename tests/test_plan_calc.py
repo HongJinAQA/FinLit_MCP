@@ -5,8 +5,17 @@ import time
 import pytest
 
 from shared.plan import calc
-from shared.plan.models import Allocation, AssetItem, DebtItem, ExpenseItem, IncomeItem, Insurance, PlanProfile
-from tests.plan_helpers import rules, xiaochen
+from shared.plan.models import (
+    Allocation,
+    AssetItem,
+    DebtItem,
+    ExpenseItem,
+    GoalItem,
+    IncomeItem,
+    Insurance,
+    PlanProfile,
+)
+from tests.plan_helpers import rules, xiaochen, xiaochen_full
 
 
 def test_summary_matches_hand_calculation() -> None:
@@ -21,7 +30,7 @@ def test_summary_matches_hand_calculation() -> None:
     assert data["high_interest_monthly_interest"] == 500
     assert data["net_worth"] == 50000 - 340000
     assert data["lights"] == {"savings_rate": "green", "emergency_months": "red", "debt_service": "green",
-                              "high_interest_debt": "red"}
+                              "high_interest_debt": "red", "debt_to_asset": "red", "protection": "yellow"}
 
 
 def test_summary_formulas_show_substituted_values() -> None:
@@ -40,7 +49,7 @@ def test_calc_id_is_stable_and_input_dependent() -> None:
     assert a.calc_id == b.calc_id
     changed = xiaochen().model_copy(update={"goal_invest_monthly": 5000})
     assert calc.summarize(changed, rules()).calc_id != a.calc_id
-    assert a.rule_version == "plan-rules-2026.1"
+    assert a.rule_version == "plan-rules-2026.2"
 
 
 def test_money_rounds_half_up() -> None:
@@ -181,3 +190,93 @@ def test_calc_is_fast() -> None:
         durations.append(time.perf_counter() - t0)
     durations.sort()
     assert durations[int(len(durations) * 0.95) - 1] < 0.05
+
+
+# ---------------------------------------------------------------- 規劃流程修訂（docs/spec/architecture_flow.md 第 6 節）
+
+
+def test_flow_revision_verification_values() -> None:
+    """第 6.4 節的驗證值：負債比、保障缺口、目標每月所需、滑桿起點、衝擊金額。"""
+    profile = xiaochen_full()
+    data = calc.summarize(profile, rules()).data
+    assert data["debt_to_asset_ratio"] == 6.8 and data["lights"]["debt_to_asset"] == "red"
+    assert data["protection_gap"] == ["醫療險", "意外險"] and data["lights"]["protection"] == "yellow"
+    assert data["goal_monthly_need"] == 5000 and data["goal_need_ratio"] == 0.625
+    assert calc.default_allocation(profile, rules()) == Allocation(debt_extra=4000, emergency=2400, goal=1600)
+    shock = calc.assess_shock(profile, calc.default_allocation(profile, rules()), rules()).data
+    assert shock["amount"] == 28000 and shock["month"] == 6
+
+
+def test_report_metrics_has_seven_items_in_fixed_order() -> None:
+    """報告的七項指標：順序固定；目標所需沒有燈號；參考範圍由規則檔產生。"""
+    metrics = calc.report_metrics(xiaochen_full(), rules())
+    assert [m["key"] for m in metrics] == list(calc.REPORT_KEYS)
+    by = {m["key"]: m for m in metrics}
+    assert by["emergency_months"]["display"] == "1.8 個月" and by["emergency_months"]["reference"] == "一般常見 3 到 6 個月"
+    assert by["goals"]["light"] is None and "62.5%" in by["goals"]["display"]
+    assert "（示意）" in by["debt_to_asset"]["reference"]
+
+
+def test_validate_allocation_explains_how_to_fix() -> None:
+    """可行性檢查的四種錯誤：結餘不是正數、少分、多分、沒有負債卻額外還債。"""
+    profile = xiaochen_full()
+    assert calc.validate_allocation(profile, Allocation(debt_extra=8000), rules()) == []
+    assert "少 1,000 元" in calc.validate_allocation(profile, Allocation(debt_extra=7000), rules())[0]
+    assert "多 500 元" in calc.validate_allocation(profile, Allocation(debt_extra=8500), rules())[0]
+    no_debt = profile.model_copy(update={"debts": [], "no_debt_confirmed": True})
+    surplus = calc.summarize(no_debt, rules()).data["surplus"]
+    errors = calc.validate_allocation(no_debt, Allocation(debt_extra=1000, emergency=surplus - 1000), rules())
+    assert errors == ["你沒有負債，額外還債請填 0。"]
+    broke = profile.model_copy(update={"incomes": [IncomeItem(name="薪資", monthly=20000)]})
+    assert "沒有可以分配的錢" in calc.validate_allocation(broke, Allocation(), rules())[0]
+
+
+def test_scenario_distinct_uses_share_of_surplus() -> None:
+    """差異門檻：至少一個用途相差達每月結餘的 10%。"""
+    a = Allocation(debt_extra=4000, emergency=4000)
+    assert not calc.scenario_distinct(a, Allocation(debt_extra=4700, emergency=3300), 8000, rules())
+    assert calc.scenario_distinct(a, Allocation(debt_extra=4800, emergency=3200), 8000, rules())
+    assert calc.allocation_diff(a, Allocation(emergency=8000), 8000) == 0.5
+
+
+def test_scenario_metrics_goal_and_emergency_months() -> None:
+    """目標儲蓄池依目標順序累加；預備金達成月份；一開始就達到為 0。"""
+    profile = xiaochen_full().model_copy(update={"goals": [GoalItem(name="旅遊", amount=8000, months=3),
+                                                           GoalItem(name="機車", amount=8000, months=12)]})
+    data = calc.scenario_metrics(profile, Allocation(debt_extra=4000, goal=4000), rules(), 24).data
+    assert [g["reach_month"] for g in data["goals"]] == [2, 4]
+    assert [g["within_deadline"] for g in data["goals"]] == [True, True]
+    assert data["high_interest_free_month"] is not None and data["interest_12"] > 0
+    rich = profile.model_copy(update={"assets": [AssetItem(name="活存", value=500000)]})
+    assert calc.scenario_metrics(rich, Allocation(debt_extra=8000), rules(), 12).data["emergency_target_month"] == 0
+    with pytest.raises(ValueError, match="超過每月結餘"):
+        calc.scenario_metrics(profile, Allocation(invest=9000), rules())
+
+
+def test_assess_shock_takes_goal_savings_then_records_shortfall() -> None:
+    """衝擊測試：現金不夠時先扣目標儲蓄池，再不夠記為現金缺口；目標因此延後。"""
+    poor = xiaochen_full().model_copy(update={"assets": [AssetItem(name="活存", value=0)],
+                                              "goals": [GoalItem(name="旅遊", amount=20000, months=12)]})
+    data = calc.assess_shock(poor, Allocation(goal=8000), rules(), 24).data
+    assert data["amount"] == 28000
+    # 第 6 個月底：現金 0、目標儲蓄 48,000 → 扣 28,000 後剩 20,000；第 3 個月就已達成，延後 0
+    assert data["cash_shortfall"] == 0 and data["emergency_months_after"] == 0.0
+    late = poor.model_copy(update={"goals": [GoalItem(name="旅遊", amount=60000, months=12)]})
+    delayed = calc.assess_shock(late, Allocation(goal=8000), rules(), 24).data
+    # 沒有衝擊：第 8 個月 64,000 ≥ 60,000；有衝擊：第 6 個月剩 20,000，第 11 個月 60,000
+    assert delayed["goals"][0]["reach_month"] == 11 and delayed["goals"][0]["delay_months"] == 3
+    tiny = poor.model_copy(update={"goals": []})
+    paid = calc.assess_shock(tiny, Allocation(goal=2000, emergency=6000), rules(), 12).data
+    assert paid["cash_shortfall"] == 0 and paid["emergency_months_after"] == 0.2857   # 36,000 − 28,000 = 8,000
+    short = calc.assess_shock(tiny, Allocation(invest=8000), rules(), 12).data
+    assert short["cash_shortfall"] == 28000                  # 現金與目標儲蓄都是 0，投資不會被拿來付
+
+
+def test_validate_profile_has_eight_checks() -> None:
+    """完整度 8 項：缺漏的順序固定（收入、支出、資產、負債、保險、目標、排序、擔心）。"""
+    result = calc.validate_profile(xiaochen(), rules()).data
+    assert result["missing_keys"] == ["goals", "ranking", "worries"] and result["completeness"] == 0.625
+    assert calc.validate_profile(xiaochen_full(), rules()).data["completeness"] == 1.0
+    with pytest.raises(ValueError, match="五個項目"):
+        xiaochen_full().model_copy(update={}).model_validate({**xiaochen_full().model_dump(),
+                                                               "priority_ranking": ["investing"] * 5})

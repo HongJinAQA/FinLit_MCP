@@ -5,7 +5,7 @@
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 MAX_MONEY = 100_000_000          # 單一項目金額上限（1 億）
 DebtKind = Literal["credit_card", "student_loan", "mortgage", "car", "personal", "other"]
@@ -67,8 +67,19 @@ class Insurance(BaseModel):
     life: bool | None = None
 
 
+class GoalItem(BaseModel):
+    """使用者的一個目標：金額與希望幾個月內達成（docs/spec/architecture_flow.md 第 5.1 節）。"""
+
+    name: str = Field(min_length=1, max_length=20)
+    amount: int = Field(ge=1, le=MAX_MONEY)
+    months: int = Field(ge=1, le=120)
+
+
 class PlanProfile(BaseModel):
-    """一位使用者的理財檔案；version 用於樂觀鎖。"""
+    """一位使用者的理財檔案；version 用於樂觀鎖。
+
+    goals、priority_ranking、worries 是第 2 步一併蒐集的質化資料（規劃流程修訂）。
+    """
 
     profile_id: str
     mode: Literal["persona", "self"] = "self"
@@ -83,7 +94,17 @@ class PlanProfile(BaseModel):
     no_debt_confirmed: bool = False
     insurance: Insurance = Insurance()
     goal_invest_monthly: int = Field(default=0, ge=0, le=MAX_MONEY)
+    goals: list[GoalItem] = Field(default=[], max_length=3)
+    priority_ranking: list[PriorityItem] = []
+    worries: str = Field(default="", max_length=300)
     version: int = 0
+
+    @model_validator(mode="after")
+    def _check_ranking(self) -> "PlanProfile":
+        """排序必須是空清單，或五個項目的排列（不重複、不缺漏）。"""
+        if self.priority_ranking and sorted(self.priority_ranking) != sorted(PRIORITY_LABELS):
+            raise ValueError("優先順序要剛好排入五個項目，而且不能重複")
+        return self
 
 
 class Allocation(BaseModel):
@@ -102,6 +123,11 @@ class Allocation(BaseModel):
 
 ALLOCATION_LABELS: dict[str, str] = {
     "debt_extra": "額外還債", "emergency": "預備金", "insurance": "保費", "goal": "目標儲蓄", "invest": "投資",
+}
+# 排序項目 ↔ 分配用途（一一對應；決策 D-36）
+PRIORITY_SLOTS: dict[str, str] = {
+    "high_interest_debt": "debt_extra", "emergency_fund": "emergency", "insurance": "insurance",
+    "goal_saving": "goal", "investing": "invest",
 }
 
 

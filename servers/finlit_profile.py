@@ -58,24 +58,6 @@ def get_plan_summary(cap: str = "", caller: Caller = "agent") -> ToolResult:
 
 
 @tool_function(SOURCE)
-def get_plan_priorities(cap: str = "", caller: Caller = "agent") -> ToolResult:
-    """讀取五個項目（還清高利負債、存緊急預備金、補足基本保障、為目標儲蓄、開始投資）的狀態、理由與建議順序。
-
-    Args:
-        cap: 能力憑證（由系統綁定）
-        caller: 呼叫者（由系統綁定）
-    """
-    try:
-        capability = authorize(cap, "D")
-    except CapabilityError as exc:
-        return _forbidden("get_plan_priorities", exc)
-    result = service.priorities(service.require_profile(capability.pid))
-    log_access(capability, "get_plan_priorities", "D", ["priorities"], None, caller)
-    return ok("get_plan_priorities", SOURCE, {**result.data, "calc_id": result.calc_id,
-                                              "rule_version": result.rule_version})
-
-
-@tool_function(SOURCE)
 def try_allocation(debt_extra: int = 0, emergency: int = 0, insurance: int = 0, goal: int = 0, invest: int = 0,
                    months: int = 12, cap: str = "", caller: Caller = "agent") -> ToolResult:
     """試算一種每月結餘分配（額外還債、存預備金、保費、目標儲蓄、投資，單位：元／月）在 months 個月後的結果。
@@ -207,7 +189,7 @@ def get_fact_sheet(cap: str = "", caller: Caller = "agent") -> ToolResult:
     return ok("get_fact_sheet", SOURCE, data)
 
 
-TOOLS = [get_plan_summary, get_plan_priorities, try_allocation, validate_plan_profile, get_plan_raw,
+TOOLS = [get_plan_summary, try_allocation, validate_plan_profile, get_plan_raw,
          propose_plan_update, get_fact_sheet]
 
 

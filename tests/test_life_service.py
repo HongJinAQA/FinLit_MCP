@@ -12,6 +12,7 @@ from shared.life import service as life
 from shared.life.models import CardChoice, MonthDecisions, OrderInput
 from shared.plan import flow
 from shared.plan import service as plan_service
+from shared.plan.flow import LIFE_STEP
 from tests.fakes import use_temp_config
 from tests.plan_helpers import ready_for_life
 
@@ -141,7 +142,7 @@ def test_twelve_months_year_end_restart_and_delete() -> None:
     _play(pid, 12)
     assert life.finished(pid)
     _, state = flow.load_state(pid)
-    assert 7 in state.completed
+    assert LIFE_STEP in state.completed
     review = life.year_end(pid)
     assert len(review.indicators) == 6 and review.reference_grade in review.allowed_grades
     assert db.get_life_review(pid) is not None
@@ -150,7 +151,7 @@ def test_twelve_months_year_end_restart_and_delete() -> None:
     life.restart(pid)
     assert not life.started(pid)
     _, state = flow.load_state(pid)
-    assert 7 not in state.completed and not flow.life_locked(pid)
+    assert LIFE_STEP not in state.completed and not flow.life_locked(pid)
     life.start(pid)
     _play(pid, 1)
     plan_service.delete_all(pid)

@@ -221,6 +221,12 @@ class PlanSettings(BaseModel):
     cap_ttl_s: int = 60
     retention_days: int = 90
     prefetch_opening: bool = False
+    # 規劃流程修訂（docs/spec/architecture_flow.md 第 4.1 節）
+    intake_prompt_file: str = "system2/prompts/plan_intake_v1.md"
+    report_prompt_file: str = "system2/prompts/plan_report_v1.md"
+    intake_history_turns: int = 6
+    report_max_reruns: int = 3
+    scenario_horizon_months: int = 60
 
 
 class LifeSettings(BaseModel):
