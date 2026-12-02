@@ -31,7 +31,6 @@ _SERVER_KIND: dict[str, Kind] = {
 }
 _PLAN_TITLES: dict[str, str] = {
     "get_plan_summary": "你的財務健檢摘要",
-    "get_plan_priorities": "優先順序檢查",
     "try_allocation": "方案試算",
     "validate_plan_profile": "資料完整度檢查",
     "get_plan_raw": "你的收支明細",

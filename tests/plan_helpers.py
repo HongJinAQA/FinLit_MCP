@@ -1,6 +1,6 @@
 """理財規劃測試共用的資料：小陳的檔案（docs/spec/architecture_plan.md 第 5.5 節的驗證值）與規則。"""
 
-from shared.plan.models import AssetItem, DebtItem, ExpenseItem, IncomeItem, Insurance, PlanProfile
+from shared.plan.models import AssetItem, DebtItem, ExpenseItem, GoalItem, IncomeItem, Insurance, PlanProfile
 from shared.plan.rules import PlanRules, load_rules
 
 RULES_FILE = "rules/plan_rules_2026.yaml"
@@ -26,17 +26,71 @@ def xiaochen(profile_id: str = "p-test") -> PlanProfile:
     )
 
 
+RANKING = ["high_interest_debt", "emergency_fund", "goal_saving", "insurance", "investing"]
+
+
+def xiaochen_full(profile_id: str = "p-test") -> PlanProfile:
+    """小陳加上第 2 步的質化資料：目標（出國旅遊 60,000 元、12 個月）、排序與擔心的事。"""
+    return xiaochen(profile_id).model_copy(update={
+        "goals": [GoalItem(name="出國旅遊", amount=60000, months=12)], "priority_ranking": list(RANKING),
+        "worries": "卡債的利息好像很高"})
+
+
+def finish_data(pid: str, ranking: list[str] | None = None, worries: str = "卡債利息太高，預備金也不夠") -> None:
+    """補上第 2 步的排序與擔心的事（練習角色的檔案已有數字與目標），並完成第 2 步；需要暫存資料庫。"""
+    from shared.plan import flow, service
+
+    profile = service.require_profile(pid)
+    service.save_profile(profile.model_copy(update={"priority_ranking": list(ranking or RANKING),
+                                                    "worries": worries}))
+    flow.complete_data(pid)
+
+
+def two_scenarios(pid: str) -> int:
+    """存兩個有差異的方案（方案 1 為排序起點、方案 2 全部存預備金），回傳方案 1 的 id。"""
+    from shared.plan import flow, service
+    from shared.plan.models import Allocation
+
+    profile = service.require_profile(pid)
+    first = flow.save_scenario(pid, 1, flow.default_allocation(profile))
+    surplus = service.summary(profile).data["surplus"]
+    flow.save_scenario(pid, 2, Allocation(emergency=surplus))
+    return first["id"]
+
+
+REASON = {"goal": "出國旅遊，12 個月內存到 60,000 元", "number": "預備金只能撐 1.8 個月",
+          "scenario_why": "先降低卡債的利息，同時慢慢補預備金", "tradeoff": "出國要延後，萬一有突發支出預備金還是不太夠"}
+
+
 def ready_for_life(persona_id: str = "plan_xiaochen") -> str:
-    """建立練習角色並完成第 1–6 步（選定預設分配），回傳 profile_id；需要暫存資料庫。"""
+    """建立練習角色並完成第 1–5 步（選定依排序的起點方案），回傳 profile_id；需要暫存資料庫。"""
     from shared.plan import flow, service
 
     pid = service.create_profile("persona", persona_id).profile_id
     flow.complete_scope(pid, True)
-    flow.complete_data(pid)
-    flow.submit_problem(pid, "卡債利息太高，預備金也不夠")
-    recommended = service.priorities(service.require_profile(pid)).data["recommended"]
-    flow.submit_ranking(pid, list(recommended))
-    scenario = flow.save_scenario(pid, "A", flow.default_allocation(service.require_profile(pid)))
-    flow.choose_scenario(pid, scenario["id"])
-    flow.submit_reason(pid, "先還高利率的卡債，再把預備金存到三個月，最後才開始投資，因為利息比報酬確定。")
+    finish_data(pid)
+    flow.ensure_report(pid)
+    flow.confirm_report(pid, True)
+    chosen = two_scenarios(pid)
+    flow.choose_scenario(pid, chosen)
+    flow.submit_reason(pid, REASON)
+    return pid
+
+
+def xiaochen_at(step: int) -> str:
+    """建立小陳並走到第 step 步（之前的步驟都完成）；回傳 profile_id；需要暫存資料庫。"""
+    from shared.plan import flow, service
+
+    pid = service.create_profile("persona", "plan_xiaochen").profile_id
+    if step > 1:
+        flow.complete_scope(pid, True)
+    if step > 2:
+        finish_data(pid)
+    if step > 3:
+        flow.ensure_report(pid)
+        flow.confirm_report(pid, True)
+    if step > 4:
+        flow.choose_scenario(pid, two_scenarios(pid))
+    if step > 5:
+        flow.submit_reason(pid, REASON)
     return pid

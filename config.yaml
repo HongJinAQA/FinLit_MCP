@@ -124,6 +124,12 @@ plan:
   cap_ttl_s: 60               # 能力憑證有效秒數
   retention_days: 90          # 對話與工具紀錄保存天數
   prefetch_opening: false     # true 時進入步驟就在背景預先產生教練開場評語（會消耗額度）
+  # 規劃流程修訂（docs/spec/architecture_flow.md 第 4.1 節）
+  intake_prompt_file: "system2/prompts/plan_intake_v1.md"
+  report_prompt_file: "system2/prompts/plan_report_v1.md"
+  intake_history_turns: 6       # 送給資料蒐集員的最近對話輪數
+  report_max_reruns: 3          # 報告「重新產生」每個檔案版本最多幾次
+  scenario_horizon_months: 60   # 方案比較的試算月數（找出達成月份用）
 # ---------- 模擬財務人生（docs/spec/architecture_life.md） ----------
 life:
   history_dir: "data/history"           # 2022 年真實行情（scripts/fetch_history.py 下載），直接讀 CSV、不匯入資料庫

@@ -24,6 +24,8 @@ profile:
   no_debt_confirmed: true
   insurance: {medical: true, accident: true, life: false}
   goal_invest_monthly: 5000
+  goals:
+    - {name: 進修課程, amount: 30000, months: 6}
 event_rate: 0.35
 events:
   - {id: dentist, type: expense_shock, amount: -8000, text: 看牙醫自費 8,000 元。}

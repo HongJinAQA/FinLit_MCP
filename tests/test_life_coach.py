@@ -11,6 +11,7 @@ import pytest
 from shared.life import service as life
 from shared.plan import capability
 from shared.plan import service as plan_service
+from shared.plan.flow import LIFE_STEP
 from system2 import plan_answer, plan_prepare, plan_stream
 from tests.fakes import FakeLLM
 from tests.plan_helpers import ready_for_life
@@ -54,7 +55,7 @@ def test_step_seven_uses_life_prompt_tools_and_prefetch() -> None:
     """第 7 步：用 life_coach 提示詞；預先呼叫客戶資料表與本月狀況；不開放 propose_plan_update。"""
     pid = _started()
     llm = FakeLLM(["這張卡片的每個選項對現金的影響不同，你最在意哪一點？"])
-    result = plan_answer.plan_reply(pid, "s1", 7, "chat", "這個月要怎麼選", [], caller=caller(), llm=llm)
+    result = plan_answer.plan_reply(pid, "s1", LIFE_STEP, "chat", "這個月要怎麼選", [], caller=caller(), llm=llm)
     assert result.error is None and result.audit is not None and result.audit.passed
     messages = llm.calls[0]["messages"]
     assert "模擬財務人生" in messages[0]["content"] and "盲測" in messages[0]["content"]
@@ -69,7 +70,7 @@ def test_step_seven_uses_life_prompt_tools_and_prefetch() -> None:
 def test_real_names_and_years_are_masked() -> None:
     """回答提到真實名稱或年份時，G-O4 換成代稱與「某一年」。"""
     pid = _started()
-    result = plan_answer.plan_reply(pid, "s1", 7, "chat", "這個月要怎麼選", [], caller=caller(),
+    result = plan_answer.plan_reply(pid, "s1", LIFE_STEP, "chat", "這個月要怎麼選", [], caller=caller(),
                                     llm=FakeLLM([LEAK]))
     assert "長榮航" not in result.text and "2022" not in result.text
     assert "股票 C" in result.text and "某一年" in result.text
@@ -78,7 +79,7 @@ def test_real_names_and_years_are_masked() -> None:
 def test_stream_masks_each_sentence_before_showing() -> None:
     """逐句串流：每一句先遮盲測詞才送到畫面。"""
     pid = _started()
-    events = list(plan_stream.plan_reply_stream(pid, "s1", 7, "chat", "這個月要怎麼選", [], caller=caller(),
+    events = list(plan_stream.plan_reply_stream(pid, "s1", LIFE_STEP, "chat", "這個月要怎麼選", [], caller=caller(),
                                                 llm=FakeLLM([LEAK]),
                                                 stream=FakeStream(["長榮航這個月波動很大。", "你打算怎麼面對？"])))
     sentences = [e.text for e in events if e.type == "sentence"]
@@ -88,19 +89,19 @@ def test_stream_masks_each_sentence_before_showing() -> None:
 
 
 def test_allowlist_and_levels_for_step_seven() -> None:
-    """第 7 步沒有 W；年終後才有 get_life_review；有 R 時才有 get_plan_raw。"""
+    """模擬財務人生沒有 W；年終後才有 get_life_review；有 R 時才有 get_plan_raw。"""
     pid = _started()
-    assert "W" not in plan_prepare.levels_for(pid, 7)
-    assert "W" in plan_prepare.levels_for(pid, 6)
-    tools = plan_prepare.allowed_tools(7, True, ["D"])
+    assert "W" not in plan_prepare.levels_for(pid, LIFE_STEP)
+    assert "W" in plan_prepare.levels_for(pid, LIFE_STEP - 1)
+    tools = plan_prepare.allowed_tools(LIFE_STEP, ["D"])
     assert "get_life_review" not in tools and "get_plan_raw" not in tools
-    assert "get_plan_raw" in plan_prepare.allowed_tools(7, True, ["D", "R"])
+    assert "get_plan_raw" in plan_prepare.allowed_tools(LIFE_STEP, ["D", "R"])
 
 
 def test_fallback_uses_fact_sheet() -> None:
-    """LLM 一直出錯時，第 7 步的降級回覆列出客戶資料表的比例，不出現金額。"""
+    """LLM 一直出錯時，模擬財務人生的降級回覆列出客戶資料表的比例，不出現金額。"""
     pid = _started()
-    result = plan_answer.plan_reply(pid, "s1", 7, "chat", "這個月要怎麼選", [], caller=caller(),
+    result = plan_answer.plan_reply(pid, "s1", LIFE_STEP, "chat", "這個月要怎麼選", [], caller=caller(),
                                     llm=FakeLLM(["建議你買股票 A，保證會漲。"]))
     assert result.audit is not None
     if result.audit.fallback:

@@ -14,6 +14,7 @@ from typing import Literal
 
 from shared.plan.models import (
     PRIORITY_LABELS,
+    PRIORITY_SLOTS,
     Allocation,
     CalcResult,
     DebtItem,
@@ -24,6 +25,12 @@ from shared.plan.models import (
 from shared.plan.rules import PlanRules
 
 Strategy = Literal["avalanche", "snowball"]
+# 檔案完整度的檢查項目（順序固定；docs/spec/architecture_flow.md 第 5.3 節）
+MISSING_LABELS: dict[str, str] = {
+    "income": "至少一筆收入", "expenses": "至少一筆生活支出", "assets": "至少一筆資產（例如活存）",
+    "debts": "負債清單，或勾選「我沒有負債」", "insurance": "醫療、意外、壽險三題都要回答",
+    "goals": "至少一個目標（金額與期限）", "ranking": "五件事的優先順序", "worries": "你最擔心的事",
+}
 SCHEDULE_PREVIEW_MONTHS = 24
 _STATUS_RANK = {"urgent": 0, "needed": 0, "later": 1, "ok": 2, "na": 3}
 
@@ -70,7 +77,7 @@ def _result(kind: str, payload: object, rules: PlanRules, data: dict, formulas: 
 def _profile_payload(profile: PlanProfile) -> dict:
     """計算用到的檔案內容（不含 profile_id、version 等與計算無關的欄位）。"""
     return profile.model_dump(include={"incomes", "expenses", "assets", "debts", "insurance", "dependents",
-                                       "goal_invest_monthly"})
+                                       "goal_invest_monthly", "goals"})
 
 
 # ---------------------------------------------------------------- 單項計算
@@ -128,6 +135,32 @@ def _light_high_bad(value: float, yellow_from: float, red_from: float) -> Light:
     return "yellow" if value >= yellow_from else "green"
 
 
+def protection_gap(profile: PlanProfile) -> list[str]:
+    """缺少的基本保障：醫療險、意外險沒有投保時列入；有扶養人口且沒有壽險時列入壽險。"""
+    ins = profile.insurance
+    gap = [label for key, label in (("medical", "醫療險"), ("accident", "意外險")) if getattr(ins, key) is not True]
+    if profile.dependents > 0 and ins.life is not True:
+        gap.append("壽險")
+    return gap
+
+
+def protection_light(profile: PlanProfile) -> Light:
+    """保障缺口的燈號：有扶養人口且沒有壽險紅燈；醫療或意外險沒有黃燈；否則綠燈。"""
+    ins = profile.insurance
+    if profile.dependents > 0 and ins.life is not True:
+        return "red"
+    if ins.medical is not True or ins.accident is not True:
+        return "yellow"
+    return "green"
+
+
+def _debt_asset_light(value: float | None, debt_total: int, rules: PlanRules) -> Light:
+    """負債比的燈號（門檻為示意值）；資產為 0 時，有負債紅燈、沒有負債綠燈。"""
+    if value is None:
+        return "red" if debt_total > 0 else "green"
+    return _light_high_bad(value, rules.debt_asset_warn, rules.debt_asset_danger)
+
+
 def summarize(profile: PlanProfile, rules: PlanRules) -> CalcResult:
     """整份檔案的財務健檢指標（第 5.4 節 summarize 的公式）。"""
     income = sum(i.monthly for i in profile.incomes)
@@ -145,6 +178,9 @@ def summarize(profile: PlanProfile, rules: PlanRules) -> CalcResult:
     high_interest = sum(money(d.balance * d.annual_rate / 12) for d in high)
     debt_service = ratio(min_payments / income) if income > 0 else 0.0
     net_worth = asset_total - debt_total
+    debt_to_asset = ratio(debt_total / asset_total) if asset_total > 0 else None
+    gap = protection_gap(profile)
+    goal_need = sum(math.ceil(g.amount / g.months) for g in profile.goals)
     surplus = cf.data["surplus"]
     savings_rate = cf.data["savings_rate"]
     months = ef.data["months"]
@@ -157,6 +193,12 @@ def summarize(profile: PlanProfile, rules: PlanRules) -> CalcResult:
                     value=high_interest),
         FormulaStep(name="淨資產", formula="資產合計 − 負債合計",
                     substituted=f"{fmt(asset_total)} − {fmt(debt_total)}", value=net_worth),
+        FormulaStep(name="負債比", formula="負債合計 ÷ 資產合計",
+                    substituted=f"{fmt(debt_total)} ÷ {fmt(asset_total)}",
+                    value=debt_to_asset if debt_to_asset is not None else 0.0),
+        FormulaStep(name="目標每月所需", formula="Σ 向上取整（目標金額 ÷ 月數）",
+                    substituted=" + ".join(f"{fmt(g.amount)} ÷ {g.months}" for g in profile.goals) or "0",
+                    value=goal_need),
     ]
     lights: dict[str, Light] = {
         "savings_rate": _light_low_bad(savings_rate, rules.savings_rate_warn, rules.savings_rate_good)
@@ -164,6 +206,8 @@ def summarize(profile: PlanProfile, rules: PlanRules) -> CalcResult:
         "emergency_months": _light_low_bad(months, rules.emergency_months_min, rules.emergency_months_target),
         "debt_service": _light_high_bad(debt_service, rules.debt_service_warn, rules.debt_service_danger),
         "high_interest_debt": "red" if high else "green",
+        "debt_to_asset": _debt_asset_light(debt_to_asset, debt_total, rules),
+        "protection": protection_light(profile),
     }
     data = {
         "income_total": income, "living_expenses": living, "min_payments": min_payments, "outflow": outflow,
@@ -173,6 +217,8 @@ def summarize(profile: PlanProfile, rules: PlanRules) -> CalcResult:
         "high_interest_debt": high_balance, "high_interest_count": len(high),
         "high_interest_monthly_interest": high_interest, "net_worth": net_worth,
         "goal_invest_monthly": profile.goal_invest_monthly, "lights": lights,
+        "debt_to_asset_ratio": debt_to_asset, "protection_gap": gap, "goal_monthly_need": goal_need,
+        "goal_need_ratio": ratio(goal_need / surplus) if surplus > 0 else None,
     }
     return _result("summary", _profile_payload(profile), rules, data, formulas)
 
@@ -464,7 +510,9 @@ def months_to_target(gap: int, monthly: int) -> int | None:
 def validate_profile(profile: PlanProfile, rules: PlanRules) -> CalcResult:
     """檢查檔案是否完整與有沒有異常值（步驟 2 的完成條件；第 7.1 節）。
 
-    完整度 = 五個檢查項目中已滿足的比例：收入、支出、資產、負債（或勾選沒有負債）、三種保險都已回答。
+    完整度 = 八個檢查項目中已滿足的比例：收入、支出、資產、負債（或勾選沒有負債）、三種保險都已回答，
+    以及規劃流程修訂新增的目標、優先順序、擔心的事（docs/spec/architecture_flow.md 第 5.3 節）。
+    missing 的順序固定，第 2 步的追問也依這個順序。
     """
     checks = {
         "income": bool(profile.incomes),
@@ -472,9 +520,11 @@ def validate_profile(profile: PlanProfile, rules: PlanRules) -> CalcResult:
         "assets": bool(profile.assets),
         "debts": bool(profile.debts) or profile.no_debt_confirmed,
         "insurance": None not in (profile.insurance.medical, profile.insurance.accident, profile.insurance.life),
+        "goals": bool(profile.goals),
+        "ranking": len(profile.priority_ranking) == len(PRIORITY_LABELS),
+        "worries": len(profile.worries.strip()) >= 2,
     }
-    labels = {"income": "至少一筆收入", "expenses": "至少一筆生活支出", "assets": "至少一筆資產（例如活存）",
-              "debts": "負債清單，或勾選「我沒有負債」", "insurance": "醫療、意外、壽險三題都要回答"}
+    labels = MISSING_LABELS
     missing = [labels[k] for k, ok in checks.items() if not ok]
     anomalies: list[str] = []
     income = sum(i.monthly for i in profile.incomes)
@@ -492,5 +542,241 @@ def validate_profile(profile: PlanProfile, rules: PlanRules) -> CalcResult:
         if i.monthly > 2_000_000:
             anomalies.append(f"{i.name} 每月 {fmt(i.monthly)} 元，請確認是不是填成年收入")
     completeness = ratio(sum(checks.values()) / len(checks))
-    data = {"completeness": completeness, "checks": checks, "missing": missing, "anomalies": anomalies}
-    return _result("validate", _profile_payload(profile) | {"no_debt": profile.no_debt_confirmed}, rules, data, [])
+    data = {"completeness": completeness, "checks": checks, "missing": missing, "anomalies": anomalies,
+            "missing_keys": [k for k, ok in checks.items() if not ok]}
+    payload = _profile_payload(profile) | {"no_debt": profile.no_debt_confirmed,
+                                           "ranking": profile.priority_ranking, "worries": profile.worries}
+    return _result("validate", payload, rules, data, [])
+
+
+# ---------------------------------------------------------------- 初步分析報告的指標（docs/spec/architecture_flow.md 第 6.2 節）
+
+REPORT_KEYS = ("savings_rate", "emergency_months", "debt_service", "debt_to_asset", "high_interest_debt",
+               "protection_gap", "goals")
+REPORT_LABELS: dict[str, str] = {
+    "savings_rate": "結餘率", "emergency_months": "預備金可撐月數", "debt_service": "每月還款負擔",
+    "debt_to_asset": "負債比", "high_interest_debt": "高利負債", "protection_gap": "保障缺口", "goals": "目標所需",
+}
+_REPORT_LIGHTS = {"savings_rate": "savings_rate", "emergency_months": "emergency_months", "debt_service": "debt_service",
+                  "debt_to_asset": "debt_to_asset", "high_interest_debt": "high_interest_debt",
+                  "protection_gap": "protection"}
+_REPORT_FORMULAS = {"savings_rate": "儲蓄率", "emergency_months": "預備金月數", "debt_service": "每月還款負擔",
+                    "debt_to_asset": "負債比", "high_interest_debt": "高利負債月息", "goals": "目標每月所需"}
+
+
+def _p(value: float) -> str:
+    """門檻的百分比文字，例如 0.1 → 10%。"""
+    return f"{value * 100:g}%"
+
+
+def report_metrics(profile: PlanProfile, rules: PlanRules) -> list[dict]:
+    """報告的七項指標（順序固定）：key、label、value、display、light（goals 為 None）、reference、formula。"""
+    s = summarize(profile, rules).data
+    lights = s["lights"]
+    months = s["emergency_months"]
+    gap = s["protection_gap"]
+    goal_ratio = s["goal_need_ratio"]
+    if not profile.goals:
+        goal_text = "沒有目標"
+    else:
+        goal_text = f"每月需要 {fmt(s['goal_monthly_need'])} 元"
+        goal_text += f"，佔結餘 {pct(goal_ratio)}" if goal_ratio is not None else "，每月結餘不是正數"
+    values: dict[str, tuple] = {
+        "savings_rate": (s["savings_rate"], pct(s["savings_rate"]),
+                         f"低於 {_p(rules.savings_rate_warn)} 為紅燈，{_p(rules.savings_rate_good)} 以上為綠燈"),
+        "emergency_months": (months, "—" if months is None else f"{months:.1f} 個月",
+                             f"一般常見 {rules.emergency_months_min:g} 到 {rules.emergency_months_target:g} 個月"),
+        "debt_service": (s["debt_service_ratio"], pct(s["debt_service_ratio"]),
+                         f"{_p(rules.debt_service_warn)} 以上為黃燈，{_p(rules.debt_service_danger)} 以上為紅燈"),
+        "debt_to_asset": (s["debt_to_asset_ratio"],
+                          "—（沒有資產）" if s["debt_to_asset_ratio"] is None else pct(s["debt_to_asset_ratio"]),
+                          f"{_p(rules.debt_asset_warn)} 以上為黃燈，{_p(rules.debt_asset_danger)} 以上為紅燈（示意）"),
+        "high_interest_debt": (s["high_interest_monthly_interest"],
+                               f"每月利息約 {fmt(s['high_interest_monthly_interest'])} 元" if s["high_interest_count"]
+                               else "沒有", f"年利率 {_p(rules.high_interest_rate)} 以上視為高利"),
+        "protection_gap": (len(gap), "缺：" + "、".join(gap) if gap else "沒有缺口", "醫療險、意外險；有扶養人口時含壽險"),
+        "goals": (goal_ratio, goal_text, "目標每月所需佔每月結餘的比例"),
+    }
+    metrics = []
+    for key in REPORT_KEYS:
+        value, display, reference = values[key]
+        metrics.append({"key": key, "label": REPORT_LABELS[key], "value": value, "display": display,
+                        "light": lights.get(_REPORT_LIGHTS[key]) if key in _REPORT_LIGHTS else None,
+                        "reference": reference, "formula": _REPORT_FORMULAS.get(key)})
+    return metrics
+
+
+# ---------------------------------------------------------------- 方案（docs/spec/architecture_flow.md 第 6.3 節）
+
+
+def applicable_slots(profile: PlanProfile) -> set[str]:
+    """適用的分配用途：額外還債要有負債、保費要有保障缺口；其餘三個用途永遠適用。"""
+    slots = {"emergency", "goal", "invest"}
+    if any(d.balance > 0 for d in profile.debts):
+        slots.add("debt_extra")
+    if protection_gap(profile):
+        slots.add("insurance")
+    return slots
+
+
+def default_allocation(profile: PlanProfile, rules: PlanRules) -> Allocation:
+    """滑桿起點：依使用者的排序，把每月結餘依 default_weights 分給前幾個適用的用途（決策 D-38）。
+
+    沒有排序或結餘 ≤ 0 時全部為 0。這是「依你的排序試算」的起點，不是推薦。
+    """
+    surplus = summarize(profile, rules).data["surplus"]
+    values = {k: 0 for k in Allocation.model_fields}
+    if surplus <= 0 or not profile.priority_ranking:
+        return Allocation(**values)
+    usable = applicable_slots(profile)
+    slots = [PRIORITY_SLOTS[k] for k in profile.priority_ranking if PRIORITY_SLOTS[k] in usable]
+    weights = rules.default_weights[:len(slots)]
+    total_w = sum(weights)
+    amounts = [money(surplus * w / total_w) for w in weights]
+    amounts[0] += surplus - sum(amounts)
+    for slot, amount in zip(slots, amounts):
+        values[slot] = amount
+    return Allocation(**values)
+
+
+def validate_allocation(profile: PlanProfile, allocation: Allocation, rules: PlanRules) -> list[str]:
+    """方案的可行性檢查（設計原則 2）；回傳說明修正方式的錯誤訊息，空清單代表可行。
+
+    負債的最低還款在計算結餘時已先扣除，是必付項目，不在分配內（決策 D-37）。
+    """
+    surplus = summarize(profile, rules).data["surplus"]
+    if surplus <= 0:
+        return [f"每月結餘是 {fmt(surplus)} 元，沒有可以分配的錢；請回第 2 步確認收支。"]
+    errors = []
+    total = allocation.total()
+    if total < surplus:
+        errors.append(f"分配合計 {fmt(total)} 元，比每月結餘 {fmt(surplus)} 元少 {fmt(surplus - total)} 元；"
+                      f"請把 {fmt(surplus - total)} 元分到任一個用途（例如預備金）。")
+    elif total > surplus:
+        errors.append(f"分配合計 {fmt(total)} 元，比每月結餘 {fmt(surplus)} 元多 {fmt(total - surplus)} 元；"
+                      f"請從任一個用途減少 {fmt(total - surplus)} 元。")
+    if allocation.debt_extra > 0 and not any(d.balance > 0 for d in profile.debts):
+        errors.append("你沒有負債，額外還債請填 0。")
+    return errors
+
+
+def allocation_diff(a: Allocation, b: Allocation, surplus: int) -> float:
+    """兩個方案各用途差距的最大值 ÷ 每月結餘（比率）；結餘 ≤ 0 時為 0。"""
+    if surplus <= 0:
+        return 0.0
+    da, dbb = a.model_dump(), b.model_dump()
+    return ratio(max(abs(da[k] - dbb[k]) for k in da) / surplus)
+
+
+def scenario_distinct(a: Allocation, b: Allocation, surplus: int, rules: PlanRules) -> bool:
+    """兩個方案是否有真正的取捨：至少一個用途相差達每月結餘的 scenario_diff_min（決策 D-35）。"""
+    return allocation_diff(a, b, surplus) >= rules.scenario_diff_min
+
+
+def _goal_targets(profile: PlanProfile) -> list[int]:
+    """目標儲蓄池依目標順序累加的門檻：第 i 個目標在累計金額 ≥ 前 i 個目標金額總和時達成。"""
+    targets, running = [], 0
+    for g in profile.goals:
+        running += g.amount
+        targets.append(running)
+    return targets
+
+
+def _run_plan(profile: PlanProfile, allocation: Allocation, rules: PlanRules, horizon: int,
+              shock: tuple[int, int] | None = None) -> dict:
+    """依方案逐月試算 horizon 個月（與 simulate 同一套每月步驟），可加上一次突發支出 (月份, 金額)。
+
+    突發支出在該月月底發生：先從現金支付，不夠的部分從目標儲蓄池扣除，再不夠記為現金缺口（現金不為負）。
+    回傳逐月的預備金月數、目標達成月份、前 12 個月利息、還清月份與衝擊後的狀態。
+    """
+    surplus = summarize(profile, rules).data["surplus"]
+    state = MonthState(profile)
+    free_cash = surplus - allocation.total()
+    targets = _goal_targets(profile)
+    reach: list[int | None] = [None for _ in targets]
+    em_rows: list[float | None] = []
+    after: dict = {"emergency_months_after": None, "cash_shortfall": 0}
+    interest_12 = 0
+    high_free = 0 if state.high_interest_left(rules) == 0 else None
+    debt_free = 0 if state.debt_total == 0 else None
+    for month in range(1, horizon + 1):
+        interest = state.step(allocation, free_cash, "avalanche")
+        if month <= 12:
+            interest_12 += interest
+        if shock is not None and month == shock[0]:
+            pay = shock[1]
+            from_cash = min(max(state.cash, 0), pay)
+            state.cash -= from_cash
+            rest = pay - from_cash
+            from_goal = min(state.goal, rest)
+            state.goal -= from_goal
+            outflow = state.outflow()
+            after = {"emergency_months_after": ratio(state.cash / outflow) if outflow > 0 else None,
+                     "cash_shortfall": rest - from_goal}
+        for i, target in enumerate(targets):
+            if reach[i] is None and state.goal >= target:
+                reach[i] = month
+        if high_free is None and state.high_interest_left(rules) == 0:
+            high_free = month
+        if debt_free is None and state.debt_total == 0:
+            debt_free = month
+        outflow = state.outflow()
+        em_rows.append(ratio(state.cash / outflow) if outflow > 0 else None)
+    return {"emergency_months": em_rows, "goal_reach": reach, "interest_12": interest_12,
+            "high_interest_free_month": high_free, "debt_free_month": debt_free, **after}
+
+
+def _first_month(start: float | None, rows: list[float | None], threshold: float) -> int | None:
+    """預備金月數第一次達到門檻的月份；一開始就達到為 0，期間內未達到為 None。"""
+    if start is None or start >= threshold:
+        return 0
+    return next((i + 1 for i, v in enumerate(rows) if v is None or v >= threshold), None)
+
+
+def assess_shock(profile: PlanProfile, allocation: Allocation, rules: PlanRules, horizon: int = 60) -> CalcResult:
+    """衝擊測試（決策 D-48）：第 shock_month 個月月底發生「每月必要支出 × shock_outflow_months」的突發支出。
+
+    回傳 amount、month、emergency_months_after、cash_shortfall，以及每個目標的 delay_months
+    （有衝擊與沒有衝擊的達成月份差；任一個為 None 時為 None）。
+    """
+    horizon = max(1, min(120, horizon))
+    s = summarize(profile, rules).data
+    amount = money(s["outflow"] * rules.shock_outflow_months)
+    month = min(rules.shock_month, horizon)
+    base = _run_plan(profile, allocation, rules, horizon)
+    hit = _run_plan(profile, allocation, rules, horizon, (month, amount))
+    goals = []
+    for g, before, after in zip(profile.goals, base["goal_reach"], hit["goal_reach"]):
+        goals.append({"name": g.name, "reach_month": after,
+                      "delay_months": None if before is None or after is None else after - before})
+    data = {"amount": amount, "month": month, "emergency_months_after": hit["emergency_months_after"],
+            "cash_shortfall": hit["cash_shortfall"], "goals": goals}
+    formulas = [FormulaStep(name="突發支出（示意）", formula=f"每月必要支出 × {rules.shock_outflow_months:g}",
+                            substituted=f"{fmt(s['outflow'])} × {rules.shock_outflow_months:g}", value=amount)]
+    payload = [_profile_payload(profile), allocation.model_dump(), horizon]
+    return _result("shock", payload, rules, data, formulas)
+
+
+def scenario_metrics(profile: PlanProfile, allocation: Allocation, rules: PlanRules, horizon: int = 60) -> CalcResult:
+    """方案比較的同一組指標（設計原則 5，全由程式計算）：預備金與目標的達成月份、前 12 個月利息、
+    還清月份與衝擊測試。分配合計超過每月結餘時丟出 ValueError（同 simulate）。"""
+    horizon = max(1, min(120, horizon))
+    s = summarize(profile, rules).data
+    if allocation.total() > max(s["surplus"], 0):
+        raise ValueError(f"分配合計 {allocation.total():,} 元超過每月結餘 {s['surplus']:,} 元")
+    run = _run_plan(profile, allocation, rules, horizon)
+    start = s["emergency_months"]
+    goals = [{"name": g.name, "amount": g.amount, "deadline": g.months, "reach_month": r,
+              "within_deadline": r is not None and r <= g.months}
+             for g, r in zip(profile.goals, run["goal_reach"])]
+    shock = assess_shock(profile, allocation, rules, horizon).data
+    data = {
+        "allocation": allocation.model_dump(), "horizon": horizon,
+        "emergency_min_month": _first_month(start, run["emergency_months"], rules.emergency_months_min),
+        "emergency_target_month": _first_month(start, run["emergency_months"], rules.emergency_months_target),
+        "goals": goals, "interest_12": run["interest_12"],
+        "high_interest_free_month": run["high_interest_free_month"], "debt_free_month": run["debt_free_month"],
+        "shock": shock,
+    }
+    payload = [_profile_payload(profile), allocation.model_dump(), horizon]
+    return _result("scenario", payload, rules, data, [])

@@ -24,6 +24,8 @@ profile:
     - {name: 房貸, balance: 6000000, annual_rate: 0.022, min_payment: 22000, kind: mortgage}
   insurance: {medical: false, accident: false, life: false}
   goal_invest_monthly: 10000
+  goals:
+    - {name: 小孩教育金, amount: 200000, months: 36}
 event_rate: 0.35
 events:
   - {id: kid_sick, type: expense_shock, amount: -15000, text: 小孩住院自費 15,000 元。}

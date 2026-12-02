@@ -15,10 +15,10 @@ from shared.plan.resilience import CircuitBreaker, RateLimiter, TTLCache, TurnGa
 from shared.schemas import ToolResult
 from system2 import plan_answer, plan_prepare, plan_stream
 from tests.fakes import FakeLLM
+from tests.plan_helpers import xiaochen_at
 from tests.s2_helpers import caller, setup_s2, teardown_s2
 
 GOOD = "你的每月結餘是 8,000 元 [1]，儲蓄率約 22.2% [1]。你覺得哪一筆負債最需要先處理？"
-RANKING = ["high_interest_debt", "emergency_fund", "insurance", "goal_saving", "investing"]
 
 
 class FakeStream:
@@ -49,20 +49,6 @@ def s2(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
     yield
     plan_answer.reset_guards()
     teardown_s2()
-
-
-def xiaochen_at(step: int) -> str:
-    """建立小陳並走到第 step 步。"""
-    pid = service.create_profile("persona", "plan_xiaochen").profile_id
-    if step > 1:
-        flow.complete_scope(pid, True)
-    if step > 2:
-        flow.complete_data(pid)
-    if step > 3:
-        flow.submit_problem(pid, "卡債")
-    if step > 4:
-        flow.submit_ranking(pid, RANKING)
-    return pid
 
 
 def run_stream(pid: str, step: int, message: str, stream: FakeStream, llm: FakeLLM) -> list:
@@ -104,14 +90,13 @@ def test_stream_stops_at_bad_sentence_and_rewrites() -> None:
     assert retry_call[-2]["content"].startswith("你的每月結餘是 8,000 元 [1]。儲蓄率約 25%")
 
 
-def test_stream_blocks_order_leak_before_submission() -> None:
-    """A10 也在逐句查核中：第 4 步還沒送出排序時，依序列出建議順序的那一句不會輸出。"""
-    pid = xiaochen_at(4)
-    stream = FakeStream(["我們一起想想看。", "先還清高利負債，再存緊急預備金，然後補足基本保障。"])
-    llm = FakeLLM(["你覺得哪一筆錢的利息最高？"])
-    events = run_stream(pid, 4, "正確順序是什麼", stream, llm)
+def test_stream_shows_order_text_since_ranking_is_users_own() -> None:
+    """排序由使用者自己決定（決策 D-36）：A10 不再擋下依序列出五件事的句子。"""
+    pid = xiaochen_at(3)
+    stream = FakeStream(["我們一起想想看。", "有人會先還清高利負債，再存緊急預備金，然後補足基本保障。"])
+    events = run_stream(pid, 3, "大家都怎麼排", stream, FakeLLM([]))
     shown = "".join(e.text for e in events if e.type == "sentence")
-    assert "高利負債" not in shown and events[-1].reply.text == "你覺得哪一筆錢的利息最高？"
+    assert "高利負債" in shown and events[-1].reply.audit.retries == 0
 
 
 def test_messages_needing_tools_skip_streaming() -> None:
@@ -198,7 +183,7 @@ def test_prepare_runs_tools_concurrently() -> None:
     t0 = time.perf_counter()
     ctx = plan_prepare.prepare_plan(Slow(0), pid, 5, "（進入這一步）", "step_opening", cap, ["D", "W"], 1,
                                     tool_timeout_s=5, search_timeout_s=5)
-    assert len(ctx.records) == 2      # 摘要、優先順序（還沒選定方案，所以沒有 try_allocation）
+    assert len(ctx.records) == 2      # 摘要、選定方案的試算（try_allocation）
     assert time.perf_counter() - t0 < 0.55
 
 

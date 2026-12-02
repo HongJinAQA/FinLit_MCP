@@ -170,7 +170,8 @@ CREATE TABLE IF NOT EXISTS plan_scenarios (
   allocation_json  TEXT    NOT NULL,
   result_json      TEXT    NOT NULL,
   chosen           INTEGER NOT NULL DEFAULT 0,
-  created_at       TEXT    NOT NULL
+  created_at       TEXT    NOT NULL,
+  name             TEXT
 );
 CREATE TABLE IF NOT EXISTS plan_months (
   profile_id     TEXT    NOT NULL,
@@ -249,6 +250,9 @@ ADDED_TURN_COLUMNS = {
 
 ADDED_SIM_ACCOUNT_COLUMNS = {"start_month": "TEXT"}
 
+# 規劃流程修訂：方案可以命名（docs/spec/architecture_flow.md 第 9 節）
+ADDED_PLAN_SCENARIO_COLUMNS = {"name": "TEXT"}
+
 # 舊版 judgments 沒有的欄位；ALTER TABLE 補上的欄位沒有 CHECK（SQLite 限制），值由程式保證為 0、1 或 NULL
 ADDED_JUDGMENT_COLUMNS = {"citation_ok": "INTEGER", "refused": "INTEGER"}
 
@@ -281,7 +285,7 @@ class TurnRecord(BaseModel):
     mode: Literal["qa", "coach", "plan"] | None = "qa"   # 舊版資料庫的列為 None
     account_id: int | None = None
     round_no: int | None = None
-    trigger: Literal["chat", "pre_trade", "round_review", "step_opening", "step_feedback"] | None = None
+    trigger: Literal["chat", "pre_trade", "round_review", "step_opening", "step_feedback", "intake"] | None = None
     eval_target: str | None = None
     # 以下為 System 2 欄位（架構書 v3 第 5.13 節）；S1 的呼叫不需提供
     audit_summary: AuditSummary | None = None
@@ -335,6 +339,7 @@ def _upgrade(conn: sqlite3.Connection) -> None:
         ("turns", ADDED_TURN_COLUMNS),
         ("sim_accounts", ADDED_SIM_ACCOUNT_COLUMNS),
         ("judgments", ADDED_JUDGMENT_COLUMNS),
+        ("plan_scenarios", ADDED_PLAN_SCENARIO_COLUMNS),
     ):
         existing = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
         for name, column_type in columns.items():
@@ -948,16 +953,31 @@ def save_plan_session(profile_id: str, state: dict, expected_version: int) -> in
     return expected_version + 1
 
 
-def add_plan_scenario(profile_id: str, label: str, allocation: dict, result: dict) -> int:
-    """新增一個試算方案並回傳 id；同一個 label 的舊方案先刪除（每個 profile 最多保留 A、B 兩個）。"""
+def add_plan_scenario(profile_id: str, label: str, allocation: dict, result: dict, name: str | None = None) -> int:
+    """新增一個試算方案並回傳 id；同一個 label（方案槽 1–3）的舊方案先刪除。name 為使用者取的名稱。"""
     with closing(_connect()) as conn, conn:
         conn.execute("DELETE FROM plan_scenarios WHERE profile_id = ? AND label = ?", (profile_id, label))
         cur = conn.execute(
-            "INSERT INTO plan_scenarios (profile_id, label, allocation_json, result_json, chosen, created_at)"
-            " VALUES (?, ?, ?, ?, 0, ?)",
-            (profile_id, label, _dumps(allocation), _dumps(result), _now()),
+            "INSERT INTO plan_scenarios (profile_id, label, allocation_json, result_json, chosen, created_at, name)"
+            " VALUES (?, ?, ?, ?, 0, ?, ?)",
+            (profile_id, label, _dumps(allocation), _dumps(result), _now(), name),
         )
         return int(cur.lastrowid)
+
+
+def rename_plan_scenario(profile_id: str, label: str, name: str) -> None:
+    """替一個方案改名；方案不存在時丟出 KeyError。"""
+    with closing(_connect()) as conn, conn:
+        cur = conn.execute("UPDATE plan_scenarios SET name = ? WHERE profile_id = ? AND label = ?",
+                           (name, profile_id, label))
+        if cur.rowcount != 1:
+            raise KeyError(f"沒有方案 {label}")
+
+
+def delete_plan_scenario(profile_id: str, label: str) -> None:
+    """刪除一個方案槽的方案（不存在時不做事）。"""
+    with closing(_connect()) as conn, conn:
+        conn.execute("DELETE FROM plan_scenarios WHERE profile_id = ? AND label = ?", (profile_id, label))
 
 
 def list_plan_scenarios(profile_id: str) -> list[dict]:

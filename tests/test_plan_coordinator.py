@@ -1,4 +1,5 @@
-"""Coordinator 的 plan 模式與 plan_answer 入口（docs/spec/architecture_plan.md 第 7.3–7.6、8.4 節）。
+"""Coordinator 的 plan 模式與 plan_answer 入口（docs/spec/architecture_plan.md 第 7.3–7.6、8.4 節；
+步驟與允許清單依 docs/spec/architecture_flow.md 第 11 節）。
 
 腳本化 FakeLLM + InProcessCaller（假知識庫、暫存 DB），不連網、不呼叫 Cloudflare。
 """
@@ -13,12 +14,12 @@ from shared.llm_client import LLMError
 from shared.plan import flow, service
 from system2 import plan_answer
 from tests.fakes import FakeLLM, llm_reply, tool_call
+from tests.plan_helpers import xiaochen_at
 from tests.s2_helpers import caller, setup_s2, teardown_s2
 
 GOOD = "你的每月結餘是 8,000 元 [1]，儲蓄率約 22.2% [1]。你覺得哪一筆負債最需要先處理？"
 BAD = "你的每月結餘是 9,000 元 [1]，儲蓄率約 25% [1]。你覺得哪一筆負債最需要先處理？"
 ORDER_LEAK = "建議先還清高利負債，再存緊急預備金，然後補足基本保障，接著為目標儲蓄，最後才開始投資。"
-RANKING = ["high_interest_debt", "emergency_fund", "insurance", "goal_saving", "investing"]
 
 
 @pytest.fixture(autouse=True)
@@ -30,20 +31,6 @@ def s2(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
     yield
     plan_answer.reset_guards()
     teardown_s2()
-
-
-def xiaochen_at(step: int) -> str:
-    """建立小陳並走到第 step 步（之前的步驟都完成）；回傳 profile_id。"""
-    pid = service.create_profile("persona", "plan_xiaochen").profile_id
-    if step > 1:
-        flow.complete_scope(pid, True)
-    if step > 2:
-        flow.complete_data(pid)
-    if step > 3:
-        flow.submit_problem(pid, "卡債")
-    if step > 4:
-        flow.submit_ranking(pid, RANKING)
-    return pid
 
 
 def reply(pid: str, step: int, message: str, llm: FakeLLM, trigger: str = "chat") -> plan_answer.PlanReply:
@@ -66,7 +53,7 @@ def test_wrong_number_is_rewritten_then_passes() -> None:
 
 
 def test_coordinator_prefetches_by_step_and_numbers_in_fixed_order() -> None:
-    """第 3 步預先呼叫摘要與檢索，依固定順序編號；第 5 步加上優先順序。"""
+    """第 3 步預先呼叫摘要與檢索，依固定順序編號；get_plan_priorities 已移除；第 4 步才開放 try_allocation。"""
     pid = xiaochen_at(3)
     llm = FakeLLM([GOOD])
     reply(pid, 3, "我的狀況怎麼樣", llm)
@@ -75,26 +62,22 @@ def test_coordinator_prefetches_by_step_and_numbers_in_fixed_order() -> None:
     assert "get_plan_priorities" not in data_zone
     tools = {t["function"]["name"] for t in llm.calls[0]["tools"]}
     assert "get_plan_priorities" not in tools and "plan_cashflow" in tools
+    assert "try_allocation" not in tools
     assert not any("cap" in t["function"]["parameters"].get("properties", {}) for t in llm.calls[0]["tools"])
+    pid4 = xiaochen_at(4)
+    llm4 = FakeLLM([GOOD])
+    reply(pid4, 4, "我的狀況怎麼樣", llm4)
+    assert "try_allocation" in {t["function"]["name"] for t in llm4.calls[0]["tools"]}
 
 
-def test_order_leak_before_submission_is_blocked() -> None:
-    """A10：第 4 步還沒送出排序時，依序列出建議順序會被退回。"""
-    pid = xiaochen_at(4)
-    safe = "你可以想想看：哪一筆錢的利息最高？突發支出來的時候，你會用什麼支付？"
-    result = reply(pid, 4, "正確的順序是什麼？", FakeLLM([ORDER_LEAK, safe]))
-    assert result.audit is not None and result.audit.retries == 1 and result.audit.passed
-    assert result.text.startswith("你可以想想看")
-
-
-def test_order_can_be_explained_after_submission() -> None:
-    """送出排序之後，A10 不適用；get_plan_priorities 會預先放進答案卷。"""
-    pid = xiaochen_at(4)
-    flow.submit_ranking(pid, RANKING)
+def test_order_text_is_not_blocked_by_a10_anymore() -> None:
+    """排序由使用者自己決定（決策 D-36）：不再有隱藏的建議順序，A10 一律略過。"""
+    pid = xiaochen_at(3)
     llm = FakeLLM([ORDER_LEAK])
-    result = reply(pid, 4, "為什麼是這個順序？", llm)
+    result = reply(pid, 3, "大家通常怎麼排？", llm)
     assert result.audit is not None and result.audit.retries == 0
-    assert "get_plan_priorities" in llm.calls[0]["messages"][1]["content"]
+    events = [e for t in db.list_plan_turns(pid) for e in db.list_audit_events(t.id) if e["rule"] == "A10"]
+    assert events and all(e["detail"]["skipped"] for e in events)
 
 
 def test_fallback_lists_computed_numbers() -> None:
@@ -107,12 +90,12 @@ def test_fallback_lists_computed_numbers() -> None:
 
 
 def test_tool_outside_allowlist_is_not_allowed() -> None:
-    """第 3 步不開放 get_plan_priorities：LLM 要求時回傳 NOT_ALLOWED。"""
+    """第 3 步不開放 try_allocation：LLM 要求時回傳 NOT_ALLOWED。"""
     pid = xiaochen_at(3)
-    call = llm_reply(tool_calls=[tool_call("get_plan_priorities", {})])
+    call = llm_reply(tool_calls=[tool_call("try_allocation", {"emergency": 8000})])
     result = reply(pid, 3, "我的狀況怎麼樣", FakeLLM([call, GOOD]))
     assert result.audit is not None and result.audit.passed
-    events = [e for t in db.list_plan_turns(pid) for e in db.list_audit_events(t.id) if e["rule"] == "get_plan_priorities"]
+    events = [e for t in db.list_plan_turns(pid) for e in db.list_audit_events(t.id) if e["rule"] == "try_allocation"]
     assert events and "NOT_ALLOWED" in events[0]["detail"]["result"]["error"]
 
 
@@ -175,7 +158,7 @@ def test_circuit_breaker_uses_template_without_llm() -> None:
 
 def test_grade_reason_parses_or_returns_none() -> None:
     """理由評分：合法 JSON 回傳分數；無法解析時回傳 None（畫面改用規則評分）。"""
-    pid = xiaochen_at(6)
+    pid = xiaochen_at(5)
     good = FakeLLM(['{"priority": 2, "numbers": 1, "tradeoff": 0, "feedback": "可以再談談代價。"}'])
     grade = plan_answer.plan_grade_reason(pid, "先還卡債，因為利率 15%。", llm=good)
     assert grade == {"priority": 2, "numbers": 1, "tradeoff": 0, "feedback": "可以再談談代價。", "by": "llm"}

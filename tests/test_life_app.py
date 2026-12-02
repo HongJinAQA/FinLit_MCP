@@ -14,6 +14,7 @@ from shared.config import load_config
 from shared.life import service as life
 from shared.plan import flow
 from shared.plan import service as plan_service
+from shared.plan.flow import LIFE_STEP
 from tests.fakes import use_temp_config
 from tests.plan_helpers import ready_for_life
 
@@ -75,7 +76,7 @@ def _page_text(app: AppTest) -> str:
 def test_persona_plays_twelve_months_on_screen(persona: str) -> None:
     """開始模擬 → 12 次月結（決策卡選第一個選項）→ 年終盤點與揭曉；每個月的畫面都沒有盲測詞。"""
     pid = ready_for_life(persona)
-    flow.go_to(pid, 7)
+    flow.go_to(pid, LIFE_STEP)
     app = _app(pid)
     assert not app.exception
     assert any("模擬財務人生" in h.value for h in app.header)
@@ -102,7 +103,7 @@ def test_persona_plays_twelve_months_on_screen(persona: str) -> None:
 def test_start_page_requires_chosen_plan_and_shows_dca_choice() -> None:
     """開始頁顯示計畫 v1 與定期定額的選擇；開始後進入第 1 個月。"""
     pid = ready_for_life()
-    flow.go_to(pid, 7)
+    flow.go_to(pid, LIFE_STEP)
     app = _app(pid)
     assert any("計畫 v1" in m.value for m in app.markdown)
     assert app.selectbox(key="life_dca").options[0].startswith("不設定")

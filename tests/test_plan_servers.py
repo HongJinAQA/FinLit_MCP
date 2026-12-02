@@ -19,6 +19,7 @@ from shared.schemas import ToolResult
 from system2 import plan_prepare
 from system2.mcp_client import MCP_PROTOCOL, InProcessCaller, StdioCaller
 from tests.fakes import use_temp_config
+from tests.plan_helpers import xiaochen_at
 
 PLAN_SERVERS = ["finlit-profile", "finlit-plan", "finlit-practice"]
 RAW_FIELDS = ("income_total", "living_expenses", "liquid_assets", "asset_total", "debt_total", "net_worth")
@@ -125,18 +126,22 @@ def test_consent_change_takes_effect_on_next_turn() -> None:
     service.set_consent(pid, service.CONSENT_RAW, False)
     levels = plan_prepare.levels_for(pid, 3)
     assert levels == ["D", "W"]
-    assert "get_plan_raw" not in plan_prepare.allowed_tools(3, False, levels)
-    assert "propose_plan_update" not in plan_prepare.allowed_tools(1, False, plan_prepare.levels_for(pid, 1))
+    assert "get_plan_raw" not in plan_prepare.allowed_tools(3, levels)
+    assert "propose_plan_update" not in plan_prepare.allowed_tools(1, plan_prepare.levels_for(pid, 1))
+    assert "W" not in plan_prepare.levels_for(pid, 2)          # 第 2 步由資料蒐集員處理
 
 
 def test_allowlist_by_step() -> None:
-    """依步驟開放工具：第 4 步送出排序前沒有 get_plan_priorities；第 7 步才有月份回顧。"""
+    """依步驟開放工具（architecture_flow.md 第 11.2 節）：第 3 步有計算工具、第 4 步起有 try_allocation；
+    get_plan_priorities 已移除；模擬財務人生才有月份工具。"""
     lv = ["D", "W"]
-    assert "get_plan_priorities" not in plan_prepare.allowed_tools(4, False, lv)
-    assert "get_plan_priorities" in plan_prepare.allowed_tools(4, True, lv)
-    assert "get_life_month" not in plan_prepare.allowed_tools(6, True, lv)
-    assert "get_life_month" in plan_prepare.allowed_tools(7, True, lv)
-    assert "plan_cashflow" not in plan_prepare.allowed_tools(2, False, lv)
+    assert "plan_cashflow" not in plan_prepare.allowed_tools(2, lv)
+    assert "plan_cashflow" in plan_prepare.allowed_tools(3, lv) and "try_allocation" not in plan_prepare.allowed_tools(3, lv)
+    assert "try_allocation" in plan_prepare.allowed_tools(4, lv) and "try_allocation" in plan_prepare.allowed_tools(5, lv)
+    assert not any("get_plan_priorities" in plan_prepare.allowed_tools(s, lv) for s in range(1, 7))
+    assert "get_plan_priorities" not in {fn.__name__ for fn in finlit_profile.TOOLS}
+    assert "get_life_month" not in plan_prepare.allowed_tools(5, lv)
+    assert "get_life_month" in plan_prepare.allowed_tools(flow.LIFE_STEP, lv)
 
 
 # ---------------------------------------------------------------- finlit-plan（純計算）
@@ -151,7 +156,7 @@ def test_plan_calc_tools() -> None:
     assert _code(finlit_plan.plan_emergency_fund(1, 0)) == "BAD_ARGS"
     assert finlit_plan.plan_variance({"餐飲": 8000}, {"餐飲": 9500}).data["items"]["餐飲"]["diff"] == 1500
     rules = finlit_plan.plan_rules()
-    assert rules.data["version"] == "plan-rules-2026.1" and rules.data_date == "2026-01-01"
+    assert rules.data["version"] == "plan-rules-2026.2" and rules.data_date == "2026-01-01"
 
 
 def test_bound_params_hidden_from_llm() -> None:
@@ -193,15 +198,11 @@ def test_stdio_matches_plain_functions(stdio: StdioCaller) -> None:
 
 def test_stdio_parallel_calls_across_servers(stdio: StdioCaller) -> None:
     """不同 Server 的呼叫可以同時進行（PREPARE 的並行），結果依固定順序編號。"""
-    pid = service.create_profile("persona", "plan_xiaochen").profile_id
-    flow.complete_scope(pid, True)
-    flow.complete_data(pid)
-    flow.submit_problem(pid, "卡債")
-    flow.submit_ranking(pid, ["high_interest_debt", "emergency_fund", "insurance", "goal_saving", "investing"])
+    pid = xiaochen_at(5)
     t0 = time.perf_counter()
-    ctx = plan_prepare.prepare_plan(stdio, pid, 4, "（進入這一步）", "step_opening", _cap(pid, ["D", "W"], 4),
+    ctx = plan_prepare.prepare_plan(stdio, pid, 5, "（進入這一步）", "step_opening", _cap(pid, ["D", "W"], 5),
                                     ["D", "W"], 1, tool_timeout_s=10, search_timeout_s=10)
-    assert [r.tool for r in ctx.records] == ["get_plan_summary", "get_plan_priorities"]
+    assert [r.tool for r in ctx.records] == ["get_plan_summary", "try_allocation"]
     assert [r.ref for r in ctx.records] == [1, 2]
     assert all(r.result.status == "ok" for r in ctx.records)
     assert time.perf_counter() - t0 < 10

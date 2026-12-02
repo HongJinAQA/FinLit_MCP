@@ -1,5 +1,6 @@
 """模擬財務人生的 MCP 工具：權限分層、盲測與存取紀錄（docs/spec/architecture_life.md 第 12 節；不連網）。"""
 
+import re
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -12,6 +13,7 @@ from shared.life import service as life
 from shared.life.models import CardChoice, MonthDecisions, OrderInput
 from shared.plan import capability
 from shared.plan import service as plan_service
+from shared.plan.flow import LIFE_STEP
 from shared.schemas import ToolResult
 from tests.fakes import use_temp_config
 from tests.plan_helpers import ready_for_life
@@ -31,7 +33,7 @@ def temp_db(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
 
 def _cap(pid: str, levels: list[str]) -> str:
     """第 7 步的憑證。"""
-    return capability.issue(pid, levels, 7, 60)
+    return capability.issue(pid, levels, LIFE_STEP, 60)
 
 
 def _code(result: ToolResult) -> str | None:
@@ -52,7 +54,8 @@ def _assert_blind(data: object) -> None:
     """工具結果沒有真實代號、名稱、年份，也沒有卡片的效果。"""
     text = str(data)
     terms, _ = life.load_market().blind_terms()
-    assert not [t for t in terms if t in text]
+    # 數字代號要整個出現才算（例如 3.2618 個月不是代號 2618）
+    assert not [t for t in terms if re.search(rf"(?<![\d.]){re.escape(t)}(?!\d)", text)]
     assert "effects" not in text and "over_plan" not in text
 
 

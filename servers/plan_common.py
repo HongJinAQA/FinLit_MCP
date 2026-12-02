@@ -7,6 +7,7 @@ from shared.plan.capability import Capability, CapabilityError, Level, verify
 DERIVED_SUMMARY_FIELDS = (
     "surplus", "savings_rate", "emergency_months", "emergency_gap_min", "emergency_gap_target",
     "debt_service_ratio", "high_interest_count", "high_interest_monthly_interest", "goal_invest_monthly", "lights",
+    "debt_to_asset_ratio", "protection_gap", "goal_need_ratio",
 )
 
 

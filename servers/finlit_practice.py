@@ -32,7 +32,7 @@ def _forbidden(tool: str, exc: CapabilityError) -> ToolResult:
 
 @tool_function(SOURCE)
 def get_plan_step(cap: str = "", caller: Caller = "agent") -> ToolResult:
-    """讀取使用者目前在理財規劃的哪一步、完成了哪些步驟、練習到第幾個月、是否已解鎖投資練習。
+    """讀取使用者目前在理財規劃的哪一步、完成了哪些步驟、報告是否已確認、存了幾個方案、模擬進行到第幾個月。
 
     Args:
         cap: 能力憑證（由系統綁定）
@@ -45,7 +45,7 @@ def get_plan_step(cap: str = "", caller: Caller = "agent") -> ToolResult:
     _, state = flow.load_state(capability.pid)
     started = life.started(capability.pid)
     data = {"step": state.step, "step_title": flow.STEP_TITLES[state.step], "completed": state.completed,
-            "ranking_submitted": state.ranking_submitted, "problem_grade": state.problem_grade,
+            "report_confirmed": state.report_confirmed, "scenario_count": len(flow.db.list_plan_scenarios(capability.pid)),
             "life_started": started, "life_months_done": len(life.history(capability.pid)) if started else 0,
             "life_finished": life.finished(capability.pid)}
     log_access(capability, "get_plan_step", "D", ["step"], None, caller)

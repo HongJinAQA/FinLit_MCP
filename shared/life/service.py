@@ -97,16 +97,16 @@ def plan_of(profile_id: str) -> LifePlan:
 
 
 def start(profile_id: str, dca_code: str | None = None) -> LifePlan:
-    """第 6 步完成後開始模擬：鎖定計畫 v1 與定期定額標的；重複呼叫回傳既有的計畫。"""
+    """規劃書（第 LIFE_STEP − 1 步）完成後開始模擬：鎖定計畫 v1 與定期定額標的；重複呼叫回傳既有的計畫。"""
     existing = db.get_life_run(profile_id)
     if existing is not None:
         return LifePlan(**existing["plan"])
     _, state = flow.load_state(profile_id)
-    if 6 not in state.completed:
-        raise LifeError("請先完成第 6 步「我的規劃書」")
+    if flow.LIFE_STEP - 1 not in state.completed:
+        raise LifeError(f"請先完成第 {flow.LIFE_STEP - 1} 步「{flow.STEP_TITLES[flow.LIFE_STEP - 1]}」")
     allocation = flow.chosen_allocation(profile_id)
     if allocation is None:
-        raise LifeError("請先在第 5 步選定一個方案")
+        raise LifeError("請先在第 4 步選定一個方案")
     if dca_code is not None and dca_code not in _market().codes():
         raise LifeError("定期定額的標的不存在")
     profile = plan_service.require_profile(profile_id)
@@ -197,7 +197,7 @@ def card_effect(profile_id: str, month: int, option_id: str | None, profile: Pla
 def advance(profile_id: str, expected_month: int, idem_key: str, decisions: MonthDecisions) -> MonthResult:
     """月結（冪等）：同一個 idem_key 重送時回傳已寫入的結果；畫面過時時丟出 VersionConflict。
 
-    第 12 個月月結後產生年終盤點（不含 AI 評等），並把第 7 步標為完成。
+    第 12 個月月結後產生年終盤點（不含 AI 評等），並把模擬財務人生（flow.LIFE_STEP）標為完成。
     """
     existing = next((m for m in _months(profile_id) if m["month"] == expected_month), None)
     if existing is not None:
@@ -225,7 +225,7 @@ def advance(profile_id: str, expected_month: int, idem_key: str, decisions: Mont
 
 
 def _finish(profile_id: str) -> None:
-    """產生年終盤點並把第 7 步標為完成。"""
+    """產生年終盤點並把模擬財務人生標為完成。"""
     db.save_life_review(profile_id, build_year_end(profile_id).model_dump())
     flow.complete_life(profile_id)
 
@@ -356,6 +356,6 @@ def save_ai_review(profile_id: str, ai: dict) -> None:
 
 
 def restart(profile_id: str) -> None:
-    """刪除模擬資料，可以重新開始（計畫 v1 依目前第 6 步的選擇）。"""
+    """刪除模擬資料，可以重新開始（計畫 v1 依目前第 4 步選定的方案）。"""
     db.delete_life_data(profile_id)
     flow.reopen_life(profile_id)

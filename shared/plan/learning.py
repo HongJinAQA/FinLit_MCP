@@ -16,9 +16,8 @@ STEP_DOCS: dict[int, list[str]] = {
     2: ["A-01-emergency-fund", "credit-card-student-01"],
     3: ["A-01-emergency-fund", "credit-card-student-01", "deposit-insurance-01"],
     4: ["A-01-emergency-fund", "A-02-risk-tolerance"],
-    5: ["A-01-emergency-fund", "E-02-dca-vs-lump-sum"],
-    6: ["A-02-risk-tolerance", "labor-pension-01"],
-    7: ["A-01-emergency-fund", "F-01-investment-scam-red-flags"],
+    5: ["A-02-risk-tolerance", "labor-pension-01"],
+    6: ["A-01-emergency-fund", "F-01-investment-scam-red-flags"],
 }
 _FRONT = re.compile(r"^---\s*\n(.*?)\n---\s*\n", re.S)
 

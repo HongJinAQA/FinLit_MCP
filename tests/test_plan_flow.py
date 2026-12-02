@@ -1,17 +1,16 @@
-"""理財規劃的步驟狀態機、評分與月份推進（docs/spec/architecture_plan.md 第 7.1、7.2 節；不呼叫 LLM）。"""
+"""理財規劃的步驟狀態機與規則評分（docs/spec/architecture_flow.md 第 5、8–10 節；不呼叫 LLM）。"""
 
 from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 
-
+from shared import db
 from shared.config import load_config
 from shared.plan import flow, learning, service
 from shared.plan.models import Allocation
 from tests.fakes import use_temp_config
-
-RECOMMENDED = ["high_interest_debt", "emergency_fund", "insurance", "goal_saving", "investing"]
+from tests.plan_helpers import REASON, finish_data, two_scenarios
 
 
 @pytest.fixture(autouse=True)
@@ -24,35 +23,35 @@ def temp_db(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
 
 
 def _through_step(pid: str, last: int) -> None:
-    """把流程走到 last 步完成為止（用小陳的正確答案）。"""
+    """把流程走到 last 步完成為止（小陳）。"""
     if last >= 1:
         flow.complete_scope(pid, True)
     if last >= 2:
-        flow.complete_data(pid)
+        finish_data(pid)
     if last >= 3:
-        flow.submit_problem(pid, "卡債的利息太高")
+        flow.ensure_report(pid)
+        flow.confirm_report(pid, True)
     if last >= 4:
-        flow.submit_ranking(pid, RECOMMENDED)
+        flow.choose_scenario(pid, two_scenarios(pid))
     if last >= 5:
-        sc = flow.save_scenario(pid, "A", Allocation(debt_extra=6000, emergency=2000))
-        flow.choose_scenario(pid, sc["id"])
-    if last >= 6:
-        flow.submit_reason(pid, "先還卡債，因為利率 15% 比任何投資都確定；之後再把預備金補到 3 個月，避免突發支出又刷卡。")
+        flow.submit_reason(pid, REASON)
 
 
-def test_walk_steps_one_to_six_without_llm() -> None:
-    """不呼叫 LLM 就能從步驟 1 走到規劃書。"""
+def test_walk_steps_one_to_five_without_llm() -> None:
+    """不呼叫 LLM 就能從第 1 步走到規劃書，接著進入模擬財務人生。"""
     pid = service.create_profile("persona", "plan_xiaochen").profile_id
-    _through_step(pid, 6)
+    _through_step(pid, 5)
     _, state = flow.load_state(pid)
-    assert state.completed == [1, 2, 3, 4, 5, 6]
-    assert state.step == 7
+    assert state.completed == [1, 2, 3, 4, 5]
+    assert state.step == flow.LIFE_STEP == 6
     assert state.reason_grade["by"] == "rule"
-    assert state.reason_grade["priority"] == 2 and state.reason_grade["numbers"] == 2
+    assert state.reason_grade == {**state.reason_grade, "goal": 2, "numbers": 2, "tradeoff": 2}
+    assert state.reason_struct["number_verified"] is True and state.reason_struct["scenario"] == "方案 1"
     doc = flow.plan_document(pid)
-    assert doc["milestones"]["high_interest_free_month"] == 6
-    text = flow.plan_markdown(doc, state.reason)
-    assert "小陳的理財規劃書" in text and "教育用途，非投資建議" in text and "第 6 個月" in text
+    assert doc["priorities"][0] == "還清高利負債"
+    text = flow.plan_markdown(doc, state.reason_struct)
+    assert "小陳的理財規劃書" in text and "教育用途，非投資建議" in text
+    assert "出國旅遊" in text and "已在報告中找到" in text and "**接受的取捨**" in text
 
 
 def test_cannot_skip_steps() -> None:
@@ -67,60 +66,128 @@ def test_cannot_skip_steps() -> None:
     assert service.consents(pid)[service.CONSENT_TERMS] is False
 
 
-def test_incomplete_profile_blocks_step_two() -> None:
-    """自己的數字模式從空白開始，資料不完整不能進入第 3 步。"""
-    pid = service.create_profile("self").profile_id
+def test_step_two_needs_ranking_and_worries() -> None:
+    """完整度 8 項：練習角色已有數字與目標，還缺排序與擔心的事；自己的數字從空白開始。"""
+    pid = service.create_profile("persona", "plan_xiaochen").profile_id
     flow.complete_scope(pid, True)
-    with pytest.raises(flow.StepError, match="資料還不完整"):
+    result = service.validate(service.require_profile(pid)).data
+    assert result["missing_keys"] == ["ranking", "worries"]
+    assert result["completeness"] == 0.75
+    with pytest.raises(flow.StepError, match="優先順序"):
         flow.complete_data(pid)
+    finish_data(pid)
+    assert 2 in flow.load_state(pid)[1].completed
+    own = service.create_profile("self").profile_id
+    assert service.validate(service.require_profile(own)).data["missing_keys"][0] == "income"
 
 
-def test_problem_grading() -> None:
-    """第 3 步：提到卡債為正確；提到其他需要處理的項目為部分正確；阿美提到花太多也算正確。"""
-    xiaochen = service.create_profile("persona", "plan_xiaochen")
-    assert flow.grade_problem("信用卡循環利息", xiaochen)[0] == "correct"
-    assert flow.grade_problem("我的存款太少，沒有預備金", xiaochen)[0] == "partial"
-    assert flow.grade_problem("我想多賺一點", xiaochen)[0] == "wrong"
-    amei = service.create_profile("persona", "plan_amei")
-    assert flow.grade_problem("每個月都月光，花太多", amei)[0] == "correct"
+def test_report_template_and_confirm_records_research() -> None:
+    """第 3 步：範本報告涵蓋七項、只描述現況；確認時可以調整排序，並寫入擔心對照。"""
+    pid = service.create_profile("persona", "plan_xiaochen").profile_id
+    _through_step(pid, 2)
+    rep = flow.ensure_report(pid)
+    assert rep["source"] == "template" and len(rep["items"]) == 7
+    text = " ".join(i["text"] for i in rep["items"])
+    assert "1.8 個月" in text and "應該" not in text and "建議" not in text
+    assert flow.ensure_report(pid) == rep            # 沒有過期時不重新產生
+    with pytest.raises(flow.StepError, match="確認"):
+        flow.confirm_report(pid, False)
+    new_rank = ["emergency_fund", "high_interest_debt", "goal_saving", "insurance", "investing"]
+    state = flow.confirm_report(pid, True, new_rank)
+    assert 3 in state.completed and state.report_confirmed
+    assert service.require_profile(pid).priority_ranking == new_rank
+    assert state.research["ranking_changes"] == 1
+    worry = state.research["worry"]
+    assert "high_interest_debt" in worry["worry_items"] and "emergency_months" in worry["worry_items"]
+    assert "high_interest_debt" in worry["overlap"]
+    assert flow.current_report(pid) is not None      # 只改排序：報告沿用，不必重新產生
 
 
-def test_ranking_needs_two_attempts_when_wrong() -> None:
-    """第 4 步：排錯時要修正一次（送出 2 次）才完成；全部答對一次就完成。"""
+def test_report_expires_when_profile_changes() -> None:
+    """檔案版本改變後，報告過期並重新產生。"""
+    pid = service.create_profile("persona", "plan_xiaochen").profile_id
+    _through_step(pid, 2)
+    flow.ensure_report(pid)
+    profile = service.require_profile(pid)
+    service.save_profile(profile.model_copy(update={"worries": "我怕失業"}))
+    assert flow.current_report(pid) is None
+    assert "我怕失業" in flow.ensure_report(pid)["ranking_note"]
+
+
+def test_scenarios_need_two_distinct_and_sum_to_surplus() -> None:
+    """第 4 步：合計要剛好等於結餘；至少 2 個方案、兩兩有差異才能選定；最多 3 個槽。"""
     pid = service.create_profile("persona", "plan_xiaochen").profile_id
     _through_step(pid, 3)
-    wrong = ["investing", "emergency_fund", "insurance", "goal_saving", "high_interest_debt"]
-    state, result = flow.submit_ranking(pid, wrong)
-    assert 4 not in state.completed
-    assert result["correct"] == [False, True, True, True, False]
-    assert result["feedback"][0]["expected_rank"] == 5
-    assert 0 < result["pair_score"] < 1
-    state, _ = flow.submit_ranking(pid, wrong)
+    with pytest.raises(flow.StepError, match="少 1,000 元"):
+        flow.save_scenario(pid, 1, Allocation(debt_extra=7000))
+    with pytest.raises(flow.StepError, match="方案槽"):
+        flow.save_scenario(pid, 4, Allocation(debt_extra=8000))
+    first = flow.save_scenario(pid, 1, Allocation(debt_extra=4000, emergency=4000), "先還債")
+    assert first["name"] == "先還債" and first["metrics"]["shock"]["amount"] == 28000
+    with pytest.raises(flow.StepError, match="至少要存 2 個方案"):
+        flow.choose_scenario(pid, first["id"])
+    flow.save_scenario(pid, 2, Allocation(debt_extra=4500, emergency=3500))
+    assert flow.scenario_warnings(pid) and "幾乎相同" in flow.scenario_warnings(pid)[0]
+    with pytest.raises(flow.StepError, match="幾乎相同"):
+        flow.choose_scenario(pid, first["id"])
+    flow.save_scenario(pid, 2, Allocation(emergency=8000), "全部存預備金")
+    flow.rename_scenario(pid, 2, "  全存預備金  ")
+    state = flow.choose_scenario(pid, first["id"])
     assert 4 in state.completed
-    with pytest.raises(flow.StepError, match="不能重複"):
-        flow.submit_ranking(pid, ["investing"] * 5)
+    names = [s["name"] for s in flow.scenarios(pid)]
+    assert names == ["先還債", "全存預備金"]
+    research = state.research["scenarios"]
+    assert research["saved"] == 2 and research["saves"] == 3 and research["pairwise"]["1-2"] == 0.5
+    flow.delete_scenario(pid, 1)
+    _, state = flow.load_state(pid)
+    assert state.chosen_scenario_id is None and 4 not in state.completed
 
 
-def test_scenario_review_flags_investing_before_debt() -> None:
-    """第 5 步：還有卡債就把結餘全拿去投資，評分會指出問題；超過結餘的分配不能試算。"""
+def test_default_allocation_follows_ranking() -> None:
+    """滑桿起點依使用者的排序：沒有負債就略過額外還債；沒有排序時全部為 0。"""
+    pid = service.create_profile("persona", "plan_xiaochen").profile_id
+    _through_step(pid, 2)
+    assert flow.default_allocation(service.require_profile(pid)) == Allocation(debt_extra=4000, emergency=2400,
+                                                                               goal=1600)
+    amei = service.create_profile("persona", "plan_amei")
+    assert flow.default_allocation(amei).total() == 0
+    ranked = amei.model_copy(update={"priority_ranking": ["high_interest_debt", "investing", "goal_saving",
+                                                          "emergency_fund", "insurance"]})
+    start = flow.default_allocation(ranked)
+    assert start.debt_extra == 0 and start.invest == 500 and start.total() == 1000
+
+
+def test_structured_reason_validation_and_rule_grade() -> None:
+    """第 5 步：四欄都要填、數字欄要有數字；引用的數字不在報告中時 numbers 為 0。"""
     pid = service.create_profile("persona", "plan_xiaochen").profile_id
     _through_step(pid, 4)
-    bad = flow.save_scenario(pid, "B", Allocation(invest=8000))
-    _, review = flow.choose_scenario(pid, bad["id"])
-    assert not review["ok"]
-    assert any("高利負債" in i for i in review["issues"])
-    with pytest.raises(flow.StepError, match="超過每月結餘"):
-        flow.save_scenario(pid, "A", Allocation(invest=10000))
-    good = flow.default_allocation(service.require_profile(pid))
-    assert good.debt_extra == 6000 and good.emergency == 2000
+    with pytest.raises(flow.StepError, match="取捨"):
+        flow.submit_reason(pid, {**REASON, "tradeoff": ""})
+    with pytest.raises(flow.StepError, match="要有一個數字"):
+        flow.submit_reason(pid, {**REASON, "number": "預備金不太夠"})
+    state = flow.submit_reason(pid, {**REASON, "number": "預備金只能撐 9.9 個月", "tradeoff": "沒有"})
+    assert state.reason_struct["number_verified"] is False
+    assert state.reason_grade["numbers"] == 0 and state.reason_grade["tradeoff"] == 0
+    assert "報告" in state.reason_grade["feedback"]
+    state = flow.submit_reason(pid, {**REASON, "number": "負債比 680%"}, grade={"goal": 1, "numbers": 2, "tradeoff": 2,
+                                                                              "feedback": "很好", "by": "llm"})
+    assert state.reason_struct["number_verified"] is True and state.reason_grade["by"] == "llm"
 
 
-def test_reason_must_be_long_enough() -> None:
-    """第 6 步：理由至少 20 字。"""
+def test_legacy_state_is_migrated() -> None:
+    """舊版 7 步的狀態：第 3、4 步合併為第 3 步，其他依序前移；舊答案保留在研究紀錄。"""
     pid = service.create_profile("persona", "plan_xiaochen").profile_id
-    _through_step(pid, 5)
-    with pytest.raises(flow.StepError, match="20"):
-        flow.submit_reason(pid, "先還債")
+    old = {"step": 7, "completed": [1, 2, 3, 4, 5, 6, 7], "problem_answer": "卡債", "ranking_attempts": [{"a": 1}],
+           "reason": "先還卡債再存錢", "chosen_scenario_id": 3, "finished": True}
+    db.save_plan_session(pid, old, -1)
+    version, state = flow.load_state(pid)
+    assert state.flow_version == 2 and state.completed == [1, 2, 3, 4, 5, 6] and state.step == 6
+    assert state.report_confirmed and state.finished and state.chosen_scenario_id == 3
+    assert state.reason_struct == {"legacy": "先還卡債再存錢"}
+    assert state.research["legacy"]["problem_answer"] == "卡債"
+    assert flow.load_state(pid) == (version, state)     # 只轉換一次
+    partial = flow.migrate_state({"step": 4, "completed": [1, 2, 3]})
+    assert partial["completed"] == [1, 2] and partial["step"] == 3 and not partial["report_confirmed"]
 
 
 def test_learning_docs_for_steps() -> None:
@@ -129,4 +196,4 @@ def test_learning_docs_for_steps() -> None:
     assert docs and docs[0].title == "投資前的財務準備"
     assert "緊急預備金" in docs[0].body
     assert learning.read_doc("../CLAUDE") is None
-    assert all(learning.docs_for_step(s) for s in range(1, 8))
+    assert all(learning.docs_for_step(s) for s in range(1, flow.LAST_STEP + 1))

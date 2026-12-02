@@ -9,6 +9,7 @@ from streamlit.testing.v1 import AppTest
 from shared.config import load_config
 from shared.plan import flow, service
 from tests.fakes import use_temp_config
+from tests.plan_helpers import xiaochen_at
 
 APP = str(Path(__file__).resolve().parent.parent / "app.py")
 TIMEOUT_S = 60
@@ -51,9 +52,10 @@ def test_start_page_creates_persona_profile() -> None:
 
 
 def test_step_buttons_advance_and_set_nav(monkeypatch: pytest.MonkeyPatch) -> None:
-    """照按鈕從第 1 步走到第 3 步；每完成一步，側欄選單的值由程式明確設定為新步驟。
+    """照按鈕從第 1 步走到第 4 步；每完成一步，側欄選單的值由程式明確設定為新步驟。
 
     瀏覽器會記住選單的舊選項；只刪掉 session_state 的值時，下一次互動會被送回舊步驟（第 2 步按完跳回第 1 步）。
+    第 2 步要在資料確認表排出五件事並寫下擔心的事，才能完成。
     """
     import shared.entry as entry
     import ui.plan_page as plan_page
@@ -67,43 +69,65 @@ def test_step_buttons_advance_and_set_nav(monkeypatch: pytest.MonkeyPatch) -> No
     assert not app.exception
     assert app.session_state[plan_page.NAV_KEY] == "2. 蒐集資料"
     assert plan_page.NAV_RESET not in app.session_state
+    assert _button(app, "資料完成，下一步").disabled
+    for i, label in enumerate(["還清高利負債", "存緊急預備金", "為目標儲蓄", "補足基本保障", "開始投資"]):
+        app.selectbox(key=f"plan_s2_rank_{i}").set_value(label)
+    app.text_area(key="plan_s2_worries").set_value("卡債利息太高")
+    _button(app, "確認寫入").click().run()
+    assert not app.exception
     _button(app, "資料完成，下一步").click().run()
     assert not app.exception
-    assert app.sidebar.radio(key=plan_page.NAV_KEY).value == "3. 財務健檢"
-    assert any("財務健檢" in h.value for h in app.header)
+    assert app.sidebar.radio(key=plan_page.NAV_KEY).value == "3. 初步分析報告"
+    assert any("初步分析報告" in h.value for h in app.header)
+    assert any("預備金可撐 0.5 個月" in m.value for m in app.markdown)     # 第一個角色是阿美
+    app.checkbox(key="plan_s3_ok").check().run()
+    _button(app, "確認報告，下一步").click().run()
+    assert not app.exception
+    assert app.sidebar.radio(key=plan_page.NAV_KEY).value == "4. 方案試算與比較"
     pid = app.query_params["pid"]
     pid = pid[0] if isinstance(pid, list) else pid
-    assert flow.load_state(pid)[1].completed == [1, 2]
+    assert flow.load_state(pid)[1].completed == [1, 2, 3]
+    assert service.require_profile(pid).priority_ranking[0] == "high_interest_debt"
 
 
 def test_steps_render_for_persona_without_llm() -> None:
-    """走到第 7 步後，每一頁都能畫出來（不需要 LLM）。"""
-    pid = service.create_profile("persona", "plan_xiaochen").profile_id
-    flow.complete_scope(pid, True)
-    flow.complete_data(pid)
-    flow.submit_problem(pid, "卡債利息太高")
-    flow.submit_ranking(pid, ["high_interest_debt", "emergency_fund", "insurance", "goal_saving", "investing"])
+    """第 4 步存兩個方案、選定，第 5 步送出四欄理由；每一頁都能畫出來（不需要 LLM）。"""
+    pid = xiaochen_at(4)
     app = _plan_app(pid)
     assert not app.exception
-    assert any("方案試算" in h.value for h in app.header)
-    _button(app, "存成方案 A").click().run()
+    assert any("方案試算與比較" in h.value for h in app.header)
+    _button(app, "存成方案 1").click().run()
     assert not app.exception
-    _button(app, "選定方案 A").click().run()
+    app.radio(key="plan_s4_slot").set_value("2").run()
+    app.number_input(key="plan_s4_2_debt_extra").set_value(0)
+    app.number_input(key="plan_s4_2_goal").set_value(0)
+    app.number_input(key="plan_s4_2_emergency").set_value(8000).run()
+    _button(app, "存成方案 2").click().run()
     assert not app.exception
-    assert any("符合你排出的優先順序" in s.value for s in app.success)
-    for page in ["3. 財務健檢", "4. 優先順序", "學習角落", "資料與隱私", "6. 我的規劃書"]:
+    assert len(flow.scenarios(pid)) == 2
+    assert any("預備金達 3 個月" in str(df.value.index.tolist()) for df in app.dataframe)
+    _button(app, "選定方案 1").click().run()
+    assert not app.exception
+    assert 4 in flow.load_state(pid)[1].completed
+    for page in ["3. 初步分析報告", "4. 方案試算與比較", "學習角落", "資料與隱私", "5. 我的規劃書"]:
         app.sidebar.radio(key="plan_page_radio").set_value(page).run()
         assert not app.exception, page
     assert any("我的規劃書" in h.value for h in app.header)
+    app.text_input(key="plan_s5_number").set_value("預備金只能撐 1.8 個月")
+    app.text_area(key="plan_s5_why").set_value("先降低卡債的利息")
+    app.text_area(key="plan_s5_tradeoff").set_value("出國要延後")
+    _button(app, "送出理由").click().run()
+    assert not app.exception
+    state = flow.load_state(pid)[1]
+    assert 5 in state.completed and state.reason_struct["number_verified"] is True
+    assert any("已在報告中找到" in c.value for c in app.caption)
 
 
 def test_coach_panel_shows_checked_numbers(monkeypatch: pytest.MonkeyPatch) -> None:
     """教練回答下方顯示「數字已查核 n/n」與固定揭露；待確認的變更以確認卡呈現，按確認後才套用。"""
     import system2.plan_answer as plan_answer
 
-    pid = service.create_profile("persona", "plan_xiaochen").profile_id
-    flow.complete_scope(pid, True)
-    flow.complete_data(pid)
+    pid = xiaochen_at(3)
     change = service.propose_change(pid, "expense:餐飲", 6000, "想少吃外食")
 
     import system2.plan_stream as plan_stream
