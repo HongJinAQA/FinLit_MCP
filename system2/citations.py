@@ -34,6 +34,7 @@ _PLAN_TITLES: dict[str, str] = {
     "try_allocation": "方案試算",
     "validate_plan_profile": "資料完整度檢查",
     "get_plan_raw": "你的收支明細",
+    "get_plan_scenarios": "你的方案比較",
     "get_plan_step": "規劃進度",
     "get_fact_sheet": "客戶資料表",
     "get_life_month": "模擬財務人生：本月狀況",

@@ -499,3 +499,20 @@ AI 只負責「聽」：它抽出的每個數字都要能在使用者自己的�
 **口試問題：報告由 AI 寫，怎麼保證它不偷偷給建議？**
 
 兩道關卡：提示詞用正反例說明「只描述現況」；程式再用規劃建議詞表（「你應該先…」「建議先還…」「優先處理…」）與投資建議詞表檢查每一段，命中就退回重寫，再不行就改用程式依數字填的範本報告。數字同樣要能在輸入資料中找到，所以 AI 能做的只有把指標說成白話。
+
+## 規劃流程修訂 F4：評分員 v2、教練 v2 與方案比較工具
+
+施工規格：docs/spec/architecture_flow.md 第 10.3、11、14.3–14.4 節；決策 D-36、D-39。
+
+| 檔案 | 改了什麼 | 主要函式（輸入 → 輸出） | 互動 |
+| --- | --- | --- | --- |
+| system2/prompts/plan_grader_v2.md、plan_coach_v2.md | 照規格第 14.3、14.4 節原文建立；v1 保留為歷史紀錄 | | config 改指向 v2，prompt_version 為 plan-v2 |
+| system2/agents/plan_grader.py | 評分員 v2：goal、numbers、tradeoff；number_check 為 false 時 numbers 強制為 0 | `grade_reason(summary, reason, number_check, llm) -> (ReasonGrade \| None, usage)` | |
+| system2/plan_answer.py、shared/entry.py | 評分入口：輸入只有衍生數值、選定方案的比例與月份、遮蔽個資後的四欄理由；feedback 有投資建議時換成規則評分的 feedback | `plan_grade_reason(pid, fields) -> dict \| None`、`scenario_brief` | 畫面第 5 步呼叫 |
+| servers/finlit_profile.py | 新工具 get_plan_scenarios（D）：已存方案的比例、達成月份、衝擊結果與「幾乎相同」的提示；R 加上金額 | `get_plan_scenarios(cap, caller)` | 存取紀錄 |
+| system2/plan_prepare.py、system2/citations.py | 第 4、5 步開放並預先呼叫 get_plan_scenarios；引用標題「你的方案比較」 | | |
+| tests/test_plan_grader.py（新） | v2 解析、數字強制、無法解析與建議用語、教練 v2 與方案工具、D／R 分層與 FORBIDDEN | | |
+
+**口試問題：教練在第 4 步看得到所有方案，會不會直接告訴使用者選哪一個？**
+
+工具回傳的只有同一組指標，沒有「較佳」或排名；教練 v2 的規則 7 明確禁止評論哪個方案比較好，第 4 步的步驟說明也要求用提問帶使用者看取捨。教練的回答仍經過 A6（投資建議）與輸出 Guardrail；選定方案是畫面上的按鈕，不是 MCP 工具，AI 無從替使用者選。

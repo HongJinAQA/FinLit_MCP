@@ -90,11 +90,11 @@ def plan_report(profile_id: str, rerun: bool = False) -> dict | None:
     return s2_plan_report(profile_id, rerun)
 
 
-def plan_grade_reason(profile_id: str, reason: str) -> dict | None:
-    """第 6 步的理由評分；LLM 無法使用時回傳 None（由畫面改用規則評分）。"""
+def plan_grade_reason(profile_id: str, fields: dict) -> dict | None:
+    """第 5 步的結構化理由評分（評分員 v2）；LLM 無法使用時回傳 None（由畫面改用規則評分）。"""
     from system2.plan_answer import plan_grade_reason as s2_grade
 
-    return s2_grade(profile_id, reason)
+    return s2_grade(profile_id, fields)
 
 
 def life_review(profile_id: str, rerun: bool = False) -> dict | None:

@@ -100,6 +100,56 @@ def try_allocation(debt_extra: int = 0, emergency: int = 0, insurance: int = 0, 
 
 
 @tool_function(SOURCE)
+def get_plan_scenarios(cap: str = "", caller: Caller = "agent") -> ToolResult:
+    """讀取使用者在第 4 步存的方案（最多 3 個）與同一組比較指標：各用途佔每月結餘的比例、預備金與目標的達成月份、
+    高利負債還清月份、突發支出後的預備金與目標延後月數，以及哪些方案幾乎相同。不比較好壞。
+
+    沒有原始金額權限時只回傳比例與月份；有權限時加上每月金額、利息與現金缺口。
+
+    Args:
+        cap: 能力憑證（由系統綁定）
+        caller: 呼叫者（由系統綁定）
+    """
+    try:
+        capability = authorize(cap, "D")
+    except CapabilityError as exc:
+        return _forbidden("get_plan_scenarios", exc)
+    from shared.plan import flow
+
+    profile = service.require_profile(capability.pid)
+    surplus = service.summary(profile).data["surplus"]
+    raw = has_raw(capability)
+    rules = service.rules()
+    items = []
+    for s in flow.scenarios(capability.pid):
+        alloc = s["allocation"].model_dump()
+        m = s["metrics"] or {}
+        shock = m.get("shock") or {}
+        item = {
+            "slot": s["slot"], "name": s["name"], "chosen": s["chosen"], "feasible": not s["errors"],
+            "shares": {k: calc.ratio(v / surplus) if surplus > 0 else None for k, v in alloc.items()},
+            "emergency_min_month": m.get("emergency_min_month"),
+            "emergency_target_month": m.get("emergency_target_month"),
+            "high_interest_free_month": m.get("high_interest_free_month"),
+            "goals": [{k: g[k] for k in ("name", "deadline", "reach_month", "within_deadline")}
+                      for g in m.get("goals", [])],
+            "shock": {"month": shock.get("month"), "emergency_months_after": shock.get("emergency_months_after"),
+                      "has_cash_shortfall": bool(shock.get("cash_shortfall")),
+                      "goal_delays": [{"name": g["name"], "delay_months": g["delay_months"]}
+                                      for g in shock.get("goals", [])]},
+        }
+        if raw:
+            item.update({"allocation": alloc, "interest_12": m.get("interest_12"),
+                         "shock_amount": shock.get("amount"), "cash_shortfall": shock.get("cash_shortfall")})
+        items.append(item)
+    data = {"scenarios": items, "warnings": flow.scenario_warnings(capability.pid),
+            "scenario_min": rules.scenario_min, "scenario_max": rules.scenario_max,
+            "detail_level": "raw" if raw else "derived", "rule_version": rules.version}
+    log_access(capability, "get_plan_scenarios", "R" if raw else "D", ["scenarios"], None, caller)
+    return ok("get_plan_scenarios", SOURCE, data)
+
+
+@tool_function(SOURCE)
 def validate_plan_profile(cap: str = "", caller: Caller = "agent") -> ToolResult:
     """檢查使用者的理財資料是否完整、有沒有可疑的數字（完整度、缺少的項目、需要確認的異常值）。
 
@@ -189,7 +239,7 @@ def get_fact_sheet(cap: str = "", caller: Caller = "agent") -> ToolResult:
     return ok("get_fact_sheet", SOURCE, data)
 
 
-TOOLS = [get_plan_summary, try_allocation, validate_plan_profile, get_plan_raw,
+TOOLS = [get_plan_summary, get_plan_scenarios, try_allocation, validate_plan_profile, get_plan_raw,
          propose_plan_update, get_fact_sheet]
 
 
