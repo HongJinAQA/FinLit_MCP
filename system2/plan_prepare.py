@@ -19,7 +19,7 @@ from system2.mcp_client import ToolCaller, call_record
 
 BASE_TOOLS = ["validate_plan_profile", "search_docs"]
 CALC_TOOLS = ["get_plan_summary", "plan_cashflow", "plan_emergency_fund", "plan_debt_payoff"]
-SCENARIO_TOOLS = ["try_allocation"]
+SCENARIO_TOOLS = ["try_allocation", "get_plan_scenarios"]
 STEP_NOTES: dict[int, str] = {
     1: "使用者在第 1 步「界定範圍」：說明這次只處理收支、負債與緊急預備金，保險、退休與投資之後再談。",
     2: "使用者在第 2 步「蒐集資料」，資料由畫面上的資料蒐集員處理；請他在對話中說明或直接填寫資料確認表。",
@@ -84,6 +84,8 @@ def _specs(step: int, state: flow.StepState, profile_id: str, message: str, want
     specs: list[tuple] = [("get_plan_summary", {}, True)]
     if step <= 2:
         specs.append(("validate_plan_profile", {}, True))
+    if step in (4, 5):
+        specs.append(("get_plan_scenarios", {}, True))
     if step == 5:
         allocation = flow.chosen_allocation(profile_id)
         if allocation is not None:

@@ -202,7 +202,7 @@ def test_stdio_parallel_calls_across_servers(stdio: StdioCaller) -> None:
     t0 = time.perf_counter()
     ctx = plan_prepare.prepare_plan(stdio, pid, 5, "（進入這一步）", "step_opening", _cap(pid, ["D", "W"], 5),
                                     ["D", "W"], 1, tool_timeout_s=10, search_timeout_s=10)
-    assert [r.tool for r in ctx.records] == ["get_plan_summary", "try_allocation"]
-    assert [r.ref for r in ctx.records] == [1, 2]
+    assert [r.tool for r in ctx.records] == ["get_plan_summary", "get_plan_scenarios", "try_allocation"]
+    assert [r.ref for r in ctx.records] == [1, 2, 3]
     assert all(r.result.status == "ok" for r in ctx.records)
     assert time.perf_counter() - t0 < 10

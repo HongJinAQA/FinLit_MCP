@@ -106,9 +106,9 @@ ui:
   dev_switch: true           # true 時側欄「開發用」顯示 S1／S2 切換（只在展示與測試時開啟，主文件 7.7）
 # ---------- 理財規劃練習室（docs/spec/architecture_plan.md 第 4 節） ----------
 plan:
-  prompt_version: "plan-v1"
-  coach_prompt_file: "system2/prompts/plan_coach_v1.md"
-  grader_prompt_file: "system2/prompts/plan_grader_v1.md"
+  prompt_version: "plan-v2"
+  coach_prompt_file: "system2/prompts/plan_coach_v2.md"
+  grader_prompt_file: "system2/prompts/plan_grader_v2.md"
   rules_file: "rules/plan_rules_2026.yaml"
   personas_dir: "exercises/plan"
   months: 12                  # 方案試算與練習的月數

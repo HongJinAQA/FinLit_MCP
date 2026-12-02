@@ -115,7 +115,7 @@ class TurnSettings(BaseModel):
     tutor_prompt_file: str = "system2/prompts/tutor_v1.md"
     coach_prompt_file: str = "system2/prompts/coach_v1.md"
     judge_prompt_file: str = "system2/prompts/judge_a9_v1.md"
-    plan_prompt_file: str = "system2/prompts/plan_coach_v1.md"
+    plan_prompt_file: str = "system2/prompts/plan_coach_v2.md"
     life_prompt_file: str = "system2/prompts/life_coach_v1.md"   # plan 模式的模擬財務人生（flow.LIFE_STEP）
     plan_audit_rules: list[str] = ["A1", "A2", "A3", "A5", "A6", "A10"]
     plan_max_llm_calls: int = 4

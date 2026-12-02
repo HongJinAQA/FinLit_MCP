@@ -578,16 +578,11 @@ def step5(pid: str, profile: PlanProfile, state: flow.StepState) -> None:
 
 
 def grade_reason(pid: str, fields: dict) -> dict | None:
-    """結構化理由的評分：交給 AI 評分員；沒有接上 AI 時回傳 None（改用規則評分）。"""
-    try:
-        from shared import entry
-    except ImportError:
-        return None
-    grade_fn = getattr(entry, "plan_grade_reason_v2", None)
-    if grade_fn is None:
-        return None
+    """結構化理由的評分：交給 AI 評分員（評分員 v2）；LLM 無法使用時回傳 None（改用規則評分）。"""
+    from shared import entry
+
     with st.spinner("評分中…"):
-        return grade_fn(pid, fields)
+        return entry.plan_grade_reason(pid, fields)
 
 
 def step6(pid: str, profile: PlanProfile, state: flow.StepState) -> None:

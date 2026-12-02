@@ -183,7 +183,7 @@ def test_prepare_runs_tools_concurrently() -> None:
     t0 = time.perf_counter()
     ctx = plan_prepare.prepare_plan(Slow(0), pid, 5, "（進入這一步）", "step_opening", cap, ["D", "W"], 1,
                                     tool_timeout_s=5, search_timeout_s=5)
-    assert len(ctx.records) == 2      # 摘要、選定方案的試算（try_allocation）
+    assert len(ctx.records) == 3      # 摘要、方案比較、選定方案的試算（三個並行，不是 0.9 秒）
     assert time.perf_counter() - t0 < 0.55
 
 

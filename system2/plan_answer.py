@@ -19,7 +19,6 @@ from shared.plan import service
 from shared.plan.resilience import CircuitBreaker, RateLimiter, TTLCache, TurnGate
 from shared.schemas import AuditSummary, Citation, ToolCallRecord, Turn
 from system2 import guardrails, plan_prepare
-from system2.agents.plan_grader import ReasonGrade, grade_reason
 from system2.answer import _base_record, _describe, _log
 from system2.coordinator import TurnOutcome, TurnRequest, run_turn
 from system2.mcp_client import ToolCaller, get_caller
@@ -97,7 +96,7 @@ def _prompt_version() -> str:
     try:
         return load_config().plan.prompt_version
     except Exception:  # noqa: BLE001
-        return "plan-v1"
+        return "plan-v2"
 
 
 def _model() -> str:
@@ -228,25 +227,69 @@ def plan_reply(profile_id: str, session_id: str, step: int, trigger: PlanTrigger
     return finish(profile_id, session_id, trigger, outcome, error, start, gate.token, gate.masked_question)
 
 
-def plan_grade_reason(profile_id: str, reason: str, llm: LLMFn | None = None) -> dict | None:
-    """第 6 步的理由評分；LLM 無法使用或輸出無法解析時回傳 None（畫面改用規則評分）。"""
+def _grader_prompt() -> str | None:
+    """評分員的提示詞（config 的 plan.grader_prompt_file）；讀不到時用預設檔。"""
+    try:
+        from shared.config import PROJECT_ROOT
+
+        return (PROJECT_ROOT / load_config().plan.grader_prompt_file).read_text(encoding="utf-8")
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def scenario_brief(chosen: dict | None, surplus: int) -> dict:
+    """選定方案的衍生摘要（給評分員）：名稱、各用途佔結餘的比例、達成月份與衝擊結果，不含金額。"""
+    if not chosen:
+        return {}
+    alloc = chosen["allocation"].model_dump()
+    m = chosen.get("metrics") or {}
+    shock = m.get("shock") or {}
+    return {
+        "name": chosen["name"],
+        "shares": {k: round(v / surplus, 4) if surplus > 0 else None for k, v in alloc.items()},
+        "emergency_min_month": m.get("emergency_min_month"), "emergency_target_month": m.get("emergency_target_month"),
+        "high_interest_free_month": m.get("high_interest_free_month"),
+        "goals": [{k: g[k] for k in ("name", "deadline", "reach_month", "within_deadline")} for g in m.get("goals", [])],
+        "shock": {"emergency_months_after": shock.get("emergency_months_after"),
+                  "has_cash_shortfall": bool(shock.get("cash_shortfall")),
+                  "goal_delays": [g.get("delay_months") for g in shock.get("goals", [])]},
+    }
+
+
+def plan_grade_reason(profile_id: str, fields: dict, llm: LLMFn | None = None) -> dict | None:
+    """第 5 步的結構化理由評分（評分員 v2）；LLM 無法使用或輸出無法解析時回傳 None（畫面改用規則評分）。
+
+    輸入只有衍生數值（不含金額）、遮蔽個資後的四欄理由與程式的數字比對結果；numbers 由程式強制（決策 D-39）。
+    """
+    from shared.plan import flow
+    from shared.plan import report as plan_report_mod
+    from system2.agents import plan_grader
+
     g = guards()
     if not g.breaker.allow():
         return None
     try:
         profile = service.require_profile(profile_id)
-        summary = service.summary(profile).data
-        brief = {k: summary[k] for k in ("surplus", "savings_rate", "emergency_months",
-                                         "high_interest_monthly_interest")}
-        brief["recommended"] = service.priorities(profile).data["recommended_labels"]
-        masked, _ = guardrails.mask_pii(reason)
-        grade, _usage = grade_reason(brief, masked, llm or chat_with_tools)
+        verified = flow.verify_number(str(fields.get("number") or ""), profile)
+        surplus = service.summary(profile).data["surplus"]
+        summary = {"metrics": plan_report_mod.report_input(profile, service.rules(), raw=False)["metrics"],
+                   "chosen_scenario": scenario_brief(flow.chosen_scenario(profile_id), surplus)}
+        masked = {k: guardrails.mask_pii(str(v))[0] for k, v in fields.items() if k in plan_grader.REASON_LABELS}
+        chosen = flow.chosen_scenario(profile_id)
+        if chosen:
+            masked["scenario"] = chosen["name"]
+        grade, _usage = plan_grader.grade_reason(summary, masked, verified, llm or chat_with_tools, _grader_prompt())
     except Exception as exc:  # noqa: BLE001
         if any(name in type(exc).__name__ for name in _LLM_ERRORS):
             g.breaker.failure()
         return None
     g.breaker.success()
-    return grade.model_dump() if isinstance(grade, ReasonGrade) else None
+    if grade is None:
+        return None
+    data = grade.model_dump()
+    if plan_grader.feedback_has_advice(grade):
+        data["feedback"] = flow.rule_grade_reason(fields, verified)["feedback"]
+    return data
 
 
 def life_review(profile_id: str, rerun: bool = False, llm: LLMFn | None = None) -> dict | None:

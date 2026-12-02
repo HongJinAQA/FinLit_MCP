@@ -49,7 +49,7 @@ def test_wrong_number_is_rewritten_then_passes() -> None:
     assert (result.checked, result.numbers) == (2, 2)
     assert any(f.name == "每月結餘" for f in result.formulas)
     turns = db.list_plan_turns(pid)
-    assert len(turns) == 1 and turns[0].mode == "plan" and turns[0].prompt_version == "plan-v1"
+    assert len(turns) == 1 and turns[0].mode == "plan" and turns[0].prompt_version == "plan-v2"
 
 
 def test_coordinator_prefetches_by_step_and_numbers_in_fixed_order() -> None:
@@ -154,17 +154,6 @@ def test_circuit_breaker_uses_template_without_llm() -> None:
     result = reply(pid, 3, "我的狀況怎麼樣", failing)
     assert result.error == "CIRCUIT_OPEN" and failing.count == calls
     assert "8,000" in result.text
-
-
-def test_grade_reason_parses_or_returns_none() -> None:
-    """理由評分：合法 JSON 回傳分數；無法解析時回傳 None（畫面改用規則評分）。"""
-    pid = xiaochen_at(5)
-    good = FakeLLM(['{"priority": 2, "numbers": 1, "tradeoff": 0, "feedback": "可以再談談代價。"}'])
-    grade = plan_answer.plan_grade_reason(pid, "先還卡債，因為利率 15%。", llm=good)
-    assert grade == {"priority": 2, "numbers": 1, "tradeoff": 0, "feedback": "可以再談談代價。", "by": "llm"}
-    assert "<reason>" in good.calls[0]["messages"][1]["content"]
-    assert plan_answer.plan_grade_reason(pid, "隨便", llm=FakeLLM(["不是 JSON"])) is None
-    assert plan_answer.plan_grade_reason(pid, "x", llm=FakeLLM(['{"priority": 5, "numbers": 0, "tradeoff": 0, "feedback": "a"}'])) is None
 
 
 def test_off_topic_does_not_call_llm() -> None:
