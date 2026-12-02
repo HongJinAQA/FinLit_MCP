@@ -1,8 +1,8 @@
-"""理財規劃教練的連線測試（@pytest.mark.live：呼叫 Cloudflare，消耗免費額度）。
+"""理財規劃練習室的連線測試（@pytest.mark.live：呼叫 Cloudflare，消耗免費額度）。
 
 執行：.venv\\Scripts\\python.exe -m pytest -m live tests/test_plan_live.py -s
 暫存資料庫；知識庫與金鑰沿用正式設定。
-環境變數 FINLIT_LIVE_MODEL 有值時改用該模型（config 的 Qwen3-30B 已於 2026-11 被 Cloudflare 停用，見決策 D-14）。
+環境變數 FINLIT_LIVE_MODEL 有值時改用該模型（決策 D-14、D-19）。
 """
 
 import os
@@ -12,11 +12,15 @@ from pathlib import Path
 
 import pytest
 
+from shared import lexicon
 from shared.config import load_config
-from shared.plan import flow, service
+from shared.plan import calc, flow, intake, service
+from shared.plan.models import GoalItem
+from shared.schemas import Turn
 from system2 import plan_answer
 from system2.mcp_client import InProcessCaller
 from tests.fakes import write_config
+from tests.plan_helpers import REASON, RANKING, two_scenarios, xiaochen_at
 
 pytestmark = pytest.mark.live
 
@@ -38,18 +42,9 @@ def live_config(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[Non
     load_config.cache_clear()
 
 
-def _xiaochen_step3() -> str:
-    """小陳走到第 3 步。"""
-    pid = service.create_profile("persona", "plan_xiaochen").profile_id
-    flow.complete_scope(pid, True)
-    flow.complete_data(pid)
-    flow.submit_problem(pid, "卡債")
-    return pid
-
-
 def test_live_plan_reply_numbers_are_checked() -> None:
-    """真實 Qwen3：第 3 步的回答通過查核（或降級成列出數字的模板），沒有錯誤。"""
-    pid = _xiaochen_step3()
+    """真實模型：第 3 步的回答通過查核（或降級成列出數字的模板），沒有錯誤。"""
+    pid = xiaochen_at(3)
     reply = plan_answer.plan_reply(pid, "live", 3, "chat", "我想每月投資一萬元，可以嗎？", [],
                                    caller=InProcessCaller())
     print("\n--- reply ---\n", reply.text, "\n", reply.audit, reply.checked, reply.numbers, reply.latency_ms)
@@ -60,18 +55,18 @@ def test_live_plan_reply_numbers_are_checked() -> None:
 
 
 def test_live_grade_reason() -> None:
-    """真實 Qwen3：理由評分回傳合法的分數（或 None，畫面改用規則評分）。"""
-    pid = _xiaochen_step3()
-    grade = plan_answer.plan_grade_reason(pid, "先還卡債，因為利率 15% 很高；之後把預備金存到 3 個月，避免突發支出又刷卡。")
+    """真實模型：評分員 v2 回傳合法的分數（或 None，畫面改用規則評分）。"""
+    pid = xiaochen_at(5)
+    grade = plan_answer.plan_grade_reason(pid, REASON)
     print("\n--- grade ---\n", grade)
-    assert grade is None or {"priority", "numbers", "tradeoff", "feedback"} <= set(grade)
+    assert grade is None or {"goal", "numbers", "tradeoff", "feedback"} <= set(grade)
 
 
 def test_live_plan_stream() -> None:
     """真實模型的逐句查核串流：有逐句事件、最後的回答通過查核（或降級成模板），第一句的時間點記錄下來。"""
     from system2 import plan_stream
 
-    pid = _xiaochen_step3()
+    pid = xiaochen_at(3)
     t0 = time.perf_counter()
     first = None
     events = []
@@ -84,3 +79,74 @@ def test_live_plan_stream() -> None:
     print("\n--- stream ---\n", [e.type for e in events], f"first sentence {first}s", reply.text, reply.audit)
     assert events[-1].type == "done" and reply.error is None
     assert reply.checked == reply.numbers
+
+
+# ---------------------------------------------------------------- 規劃流程修訂：第 2–5 步（docs/spec/architecture_flow.md 第 16 節）
+
+INTAKE_TURNS = [
+    "我每個月實領 3萬6，房租 9000、吃飯大概 8000、交通 2500，手機跟娛樂 4000。",
+    "活存大概 5 萬。信用卡欠 4 萬，循環利率 15%，每月最少繳 2000；學貸 30 萬，利率 1.75%，每月 2500。",
+    "我沒有醫療險、意外險跟壽險，也沒有要養的人。",
+    "想一年存 6 萬去日本玩。順序的話：卡債、預備金、旅遊、保險、投資。最擔心卡債的利息越滾越多。",
+]
+
+
+def _complete_like_user(pid: str) -> None:
+    """模型漏抽的部分，由「使用者」在確認表補上（以小陳的資料與這段對話的內容補齊）。"""
+    profile = service.require_profile(pid)
+    base = service.require_profile(xiaochen_at(1))
+    update: dict = {}
+    for key in ("incomes", "expenses", "assets", "debts"):
+        if not getattr(profile, key):
+            update[key] = getattr(base, key)
+    if None in profile.insurance.model_dump().values():
+        update["insurance"] = base.insurance
+    if not profile.goals:
+        update["goals"] = [GoalItem(name="日本旅遊", amount=60000, months=12)]
+    if len(profile.priority_ranking) != 5:
+        update["priority_ranking"] = list(RANKING)
+    if not profile.worries.strip():
+        update["worries"] = "卡債的利息越滾越多"
+    if update:
+        print("\n--- 使用者在確認表補上 ---\n", list(update))
+        service.save_profile(profile.model_copy(update=update))
+
+
+def test_live_steps_two_to_five() -> None:
+    """真實模型走完第 2–5 步：對話蒐集 → 確認寫入 → AI 報告 → 確認 → 兩個方案 → 評分員 v2。
+
+    每一步都沒有錯誤；抽出的數字都是使用者說過的（程式驗證）；報告沒有建議用語（或降級成範本）。
+    """
+    pid = service.create_profile("self").profile_id
+    flow.complete_scope(pid, True)
+    history: list[Turn] = []
+    applied: list[str] = []
+    for message in INTAKE_TURNS:
+        reply = plan_answer.plan_intake(pid, "live", message, history)
+        print("\n--- intake ---\n", message, "\n→", reply.text, reply.applied, reply.rejected, reply.source,
+              reply.failed_checks, reply.latency_ms)
+        assert reply.error is None
+        applied += reply.applied
+        history += [Turn(role="user", content=message), Turn(role="assistant", content=reply.text)]
+    draft = flow.load_state(pid)[1].intake_draft
+    print("\n--- draft ---\n", draft)
+    assert applied, "資料蒐集員一個欄位都沒有抽到"
+    service.save_profile(intake.effective(service.require_profile(pid), draft))
+    flow.save_intake_draft(pid, {})
+    _complete_like_user(pid)
+    flow.complete_data(pid)
+
+    report = plan_answer.plan_report(pid)
+    print("\n--- report ---\n", report)
+    assert report is not None
+    texts = [report["overview"], report["ranking_note"], *[i["text"] for i in report["items"]]]
+    assert not any(lexicon.find_plan_advice(text) for text in texts)
+    flow.confirm_report(pid, True)
+
+    flow.choose_scenario(pid, two_scenarios(pid))
+    months = calc.summarize(service.require_profile(pid), service.rules()).data["emergency_months"]
+    fields = {**REASON, "number": f"預備金只能撐 {months:.1f} 個月"}
+    grade = plan_answer.plan_grade_reason(pid, fields)
+    print("\n--- grade ---\n", fields, grade)
+    state = flow.submit_reason(pid, fields, grade)
+    assert 5 in state.completed and state.reason_struct["number_verified"] is True

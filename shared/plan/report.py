@@ -31,6 +31,7 @@ WORRY_KEYWORDS: dict[str, tuple[str, ...]] = {
 }
 CLOSING = "以上的資料與重點正確嗎？有不對的地方可以回第 2 步修改，或在下面調整你的排序。"
 MONEY_KEYS = {"high_interest_debt"}      # value 是金額的指標（沒有 R 權限時不給 AI）
+DISPLAY_HAS_MONEY = {"high_interest_debt", "goals"}   # display 文字含金額的指標（沒有 R 權限時不給 display）
 
 
 def report_input(profile: PlanProfile, rules: PlanRules, raw: bool) -> dict:
@@ -42,6 +43,9 @@ def report_input(profile: PlanProfile, rules: PlanRules, raw: bool) -> dict:
         if not raw and m["key"] in MONEY_KEYS:
             item["value"] = None
             item["has_high_interest_debt"] = bool(m["value"])
+        elif not raw and m["key"] not in DISPLAY_HAS_MONEY:
+            # 比率與月數不是金額：給算好的顯示文字，避免模型把 6.8（倍）寫成 6.8%（決策 D-52）
+            item["display"] = m["display"]
         elif raw:
             item["display"] = m["display"]
             if m["key"] == "savings_rate":
