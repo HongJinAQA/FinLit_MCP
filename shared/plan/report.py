@@ -35,6 +35,7 @@ MONEY_KEYS = {"high_interest_debt"}      # value 是金額的指標（沒有 R �
 
 def report_input(profile: PlanProfile, rules: PlanRules, raw: bool) -> dict:
     """給財務分析員的輸入：七項指標、目標、使用者的排序與擔心；沒有 R 時不含金額（決策 D-46）。"""
+    s = calc.summarize(profile, rules).data
     metrics = []
     for m in calc.report_metrics(profile, rules):
         item = {k: m[k] for k in ("key", "label", "value", "light", "reference")}
@@ -43,6 +44,10 @@ def report_input(profile: PlanProfile, rules: PlanRules, raw: bool) -> dict:
             item["has_high_interest_debt"] = bool(m["value"])
         elif raw:
             item["display"] = m["display"]
+            if m["key"] == "savings_rate":
+                item["surplus"] = s["surplus"]
+            if m["key"] == "goals":
+                item["monthly_need"] = s["goal_monthly_need"]
         metrics.append(item)
     goals = [{"name": g.name, "months": g.months, **({"amount": g.amount} if raw else {})} for g in profile.goals]
     return {"metrics": metrics, "goals": goals,
