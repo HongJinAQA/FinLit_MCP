@@ -591,3 +591,15 @@ priority_ranking 的五個項目：high_interest_debt（還清高利負債）、
 | F5 | tests/test_plan_live.py 新增資料蒐集員、報告、評分員的連線測試（@pytest.mark.live）；全部單元測試通過 |
 
 全部測試：`.venv\Scripts\python.exe -m pytest`。連線測試：`.venv\Scripts\python.exe -m pytest -m live tests/test_plan_live.py`。
+
+## 17. 實作紀錄（F1–F5）
+
+| 項目 | 與前面章節的差異或補充 |
+| --- | --- |
+| 方案金額的輸入 | 用數字欄（間距 500 元，可以直接輸入任意金額），不用滑桿（D-50） |
+| 口語數字 | 資料蒐集員先把「3萬6」「一年」「半年」換成阿拉伯數字（D-51） |
+| 報告輸入 | 沒有 R 時也給比率與月數的顯示文字（D-52） |
+| 數字檢查 | 報告的百分比只和比率本身比較；資料蒐集員的年利率只接受使用者說的百分比數字（D-53） |
+| 評分員 v2 | feedback 有投資建議時，換成規則評分的 feedback（第 10.3 節） |
+| 連線測試 | GLM-4.7-flash 走完第 2–5 步；結果見 docs/reports/s2_flow_report.md |
+
