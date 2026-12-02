@@ -6,6 +6,7 @@
 3. docs/spec/architecture_s2.md（System 2：知識問答與投資練習教練）
 4. docs/spec/architecture_plan.md（理財規劃練習室，System 2 的 plan 模式；與前三份重疊的部分以前三份為準）
 5. docs/spec/architecture_life.md（模擬財務人生，System 2 改版 L0 建立；改版範圍內以它與 docs/design/s2_revamp_plan.md 為準）
+6. docs/spec/architecture_flow.md（規劃流程修訂，F0 建立；第 1–5 步的流程、評分、提示詞與允許清單以它與 docs/design/plan_flow_revision.md 為準）
 
 docs/design/s2_revamp_plan.md 是 System 2 改版計畫（理財規劃練習室 × 模擬財務人生），docs/design/product_design_proposal.md 是理財規劃練習室的產品設計，docs/design/s2_decisions.md 是開發中自行做的決定。開始任何階段或里程碑前，先讀相關章節；規格沒寫到的地方先問，不要自行假設（改版的例外見「S2 改版連續開發」）。
 
@@ -54,6 +55,18 @@ System 1 已凍結（使用者於 2026-12-01 決定只開發 System 2）：S1 �
 4. 允許執行 @pytest.mark.live 的連線測試（消耗 Cloudflare 免費額度）。
 5. 同一個驗收項目修正 3 次仍不通過時，停下來回報，不得跳過。
 6. Commit 訊息的里程碑代號為 [L0] 至 [L5]，例如 feat(life): [L1] add monthly life engine。
+
+## 規劃流程修訂連續開發（使用者於 2026-12-03 授權）
+適用於規劃流程修訂的里程碑 F0 至 F5（docs/spec/architecture_flow.md 第 0.2 節；設計輸入為 docs/design/plan_flow_revision.md）。規則同「S2 改版連續開發」第 1–5 條；決策接續寫在 docs/design/s2_decisions.md（D-33 起）。
+| 代號 | 內容 | 分支 |
+| --- | --- | --- |
+| F0 | 施工規格、決策、提示詞原文 | flow-f0-spec |
+| F1 | 資料結構、計算、6 步狀態機、方案槽、報告範本、結構化理由、畫面 | flow-f1-core |
+| F2 | 第 2 步對話式蒐集 | flow-f2-intake |
+| F3 | 第 3 步 AI 初步分析報告 | flow-f3-report |
+| F4 | 評分員 v2、教練 v2、MCP 工具與允許清單 | flow-f4-coach |
+| F5 | 連線測試、README、程式導覽、總報告 | flow-f5-polish |
+Commit 訊息的里程碑代號為 [F0] 至 [F5]，例如 feat(plan): [F1] add scenario slots。
 
 ## Git 與 GitHub
 1. 遠端儲存庫在 GitHub（私有）；main 分支必須隨時可以執行。
