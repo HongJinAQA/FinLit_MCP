@@ -68,6 +68,8 @@ def test_input_without_raw_has_no_amounts() -> None:
     high = next(m for m in _input(raw=False)["metrics"] if m["key"] == "high_interest_debt")
     assert high["value"] is None and high["has_high_interest_debt"] is True
     assert "8000" in json.dumps(_input(raw=True))
+    by = {m["key"]: m for m in _input(raw=False)["metrics"]}
+    assert by["debt_to_asset"]["display"] == "680.0%" and "display" not in by["goals"]
 
 
 def test_good_ai_report_passes() -> None:
@@ -94,6 +96,11 @@ def test_invented_numbers_and_missing_keys_are_blocked() -> None:
     inp = _input()
     invented = report_writer.AIReport.model_validate(json.loads(_ai({**TEXTS, "savings_rate": "結餘率是 35%。"})))
     assert any("35%" in p for p in report_writer.check(invented, inp))
+    # 負債比 6.8 倍寫成 6.8% 是錯的（F5 連線測試中模型真的這樣寫）；680% 才對
+    wrong_pct = report_writer.AIReport.model_validate(json.loads(_ai({**TEXTS, "debt_to_asset": "負債比是 6.8%。"})))
+    assert any("6.8%" in p for p in report_writer.check(wrong_pct, inp))
+    right_pct = report_writer.AIReport.model_validate(json.loads(_ai({**TEXTS, "debt_to_asset": "負債比是 680%。"})))
+    assert report_writer.check(right_pct, inp) == []
     partial = report_writer.AIReport.model_validate(json.loads(_ai({"savings_rate": TEXTS["savings_rate"]})))
     assert any("缺少" in p for p in report_writer.check(partial, inp))
     assert report_writer.write(inp, FakeLLM(["不是 JSON", "還是不是"]))[0] is None

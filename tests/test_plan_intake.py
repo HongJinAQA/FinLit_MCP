@@ -76,6 +76,16 @@ def test_invented_numbers_are_rejected() -> None:
     assert "incomes" not in draft and draft["expenses"][0]["monthly"] == 9000
 
 
+def test_rate_percent_must_match_what_user_said() -> None:
+    """年利率：使用者說「15%」時只接受 15，0.15（等於 0.15%）會被丟棄；說「1.75%」接受 1.75。"""
+    accepted, rejected = intake.verify_numbers(
+        {"debts": [{"name": "卡債", "balance": 40000, "annual_rate_percent": 0.15},
+                   {"name": "學貸", "balance": 300000, "annual_rate_percent": 1.75}]}, ["卡債 4 萬利率 15%，學貸 30 萬利率 1.75%"])
+    assert [d["name"] for d in accepted["debts"]] == ["學貸"] and rejected == ["負債「卡債」"]
+    accepted, _ = intake.verify_numbers({"debts": [{"name": "卡債", "annual_rate_percent": 15}]}, ["利率 15%"])
+    assert accepted["debts"][0]["annual_rate_percent"] == 15
+
+
 def test_partial_debt_accumulates_across_turns() -> None:
     """同一筆負債分兩輪說：餘額與利率先記，每月還款之後補上，不會被 0 蓋掉。"""
     pid = _self_profile()

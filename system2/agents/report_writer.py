@@ -36,6 +36,17 @@ class AIReport(BaseModel):
     closing: str = Field(min_length=1)
 
 
+def matches_ratio(m: numbers.NumberMention, v: float) -> bool:
+    """報告的數字比對：百分比只和比率本身比（680% 對 6.8），不像 numbers.matches 也接受 v ÷ 100。
+
+    numbers.matches 為了 API 以 % 為單位的殖利率，也會把 6.8 當成 6.8%；報告的指標都是比率，
+    那樣會讓「負債比 6.8%」（實際是 680%）通過檢查（F5 連線測試發現）。
+    """
+    if m.unit != "percent":
+        return numbers.matches(m, v, rel_tol=0.01, money_abs=1.0)
+    return abs(abs(m.value) - abs(v)) <= numbers.tolerance(m, v, 0.01, 1.0)
+
+
 def _texts(report: AIReport) -> list[str]:
     """所有要檢查的文字。"""
     return [report.overview, report.ranking_note, report.closing, *[i.text for i in report.items]]
@@ -57,7 +68,7 @@ def check(report: AIReport, inp: dict) -> list[str]:
     allowed = numbers.numbers_in_data(inp)
     for text in _texts(report):
         for m in numbers.extract_numbers(text):
-            if not any(numbers.matches(m, v, rel_tol=0.01, money_abs=1.0) for v in allowed):
+            if not any(matches_ratio(m, v) for v in allowed):
                 problems.append(f"數字 {m.raw} 不在資料中")
         hits = lexicon.find_plan_advice(text) + lexicon.find_advice(text)
         if hits:

@@ -85,6 +85,22 @@ def said(value: Any, mentions: list[numbers.NumberMention], months: bool = False
     return False
 
 
+def said_rate(value: Any, mentions: list[numbers.NumberMention]) -> bool:
+    """年利率（百分比數字，15% 寫 15）是否是使用者說的：「15%」只對得到 15，不接受 0.15（那是 0.15%）。"""
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return False
+    if number == 0:
+        return True
+    for m in mentions:
+        if m.unit == "percent" and abs(m.value * 100 - number) <= max(0.001 * number, 0.005):
+            return True
+        if m.unit != "percent" and abs(m.value - number) <= max(0.001 * number, 0.005):
+            return True
+    return False
+
+
 def _item_name(item: dict) -> str:
     """清單項目的名稱（最多 20 字）。"""
     return str(item.get("name") or "").strip()[:20]
@@ -108,7 +124,8 @@ def verify_numbers(updates: dict, user_texts: list[str]) -> tuple[dict, list[str
         for item in items:
             if not isinstance(item, dict) or not _item_name(item):
                 continue
-            ok = all(said(item[f], mentions, months=(key == "goals" and f == "months"))
+            ok = all((said_rate(item[f], mentions) if f == "annual_rate_percent"
+                      else said(item[f], mentions, months=(key == "goals" and f == "months")))
                      for f in NUMBER_FIELDS[key] if item.get(f) is not None)
             if ok:
                 kept.append(item)
