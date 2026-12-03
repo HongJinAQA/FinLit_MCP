@@ -2,18 +2,22 @@
 （docs/spec/architecture_life.md 第 13 節）。
 """
 
+from shared.life import daily_service as daily
 from shared.life import service as life
 from shared.plan.flow import LIFE_STEP
 from system2.mcp_client import ToolCaller
 from system2.plan_prepare import TRIGGER_NOTES, PlanContext, run_specs
 
 BASE_TOOLS = ["validate_plan_profile", "search_docs", "get_plan_summary", "plan_cashflow", "plan_emergency_fund",
-              "plan_debt_payoff", "get_fact_sheet", "get_life_month", "get_behaviors"]
+              "plan_debt_payoff", "get_fact_sheet", "get_life_month", "get_life_day", "get_behaviors"]
 MONTH_NOTE = (f"使用者在第 {LIFE_STEP} 步「模擬財務人生」的" + "第 {n} 個月。依本月卡片、行情與他的計畫，說明各選項對現金、"
               "預備金與負債的影響，讓他自己決定。")
-NOT_STARTED_NOTE = f"使用者在第 {LIFE_STEP} 步「模擬財務人生」，還沒開始模擬：說明接下來 12 個月會怎麼進行，並請他確認計畫 v1。"
-YEAR_END_NOTE = "使用者已完成 12 個月，正在看年終資產盤點。依 get_life_review 的燈號與行為紀錄帶他複盤，不要更改評等。"
-FEEDBACK_NOTE = ("觸發方式：step_feedback。使用者剛在畫面上做了本月的選擇，內容在 <user_message>；"
+DAY_NOTE = (f"使用者在第 {LIFE_STEP} 步「模擬財務人生」的" + "第 {d} 天（{date}）。依 get_life_day 今天發生的事、"
+            "待選擇的事件與他的計畫，說明各選項對現金、預備金與負債的影響，讓他自己決定。")
+NOT_STARTED_NOTE = (f"使用者在第 {LIFE_STEP} 步「模擬財務人生」，還沒開始模擬：說明接下來 365 天會怎麼進行"
+                    "（每天自動前進、遇到選擇會暫停、可以隨時暫停調整），並請他確認計畫 v1。")
+YEAR_END_NOTE = "使用者已過完這一年，正在看年終資產盤點。依 get_life_review 的燈號與行為紀錄帶他複盤，不要更改評等。"
+FEEDBACK_NOTE = ("觸發方式：step_feedback。使用者剛在畫面上做了今天的選擇，內容在 <user_message>；"
                  "說明這個選擇對現金、預備金與負債的影響，再問一個問題，不要評斷對錯。")
 
 
@@ -35,7 +39,10 @@ def prepare_life(caller: ToolCaller, profile_id: str, message: str, trigger: str
     finished = started and life.finished(profile_id)
     ctx = PlanContext(step=LIFE_STEP, allowed_tools=allowed_tools(levels, finished))
     specs: list[tuple] = [("get_fact_sheet", {}, True)]
-    if started:
+    is_daily = started and daily.is_daily(profile_id)
+    if is_daily and not finished:
+        specs.append(("get_life_day", {}, True))
+    elif started:
         specs.append(("get_life_month", {}, True))
     if finished:
         specs.append(("get_life_review", {}, True))
@@ -47,6 +54,9 @@ def prepare_life(caller: ToolCaller, profile_id: str, message: str, trigger: str
         ctx.notes.append(NOT_STARTED_NOTE)
     elif finished:
         ctx.notes.append(YEAR_END_NOTE)
+    elif is_daily:
+        view = daily.today(profile_id)
+        ctx.notes.append(DAY_NOTE.format(d=view.state.day, date=view.log.date_label if view.log else "還沒開始第 1 天"))
     else:
         ctx.notes.append(MONTH_NOTE.format(n=len(life.history(profile_id)) + 1))
     if trigger == "step_feedback":
