@@ -762,23 +762,26 @@ def _prefetch(pid: str, step: int) -> None:
 
 
 def coach_panel(pid: str, profile: PlanProfile, state: flow.StepState) -> None:
-    """AI 教練面板：待確認的變更、對話與輸入框。"""
+    """AI 教練面板：待確認的變更、說明按鈕，接著是對話，輸入框緊接在對話下方（新的回答串流在輸入框正上方）。"""
     st.subheader("🤖 AI 教練")
     messages: list[dict] = st.session_state.setdefault(f"plan_chat_{pid}", [])
     _prefetch(pid, state.step)
     _pending_cards(pid)
     pending = st.session_state.pop("plan_coach_trigger", None)
+    opening = st.button("請教練說明這一步", key="plan_coach_opening")
+    chat = st.container()
     question = st.chat_input("問教練…", key="plan_chat_input")
-    if st.button("請教練說明這一步", key="plan_coach_opening"):
-        _call_coach(pid, state.step, "step_opening", "", messages)
-    if pending:
-        _call_coach(pid, state.step, pending["trigger"], pending["message"], messages)
-    if question:
-        _call_coach(pid, state.step, "chat", question, messages)
-    for msg in messages[-20:]:
-        _render_message(msg)
-    if any(m.get("role") == "assistant" for m in messages):
-        _pending_cards_hint(pid)
+    with chat:
+        for msg in messages[-20:]:
+            _render_message(msg)
+        if any(m.get("role") == "assistant" for m in messages):
+            _pending_cards_hint(pid)
+        if opening:
+            _call_coach(pid, state.step, "step_opening", "", messages)
+        if pending:
+            _call_coach(pid, state.step, pending["trigger"], pending["message"], messages)
+        if question:
+            _call_coach(pid, state.step, "chat", question, messages)
 
 
 INTAKE_NOTICE = "你在對話中輸入的內容（含金額）會傳給 AI 服務處理；不想提供的話，可以直接在左邊的資料確認表填寫。"
@@ -793,20 +796,25 @@ def intake_panel(pid: str, profile: PlanProfile, state: flow.StepState) -> None:
     messages: list[dict] = st.session_state.setdefault(f"plan_intake_{pid}", [])
     if not messages:
         messages.append({"role": "assistant", "content": intake.opening(intake.effective(profile, state.intake_draft))})
+    chat = st.container()
     question = st.chat_input("跟資料蒐集員說…", key="plan_intake_input")
-    if question:
-        session_id = st.session_state.setdefault("plan_session_id", uuid.uuid4().hex)
-        history = [Turn(role=m["role"], content=m["content"]) for m in messages[1:]]
-        with st.spinner("整理中…"):
-            reply = entry.plan_intake(pid, session_id, question, history)
-        messages.append({"role": "user", "content": question})
-        messages.append({"role": "assistant", "content": reply.text, "applied": reply.applied})
-        st.rerun()
-    for msg in messages[-20:]:
-        with st.chat_message(msg["role"]):
-            st.markdown(msg["content"].replace("$", "\\$"))
-            if msg.get("applied"):
-                st.caption("已整理到左邊的確認表：" + "、".join(msg["applied"]))
+    with chat:
+        # 對話在上、輸入框緊接在下方；送出後先顯示使用者的訊息，回覆整理好再重新整理畫面
+        for msg in messages[-20:]:
+            with st.chat_message(msg["role"]):
+                st.markdown(msg["content"].replace("$", "\\$"))
+                if msg.get("applied"):
+                    st.caption("已整理到左邊的確認表：" + "、".join(msg["applied"]))
+        if question:
+            with st.chat_message("user"):
+                st.markdown(question.replace("$", "\\$"))
+            session_id = st.session_state.setdefault("plan_session_id", uuid.uuid4().hex)
+            history = [Turn(role=m["role"], content=m["content"]) for m in messages[1:]]
+            with st.spinner("整理中…"):
+                reply = entry.plan_intake(pid, session_id, question, history)
+            messages.append({"role": "user", "content": question})
+            messages.append({"role": "assistant", "content": reply.text, "applied": reply.applied})
+            st.rerun()
 
 
 def _pending_cards_hint(pid: str) -> None:
