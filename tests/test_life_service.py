@@ -144,7 +144,7 @@ def test_twelve_months_year_end_restart_and_delete() -> None:
     _, state = flow.load_state(pid)
     assert LIFE_STEP in state.completed
     review = life.year_end(pid)
-    assert len(review.indicators) == 6 and review.reference_grade in review.allowed_grades
+    assert len(review.indicators) == 5 and review.reference_grade in review.allowed_grades
     assert db.get_life_review(pid) is not None
     with pytest.raises(life.LifeError):
         life.preview(pid)

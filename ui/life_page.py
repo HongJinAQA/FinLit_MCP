@@ -9,6 +9,7 @@ import pandas as pd
 import streamlit as st
 
 from shared.db import VersionConflict
+from shared.life import review as life_review
 from shared.life import service as life
 from shared.life.behaviors import BEHAVIOR_LABELS
 from shared.life.models import CardChoice, MonthDecisions, OrderInput, Repayment
@@ -255,11 +256,10 @@ def year_end_page(pid: str) -> None:
             shown = "高利負債已還清" if value == 0 else f"高利負債剩 {value:,} 元"
         elif item.key == "execution":
             shown = f"偏離 {value} 個月"
-        elif item.key == "investing":
-            shown = item.detail.get("note") or (f"{value} 種需要注意的行為" if value else "沒有需要注意的行為")
         else:
             shown = {"avoided": "識破詐騙", "victim": "誤信詐騙", "none": "沒有遇到"}.get(str(value), str(value))
         cols[i % 3].metric(f"{LIGHT_ICON[item.light]} {item.label}", shown)
+    st.markdown("**投資行為紀錄**（只記錄，不亮燈、不影響等第）  \n" + "  \n".join(invest_lines(review)))
     st.markdown(f"**參考等第：{review.reference_grade}**（只看燈號：紅燈與黃燈的個數，不使用權重）")
     ai = _ai_review(pid)
     if ai:
@@ -310,6 +310,16 @@ def _ai_review(pid: str, rerun: bool = False) -> dict | None:
         return entry.life_review(pid, rerun)
 
 
+def invest_lines(review: life_review.YearEndReview) -> list[str]:
+    """投資行為紀錄的條列文字：每種行為出現幾個月、是哪幾個月。"""
+    if review.reference["bought"] == 0:
+        return ["- 這一年沒有投資"]
+    records = life_review.invest_records(review.behaviors)
+    if not records:
+        return ["- 沒有出現需要注意的投資行為"]
+    return [f"- {r['label']}：{len(r['months'])} 個月（第 {'、'.join(map(str, r['months']))} 個月）" for r in records]
+
+
 def full_plan_markdown(pid: str) -> str:
     """完整規劃書：第 5 步的規劃書 + 年終盤點 + AI 評等。"""
     _, state = flow.load_state(pid)
@@ -317,6 +327,8 @@ def full_plan_markdown(pid: str) -> str:
     review = life.year_end(pid)
     parts.append("\n## 年終資產盤點\n")
     parts += [f"- {LIGHT_ICON[i.light]} {i.label}" for i in review.indicators]
+    parts.append("\n投資行為紀錄（只記錄，不亮燈、不影響等第）：\n")
+    parts += invest_lines(review)
     parts.append(f"\n參考等第：{review.reference_grade}")
     ai = life.ai_review(pid)
     if ai:

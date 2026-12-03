@@ -19,7 +19,6 @@ lights:
   liquidity: {green_from: 6, yellow_from: 3}       # 年底預備金月數
   savings: {green_from: 0.20, yellow_from: 0.10}   # 12 個月平均儲蓄率
   execution: {green_max: 2, yellow_max: 5}         # 偏離計畫的月數
-  investing: {green_max: 0, yellow_max: 1}         # 投資行為的種類數
 grades:                                            # 依燈號的參考等第（由上而下第一個符合的）
   - {grade: "A", max_red: 0, max_yellow: 1}
   - {grade: "B", max_red: 0, max_yellow: 99}

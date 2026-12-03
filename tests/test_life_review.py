@@ -61,17 +61,20 @@ def test_debt_light_and_revolving() -> None:
     assert _lights(review.indicators(logs, debt(40000), debt(0), RULES))["debt"] == "red"
 
 
-def test_investing_and_fraud_lights() -> None:
-    """投資行為種類數 0／1／≥2；沒有投資時為綠並註明；受騙為紅。"""
+def test_investing_recorded_without_light_and_fraud_light() -> None:
+    """投資行為不是指標、不亮燈（決策 D-67），只列出每種行為的月份；受騙為紅。"""
     start = end = LifeState()
     logs = [_log(m) for m in range(1, 13)]
-    items = {i.key: i for i in review.indicators(logs, start, end, RULES)}
-    assert items["investing"].light == "green" and items["investing"].detail["note"] == "未投資"
     logs[1] = _log(2, behaviors=[BehaviorEvent(id="invest_unprepared", month=2)])
-    assert _lights(review.indicators(logs, start, end, RULES))["investing"] == "yellow"
+    logs[2] = _log(3, behaviors=[BehaviorEvent(id="invest_unprepared", month=3)])
     logs[5] = _log(6, behaviors=[BehaviorEvent(id="panic_sell", month=6), BehaviorEvent(id="fraud_victim", month=6)])
     lights = _lights(review.indicators(logs, start, end, RULES))
-    assert lights["investing"] == "red" and lights["fraud"] == "red"
+    assert "investing" not in lights and len(lights) == 5 and lights["fraud"] == "red"
+    events = [b for log in logs for b in log.behaviors]
+    assert review.invest_records(events) == [
+        {"id": "invest_unprepared", "label": "預備金不足或有高利負債時投資", "months": [2, 3]},
+        {"id": "panic_sell", "label": "大跌時賠錢賣出", "months": [6]}]
+    assert "investing" not in review.thresholds(RULES)
 
 
 def _items(red: int, yellow: int) -> list[review.Indicator]:
@@ -134,7 +137,6 @@ INPUT = {
         {"key": "savings", "label": "儲蓄紀律", "value": 0.33, "light": "green", "detail": {}},
         {"key": "debt", "label": "負債健康", "value": "已還清或沒有高利負債", "light": "green", "detail": {}},
         {"key": "execution", "label": "計畫執行", "value": 1, "light": "green", "detail": {}},
-        {"key": "investing", "label": "投資行為", "value": 1, "light": "yellow", "detail": {}},
         {"key": "fraud", "label": "詐騙辨識", "value": "avoided", "light": "green", "detail": {}},
     ],
     "behaviors": [{"id": "panic_sell", "label": "大跌時賠錢賣出", "month": 6, "alias": "股票 B", "change": -0.339}],
@@ -149,7 +151,7 @@ GOOD = {
                   {"basis": "fraud", "text": "遇到詐騙時先查證。"}],
     "suggestions": [{"basis": "liquidity", "text": "先把預備金補到 3 個月。"},
                     {"basis": "panic_sell", "text": "第 6 個月股票 B 大跌時賠錢賣出，下次先回頭看計畫。"},
-                    {"basis": "investing", "text": "投資前先確認預備金。"}],
+                    {"basis": "savings", "text": "儲蓄率可以再維持。"}],
     "next_round": "下一輪把預備金放在第一位。",
 }
 TERMS = ["2609", "陽明", "2022"]
@@ -207,4 +209,4 @@ def test_template_liquidity_text_only_states_facts(light: str, text: str) -> Non
     """模板的流動性文字只陳述事實，紅燈與黃燈各自符合門檻（決策 D-66）。"""
     items = [{**i, "light": light} if i["key"] == "liquidity" else i for i in INPUT["indicators"]]
     result = life_reviewer.template({**INPUT, "indicators": items})
-    assert [s.text for s in result.suggestions if s.basis == "liquidity"] == [text]
+    assert [s.text for s in result.suggestions if s.basis == "liquidity"][0] == text

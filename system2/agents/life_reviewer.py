@@ -23,7 +23,6 @@ STRENGTH_TEXT: dict[str, str] = {
     "savings": "這一年維持了不錯的儲蓄率，收入有穩定留下來。",
     "debt": "高利負債處理得很好，少付了不少利息。",
     "execution": "大部分月份都照著自己的計畫執行。",
-    "investing": "投資時沒有出現需要注意的行為，先顧好基礎再投資。",
     "fraud": "遇到詐騙訊息時先查證，沒有匯款。",
     "sell_to_repay": "懂得在需要時賣出投資來還高利負債。",
     "fraud_avoided": "識破了詐騙，先打 165 查證。",
@@ -33,7 +32,6 @@ SUGGESTION_TEXT: dict[str, str] = {
     "savings": "檢查每月的非必要支出，讓儲蓄率至少達到一成。",
     "debt": "把額外的錢優先拿去還高利負債，避免再動用信用卡循環。",
     "execution": "計畫要調整時先想清楚原因，不要每個月臨時改變分配。",
-    "investing": "投資前先確認預備金與高利負債，並分散在不同標的。",
     "fraud": "保證獲利、要你先匯款的訊息都是詐騙特徵，先打 165 查證。",
     "invest_unprepared": "預備金不足或還有高利負債時，先暫停投資，把錢放在預備金與還款。",
     "panic_sell": "大跌時先回頭看自己的計畫與投資期間，不要因為恐慌賠錢賣出。",
@@ -118,7 +116,7 @@ def template(inp: dict) -> AIReview:
         parts.append("紅燈的指標是" + "、".join(i["label"] for i in red))
     if yellow:
         parts.append("黃燈的指標是" + "、".join(i["label"] for i in yellow))
-    reason = (f"依燈號的參考等第是 {inp['reference_grade']}。" + ("；".join(parts) + "。" if parts else "六項指標都是綠燈。"))
+    reason = (f"依燈號的參考等第是 {inp['reference_grade']}。" + ("；".join(parts) + "。" if parts else "五項指標都是綠燈。"))
     strengths = [ReviewItem(basis=i["key"], text=STRENGTH_TEXT[i["key"]])
                  for i in indicators if i["light"] == "green" and i["key"] in STRENGTH_TEXT]
     for b in inp["behaviors"]:

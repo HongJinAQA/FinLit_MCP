@@ -102,7 +102,7 @@ def get_behaviors(cap: str = "", caller: Caller = "agent") -> ToolResult:
 
 @tool_function(SOURCE)
 def get_life_review(cap: str = "", caller: Caller = "agent") -> ToolResult:
-    """讀取年終資產盤點：六項指標的燈號、行為紀錄與參考等第（完成 12 個月後才有）。
+    """讀取年終資產盤點：五項指標的燈號、行為紀錄與參考等第（投資行為在行為紀錄中，不亮燈）（完成 12 個月後才有）。
 
     Args:
         cap: 能力憑證（由系統綁定）
