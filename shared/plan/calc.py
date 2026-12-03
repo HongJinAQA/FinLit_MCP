@@ -882,14 +882,17 @@ def scenario_metrics(profile: PlanProfile, allocation: Allocation, rules: PlanRu
     return _result("scenario", payload, rules, data, [])
 
 
-def emergency_hints(coverage_after: float | None, target_months: float, rules: PlanRules,
-                    user_set: bool) -> list[str]:
-    """預備金的中性提示（第 18.5 節）：不阻擋、不給建議，只描述動用後的覆蓋月數與目標、參考範圍的關係。"""
+def emergency_hints(coverage_after: float | None, target_months: float, rules: PlanRules, user_set: bool,
+                    withdrew: bool = True) -> list[str]:
+    """預備金的中性提示（第 18.5 節）：不阻擋、不給建議，只描述覆蓋月數與目標、參考範圍的關係。
+
+    withdrew 為 False（方案沒有動用存款）時寫「目前」，不寫「動用後」。
+    """
     hints = []
     lo, hi = rules.emergency_months_min, rules.emergency_months_target
     if coverage_after is not None and coverage_after < target_months:
         whose = f"你設定的 {target_months:g} 個月" if user_set else f"一般常見的 {target_months:g} 個月"
-        hints.append(f"動用後預備金可撐 {coverage_after:.1f} 個月，低於{whose}。")
+        hints.append(f"{'動用後' if withdrew else '目前'}預備金可撐 {coverage_after:.1f} 個月，低於{whose}。")
     if user_set and target_months < lo:
         hints.append(f"你設定的目標 {target_months:g} 個月低於一般常見的 {lo:g} 到 {hi:g} 個月；"
                      "合理的月數會因收入穩定度、家人支援與保險而不同。")

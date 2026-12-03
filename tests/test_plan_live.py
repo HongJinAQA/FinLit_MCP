@@ -15,7 +15,7 @@ import pytest
 from shared import lexicon
 from shared.config import load_config
 from shared.plan import calc, flow, intake, service
-from shared.plan.models import GoalItem
+from shared.plan.models import Allocation, GoalItem, Withdrawal
 from shared.schemas import Turn
 from system2 import plan_answer
 from system2.mcp_client import InProcessCaller
@@ -143,7 +143,15 @@ def test_live_steps_two_to_five() -> None:
     assert not any(lexicon.find_plan_advice(text) for text in texts)
     flow.confirm_report(pid, True)
 
-    flow.choose_scenario(pid, two_scenarios(pid))
+    # 第三個方案動用存款（第 18 節），選定它
+    two_scenarios(pid)
+    surplus = service.summary(service.require_profile(pid)).data["surplus"]
+    third = flow.save_scenario(pid, 3, Allocation(emergency=surplus), "動用存款還債", Withdrawal(amount=20000))
+    flow.choose_scenario(pid, third["id"])
+    coach = plan_answer.plan_reply(pid, "live", 4, "chat", "我動用存款還卡債的話，預備金會怎樣？", [],
+                                   caller=InProcessCaller())
+    print("\n--- coach step 4 ---\n", coach.text, coach.audit, coach.checked, coach.numbers, coach.fallback)
+    assert coach.error is None and coach.checked == coach.numbers
     months = calc.summarize(service.require_profile(pid), service.rules()).data["emergency_months"]
     fields = {**REASON, "number": f"預備金只能撐 {months:.1f} 個月"}
     grade = plan_answer.plan_grade_reason(pid, fields)
