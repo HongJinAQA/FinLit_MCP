@@ -208,6 +208,7 @@ class DayResult(BaseModel):
     log: DayLog
     month_log: MonthLog | None = None
     month_card: dict | None = None
+    month_state: LifeState | None = None      # 月底的帳面（life_months 的 state）
 
 
 class ChoiceInput(BaseModel):
@@ -678,9 +679,10 @@ def open_day(state: DayState, ctx: DayContext) -> DayResult:
     if day > ctx.days:
         raise DayError(f"模擬只有 {ctx.days} 天")
     state = state.model_copy(deep=True)
-    month_log = month_record = None
+    month_log = month_record = month_state = None
     if state.day > 0 and ctx.market.last_day_of_month(state.day):
         state, month_log, month_record = close_month(state, ctx)
+        month_state = state.life.model_copy(deep=True)
     month, mday, weekday = ctx.market.month_day(day)
     log = DayLog(day=day, month=month, mday=mday, weekday=weekday, trading=ctx.market.is_trading(day),
                  holiday=holiday_of(ctx, day))
@@ -703,7 +705,7 @@ def open_day(state: DayState, ctx: DayContext) -> DayResult:
     _market_moves(log, ctx)
     _settle_negative(state, log, ctx)
     log.headline = headline(log, ctx)
-    return DayResult(state=state, log=log, month_log=month_log, month_card=month_record)
+    return DayResult(state=state, log=log, month_log=month_log, month_card=month_record, month_state=month_state)
 
 
 # ---------------------------------------------------------------- 選擇

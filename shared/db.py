@@ -231,6 +231,18 @@ CREATE TABLE IF NOT EXISTS life_reviews (
   ai_json      TEXT,
   created_at   TEXT NOT NULL
 );
+-- 每日人生（docs/spec/architecture_daily.md 第 9 節）：一天一列，version 為樂觀鎖
+CREATE TABLE IF NOT EXISTS life_days (
+  profile_id  TEXT    NOT NULL,
+  day         INTEGER NOT NULL,
+  idem_key    TEXT    NOT NULL,
+  state_json  TEXT    NOT NULL,
+  log_json    TEXT    NOT NULL,
+  version     INTEGER NOT NULL,
+  created_at  TEXT    NOT NULL,
+  updated_at  TEXT    NOT NULL,
+  PRIMARY KEY (profile_id, day)
+);
 """
 
 # 舊版資料庫沒有的欄位：欄位名稱 → 型別；_connect() 發現缺少時以 ALTER TABLE 補上
@@ -1206,6 +1218,78 @@ def get_life_review(profile_id: str) -> dict | None:
             "ai": None if row["ai_json"] is None else json.loads(row["ai_json"]), "created_at": row["created_at"]}
 
 
+def insert_life_day(profile_id: str, day: int, idem_key: str, state: dict, log: dict,
+                    month: tuple[int, dict | None, dict, dict] | None = None) -> tuple[dict, bool]:
+    """寫入新的一天（冪等）；month 為（月份, 卡片, 月底帳面, MonthLog）時同一個交易寫入 life_months。
+
+    回傳（該列, 是否為重送）。同一天以相同 idem_key 重送時回傳既有的那一列；不同 idem_key 或前一天不存在時丟出 VersionConflict。
+    """
+    with closing(_connect()) as conn, conn:
+        row = conn.execute("SELECT * FROM life_days WHERE profile_id = ? AND day = ?", (profile_id, day)).fetchone()
+        if row is not None:
+            if row["idem_key"] != idem_key:
+                raise VersionConflict(f"第 {day} 天已經開始了，請重新整理畫面")
+            return _life_day_row(row), True
+        if day > 0 and conn.execute("SELECT 1 FROM life_days WHERE profile_id = ? AND day = ?",
+                                    (profile_id, day - 1)).fetchone() is None:
+            raise VersionConflict(f"第 {day - 1} 天還沒有紀錄")
+        if month is not None:
+            number, card, month_state, month_log = month
+            exists = conn.execute("SELECT 1 FROM life_months WHERE profile_id = ? AND month = ?",
+                                  (profile_id, number)).fetchone()
+            if exists is not None:
+                raise VersionConflict(f"第 {number} 個月已經月結過")
+            conn.execute(
+                "INSERT INTO life_months (profile_id, month, idem_key, decisions_json, card_json, state_json, log_json,"
+                " created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (profile_id, number, idem_key, _dumps({"daily": True}), None if card is None else _dumps(card),
+                 _dumps(month_state), _dumps(month_log), _now()))
+        now = _now()
+        conn.execute(
+            "INSERT INTO life_days (profile_id, day, idem_key, state_json, log_json, version, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, 0, ?, ?)", (profile_id, day, idem_key, _dumps(state), _dumps(log), now, now))
+        conn.execute("UPDATE life_runs SET version = version + 1 WHERE profile_id = ?", (profile_id,))
+        row = conn.execute("SELECT * FROM life_days WHERE profile_id = ? AND day = ?", (profile_id, day)).fetchone()
+    return _life_day_row(row), False
+
+
+def update_life_day(profile_id: str, day: int, expected_version: int, state: dict, log: dict) -> dict:
+    """更新當天（選擇事件與調整）；version 不符時丟出 VersionConflict。"""
+    with closing(_connect()) as conn, conn:
+        cur = conn.execute(
+            "UPDATE life_days SET state_json = ?, log_json = ?, version = version + 1, updated_at = ?"
+            " WHERE profile_id = ? AND day = ? AND version = ?",
+            (_dumps(state), _dumps(log), _now(), profile_id, day, expected_version))
+        if cur.rowcount != 1:
+            raise VersionConflict("畫面已過時，請重新整理")
+        row = conn.execute("SELECT * FROM life_days WHERE profile_id = ? AND day = ?", (profile_id, day)).fetchone()
+    return _life_day_row(row)
+
+
+def _life_day_row(row: sqlite3.Row) -> dict:
+    """life_days 的一列轉成 dict（JSON 欄位已還原）。"""
+    data = dict(row)
+    data["state"] = json.loads(data.pop("state_json"))
+    data["log"] = json.loads(data.pop("log_json"))
+    return data
+
+
+def latest_life_day(profile_id: str) -> dict | None:
+    """最新的一天；沒有時為 None。"""
+    with closing(_connect()) as conn:
+        row = conn.execute("SELECT * FROM life_days WHERE profile_id = ? ORDER BY day DESC LIMIT 1",
+                           (profile_id,)).fetchone()
+    return None if row is None else _life_day_row(row)
+
+
+def list_life_days(profile_id: str, first: int = 0, last: int | None = None) -> list[dict]:
+    """列出第 first 到 last 天（依天數排序）。"""
+    with closing(_connect()) as conn:
+        rows = conn.execute("SELECT * FROM life_days WHERE profile_id = ? AND day >= ? AND day <= ? ORDER BY day",
+                            (profile_id, first, 10**6 if last is None else last)).fetchall()
+    return [_life_day_row(row) for row in rows]
+
+
 def delete_life_data(profile_id: str) -> None:
     """刪除模擬財務人生的全部資料（重新開始模擬時使用）。"""
     with closing(_connect()) as conn, conn:
@@ -1213,7 +1297,7 @@ def delete_life_data(profile_id: str) -> None:
             conn.execute(f"DELETE FROM {table} WHERE profile_id = ?", (profile_id,))
 
 
-LIFE_TABLES = ("life_runs", "life_months", "life_reviews")
+LIFE_TABLES = ("life_runs", "life_months", "life_reviews", "life_days")
 PLAN_TABLES = ("plan_profiles", "plan_consents", "plan_sessions", "plan_scenarios", "plan_months",
                "plan_pending_changes", "plan_access_log", *LIFE_TABLES)
 

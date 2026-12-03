@@ -1,0 +1,144 @@
+"""每日人生的服務（docs/spec/architecture_daily.md 第 9 節；暫存資料庫，不呼叫 LLM）。"""
+
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+
+from shared import db
+from shared.config import load_config
+from shared.life import daily_env
+from shared.life import daily_service as daily
+from shared.life import service as life
+from shared.life.days import ChoiceInput, DayAction
+from shared.plan import service as plan_service
+from shared.plan.models import PlanProfile
+from tests.fakes import use_temp_config
+from tests.plan_helpers import ready_for_life
+
+
+@pytest.fixture(autouse=True)
+def temp_db(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
+    """暫存資料庫。"""
+    use_temp_config(monkeypatch, tmp_path)
+    plan_service.clear_cache()
+    yield
+    load_config.cache_clear()
+
+
+def _started(persona: str = "plan_xiaochen") -> str:
+    """規劃書完成並開始每日人生的使用者。"""
+    pid = ready_for_life(persona)
+    daily.start_daily(pid, "0050")
+    return pid
+
+
+def _play_to_end(pid: str) -> None:
+    """快轉並選第一個選項，直到過完全部天數。"""
+    while not life.finished(pid):
+        view = daily.today(pid)
+        if view.state.pending is not None:
+            daily.choose(pid, view.state.day, view.version, ChoiceInput(option_id=view.state.pending.options[0]["id"]))
+        elif view.state.day >= view.days:
+            daily.finish(pid)
+        else:
+            daily.fast_forward(pid, view.state.day, f"ff-{view.state.day}")
+
+
+def test_start_requires_plan_and_writes_day_zero() -> None:
+    """開始：規劃書沒完成時不行；寫入第 0 天、mode 與角色細節；重複呼叫回傳同一份計畫。"""
+    early = plan_service.create_profile("persona", "plan_xiaochen").profile_id
+    with pytest.raises(life.LifeError, match="請先完成"):
+        daily.start_daily(early)
+    pid = _started()
+    run = db.get_life_run(pid)
+    assert run["plan"]["mode"] == "daily" and run["plan"]["person"]["occupation"].startswith("行政助理")
+    assert daily.is_daily(pid) and not daily.legacy_unfinished(pid)
+    view = daily.today(pid)
+    assert view.state.day == 0 and view.log is None and view.cash == 50000 and len(view.market) == 8
+    assert daily.start_daily(pid, "0056").dca_code == "0050"
+
+
+def test_next_day_is_idempotent_and_checks_expected_day() -> None:
+    """同一個冪等鍵重送不會多走一天；畫面過時（expected_day 不符）時丟出 VersionConflict。"""
+    pid = _started()
+    first = daily.next_day(pid, 0, "k1")
+    again = daily.next_day(pid, 0, "k1")
+    assert first == again and daily.today(pid).state.day == 1
+    with pytest.raises(daily.VersionConflict):
+        daily.next_day(pid, 0, "other")
+    with pytest.raises(daily.VersionConflict):
+        daily.next_day(pid, 5, "k5")
+
+
+def test_choose_and_act_use_version() -> None:
+    """選擇事件與調整都要帶目前的 version；有待選擇的事件時不能前進或調整。"""
+    pid = _started()
+    daily.fast_forward(pid, 0, "ff")
+    view = daily.today(pid)
+    assert view.state.pending is not None
+    with pytest.raises(life.LifeError, match="選擇"):
+        daily.next_day(pid, view.state.day, "x")
+    with pytest.raises(life.LifeError, match="選擇"):
+        daily.act(pid, view.state.day, view.version, DayAction(kind="save", amount=100))
+    log = daily.choose(pid, view.state.day, view.version, ChoiceInput(option_id=view.state.pending.options[-2]["id"]))
+    assert log.event is not None
+    with pytest.raises(daily.VersionConflict):
+        daily.act(pid, view.state.day, view.version, DayAction(kind="save", amount=100))
+    fresh = daily.today(pid)
+    daily.act(pid, fresh.state.day, fresh.version, DayAction(kind="save", amount=1000))
+    assert daily.today(pid).goal == fresh.goal + 1000
+
+
+def test_fast_forward_stops_at_choice_and_month_rows() -> None:
+    """快轉停在選擇事件；跨過月底時同一個交易寫入 life_months；目前帳面改讀最新一天。"""
+    pid = _started()
+    day = 0
+    while day < 40:
+        view = daily.today(pid)
+        if view.state.pending is not None:
+            daily.choose(pid, view.state.day, view.version, ChoiceInput(option_id=view.state.pending.options[-2]["id"]))
+            continue
+        moved = daily.fast_forward(pid, view.state.day, f"ff-{view.state.day}", max_days=31)
+        assert moved >= 1
+        day = daily.today(pid).state.day
+        assert daily.today(pid).state.pending is not None or moved == 31 or day >= 40
+    months = life.history(pid)
+    assert [m.month for m in months] == [1] and months[0].income >= 36000
+    assert life.current_state(pid) == daily.today(pid).state.life
+    assert len(daily.feed(pid, 10)) == 10 and daily.feed(pid, 10)[0].day == day
+
+
+def test_full_year_finishes_with_review_and_summary() -> None:
+    """過完 365 天：12 筆月結、年終盤點、第 6 步完成、這一年的回顧、客戶資料表照常可用。"""
+    pid = _started()
+    _play_to_end(pid)
+    assert life.finished(pid) and len(life.history(pid)) == 12
+    review = life.year_end(pid)
+    assert len(review.indicators) == 5 and review.end_sheet.cash == daily.today(pid).cash
+    summary = daily.year_summary(pid)
+    assert summary["meals_total"] == 365 * 3 and summary["choices"] > 50 and summary["top_events"]
+    sheet = life.fact_sheet(pid, raw=False)
+    assert sheet["month"] == 12 and "emergency_target_months" in sheet
+    daily.finish(pid)                                   # 重複呼叫沒有作用
+    life.restart(pid)
+    assert db.latest_life_day(pid) is None and not life.started(pid)
+
+
+def test_self_mode_setup_preview() -> None:
+    """self 模式：開始頁選的城市與職業決定物價與加班；用餐人數依扶養人數。"""
+    env = daily_env.load_env()
+    profile = PlanProfile(profile_id="t", dependents=2)
+    person = daily.person_from_setup(profile, daily.DailySetup(city="taipei", commute="car", occupation="office"), env)
+    assert person.city == "taipei" and not person.overtime and person.eaters == 2 and person.payday == 5
+    assert person.occupation == "上班族（不加班）"
+
+
+def test_quote_uses_today_close() -> None:
+    """下單試算用今天的收盤價。"""
+    from shared.life.models import OrderInput
+
+    pid = _started()
+    daily.fast_forward(pid, 0, "ff", max_days=3)
+    q = daily.quote(pid, OrderInput(code="0050", side="buy", shares=10))
+    assert q.price == life.load_market().close("0050", daily.today(pid).state.day)
