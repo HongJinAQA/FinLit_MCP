@@ -75,3 +75,32 @@ def test_live_year_end_review() -> None:
     text = " ".join([review["reason"], review["next_round"], *[i["text"] for i in review["strengths"]],
                      *[i["text"] for i in review["suggestions"]]])
     assert not _blind_leaks(text)
+
+
+def test_live_daily_coach_and_year_end() -> None:
+    """真的模型（每日人生，docs/spec/architecture_daily.md Y3）：第一個選擇事件的教練回覆、過完 365 天後的年終評等。"""
+    from shared.life import daily_service as daily
+    from shared.life.days import ChoiceInput
+
+    pid = ready_for_life()
+    daily.start_daily(pid, "0050")
+    daily.fast_forward(pid, 0, "live-ff")
+    view = daily.today(pid)
+    assert view.state.pending is not None
+    reply = plan_answer.plan_reply(pid, "live", 6, "step_feedback",
+                                   f"{view.log.date_label}的事件「{view.state.pending.title}」，我選了："
+                                   f"{view.state.pending.options[0]['label']}", [], caller=InProcessCaller())
+    print("\n--- 每日人生：選擇事件 ---\n", reply.text, "\n", reply.audit, reply.latency_ms)
+    assert reply.error is None and reply.audit is not None
+    assert not _blind_leaks(reply.text)
+    while not life.finished(pid):
+        view = daily.today(pid)
+        if view.state.pending is not None:
+            daily.choose(pid, view.state.day, view.version, ChoiceInput(option_id=view.state.pending.options[-2]["id"]))
+        elif view.state.day >= view.days:
+            daily.finish(pid)
+        else:
+            daily.fast_forward(pid, view.state.day, f"live-{view.state.day}")
+    review = plan_answer.life_review(pid)
+    print("\n--- 每日人生：年終評等 ---\n", review)
+    assert review is not None and review["grade"] in life.year_end(pid).allowed_grades
