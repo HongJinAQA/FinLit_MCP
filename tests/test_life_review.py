@@ -200,3 +200,11 @@ def test_ai_review_falls_back_to_template() -> None:
     keys = {i["key"] for i in INPUT["indicators"]} | {b["id"] for b in INPUT["behaviors"]}
     assert all(i.basis in keys for i in result.strengths + result.suggestions)
     assert not [i for i in result.strengths if i.basis == "liquidity"]          # 紅燈不能當成做得好的地方
+
+
+@pytest.mark.parametrize(("light", "text"), [("red", "預備金不到 3 個月。"), ("yellow", "預備金有 3 個月以上，但不到 6 個月。")])
+def test_template_liquidity_text_only_states_facts(light: str, text: str) -> None:
+    """模板的流動性文字只陳述事實，紅燈與黃燈各自符合門檻（決策 D-66）。"""
+    items = [{**i, "light": light} if i["key"] == "liquidity" else i for i in INPUT["indicators"]]
+    result = life_reviewer.template({**INPUT, "indicators": items})
+    assert [s.text for s in result.suggestions if s.basis == "liquidity"] == [text]
