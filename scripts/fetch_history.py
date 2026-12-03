@@ -7,6 +7,7 @@
   .venv\\Scripts\\python.exe scripts/fetch_history.py rank                       # 列出候選標的 2022 年的成交量排名
   .venv\\Scripts\\python.exe scripts/fetch_history.py fetch 0056 00878 2330 ...  # 下載指定標的，寫入 data/history/
   .venv\\Scripts\\python.exe scripts/import_history.py                           # 驗證並匯入資料庫
+  .venv\\Scripts\\python.exe scripts/fetch_history.py daily                   # 每日人生用的日收盤與除息日（architecture_daily.md 第 4 節）
 
 只在開發時手動執行；System 1、System 2 與測試執行時都不得呼叫這個腳本。
 月資料取每月最後一個交易日的收盤價；現金股利以除息交易日所在的月份記錄；
@@ -182,6 +183,43 @@ def fetch(client: httpx.Client, codes: list[str], out_dir: Path) -> list[str]:
     return []
 
 
+def cash_ex_dates(rows: list[dict], start: str, end: str) -> list[tuple[str, float]]:
+    """TaiwanStockDividend 中期間內的現金除息：[(除息交易日, 每股現金股利)]，同一天合併。"""
+    result: dict[str, float] = {}
+    for r in rows:
+        cash = float(r.get("CashEarningsDistribution") or 0) + float(r.get("CashStatutorySurplus") or 0)
+        date = r.get("CashExDividendTradingDate")
+        if cash > 0 and date and start <= date <= end:
+            result[date] = round(result.get(date, 0.0) + cash, 4)
+    return sorted(result.items())
+
+
+def fetch_daily(client: httpx.Client, codes: list[str], out_dir: Path) -> list[str]:
+    """下載日收盤與除息日，寫入 daily_prices.csv 與 daily_dividends.csv；月底收盤必須和 prices.csv 相同。"""
+    monthly: dict[tuple[str, str], float] = {}
+    with (out_dir / "prices.csv").open(encoding="utf-8") as handle:
+        for row in csv.DictReader(handle):
+            monthly[(row["code"], row["month"])] = float(row["close"])
+    problems: list[str] = []
+    prices, dividends = [], []
+    for code in codes:
+        bars = parse_daily(fetch_dataset(client, "TaiwanStockPrice",
+                                         {"data_id": code, "start_date": START_DATE, "end_date": END_DATE}))
+        for month, close in monthly_closes(bars).items():
+            if monthly.get((code, month)) != close:
+                problems.append(f"{code}：{month} 月底收盤 {close} 和 prices.csv 的 {monthly.get((code, month))} 不同")
+        prices += [{"date": b.date, "code": code, "close": b.close} for b in bars]
+        divs = cash_ex_dates(fetch_dataset(client, "TaiwanStockDividend", {"data_id": code, "start_date": "2021-01-01"}),
+                             START_DATE, END_DATE)
+        dividends += [{"date": d, "code": code, "cash_dividend": c} for d, c in divs]
+        print(f"  {code}：{len(bars)} 個交易日，除息 {len(divs)} 次", file=sys.stderr)
+    if problems:
+        return problems
+    _write(out_dir / "daily_prices.csv", ["date", "code", "close"], prices)
+    _write(out_dir / "daily_dividends.csv", ["date", "code", "cash_dividend"], dividends)
+    return []
+
+
 def _write(path: Path, columns: list[str], rows: list[dict]) -> None:
     """寫出 UTF-8 CSV。"""
     with path.open("w", encoding="utf-8", newline="") as handle:
@@ -198,13 +236,21 @@ def main(argv: list[str] | None = None) -> int:
     fetch_parser = sub.add_parser("fetch", help="下載指定標的並寫入 CSV")
     fetch_parser.add_argument("codes", nargs="+")
     fetch_parser.add_argument("--out", default=str(PROJECT_ROOT / "data" / "history"))
+    daily_parser = sub.add_parser("daily", help="下載 instruments.csv 中標的的日收盤與除息日")
+    daily_parser.add_argument("--out", default=str(PROJECT_ROOT / "data" / "history"))
     args = parser.parse_args(argv)
     with httpx.Client(headers={"User-Agent": "finlit-mcp-dev"}) as client:
         if args.command == "rank":
             for i, r in enumerate(rank(client), 1):
                 print(f"{i:>2}. {r.code:<7} {r.name:<10} {r.kind:<9} {r.volume_lots:>12,} 張 {r.value_100m:>10,.1f} 億元")
             return 0
-        problems = fetch(client, args.codes, Path(args.out))
+        if args.command == "daily":
+            out = Path(args.out)
+            with (out / "instruments.csv").open(encoding="utf-8") as handle:
+                codes = [row["code"] for row in csv.DictReader(handle)]
+            problems = fetch_daily(client, codes, out)
+        else:
+            problems = fetch(client, args.codes, Path(args.out))
     if problems:
         print(f"共 {len(problems)} 個問題，未寫入：", file=sys.stderr)
         for p in problems:
