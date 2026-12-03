@@ -306,5 +306,5 @@ def step(state: LifeState, plan: LifePlan, decisions: MonthDecisions, effect: Ca
         debt_total=work.debt_total, net_worth=work.cash + work.goal + work.other_assets + market_value - work.debt_total,
         high_interest_left=work.high_interest_left, savings_rate=savings,
     )
-    log.behaviors = behaviors.detect(before_buy, work, log, effect, month_outflow, ctx)
+    log.behaviors = behaviors.detect(before_buy, work, log, effect, month_outflow, ctx, plan.emergency_target_months)
     return MonthResult(state=work, log=log)

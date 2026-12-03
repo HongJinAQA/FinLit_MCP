@@ -60,6 +60,8 @@ def start_page(pid: str) -> None:
     if withdrawal is not None and withdrawal.amount > 0:
         where = "第 1 個月和定期定額一起買進（沒有設定時留在現金）" if withdrawal.use == "invest" else "開始時就處理"
         st.markdown(f"**現有存款的動用（一次性）**：{withdrawal.amount:,} 元用於{WITHDRAW_USE_LABELS[withdrawal.use]}，{where}。")
+    target = flow.target_months(flow.load_state(pid)[1])
+    st.markdown(f"**預備金目標**：{target:g} 個月（第 4 步設定）。投資時預備金低於這個月數，或還有高利負債，會記在行為紀錄。")
     invests = allocation.invest > 0 or (withdrawal is not None and withdrawal.amount > 0 and withdrawal.use == "invest")
     market = life.load_market()
     options = [NO_DCA] + [f"{market.alias(c)}（{market.kind_label(c)}）" for c in market.codes()]

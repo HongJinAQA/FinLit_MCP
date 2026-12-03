@@ -212,3 +212,39 @@ def test_life_service_start_carries_withdrawal() -> None:
     assert plan.withdrawal == Withdrawal(amount=30000)
     start = life.current_state(pid)
     assert start.cash == 20000 and start.debts[0].balance == 10000
+
+
+# ---------------------------------------------------------------- 第 6 步的預備金目標（決策 D-68）
+
+
+def _unprepared_months(ctx, profile, target: float | None) -> list[int]:
+    """動用 30,000 元還卡債、每月定期定額 2,000 元，跑 12 個月，回傳記錄 invest_unprepared 的月份。"""
+    plan = LifePlan(allocation=Allocation(debt_extra=3000, emergency=3000, invest=2000), dca_code="0050",
+                    withdrawal=Withdrawal(amount=30000), emergency_target_months=target)
+    state = engine.start_state(profile, ctx.plan_rules, plan.withdrawal)
+    months = []
+    for _ in range(12):
+        result = engine.step(state, plan, MonthDecisions(), CardEffect(), ctx)
+        state = result.state
+        months += [b.month for b in result.log.behaviors if b.id == "invest_unprepared"]
+    return months
+
+
+def test_life_unprepared_uses_custom_target(ctx_profile) -> None:
+    """目標 1.5 個月：第 1–2 個月有卡債、第 3–5 個月低於目標才記錄；沒有鎖定目標（舊資料）時沿用 3 個月。"""
+    ctx, profile = ctx_profile
+    assert _unprepared_months(ctx, profile, 1.5) == [1, 2, 3, 4, 5]
+    assert _unprepared_months(ctx, profile, None) == list(range(1, 13))
+    assert _unprepared_months(ctx, profile, 3) == list(range(1, 13))
+
+
+def test_life_start_locks_target_and_fact_sheet_shows_it() -> None:
+    """開始模擬時把第 4 步的目標月數鎖進計畫 v1；事實表帶出目標；舊計畫沒有目標時為 3 個月。"""
+    pid = xiaochen_at(4)
+    flow.set_emergency_target(pid, 2)
+    flow.choose_scenario(pid, _save_pair(pid, Withdrawal(amount=30000)))
+    flow.submit_reason(pid, REASON)
+    plan = life.start(pid)
+    assert plan.emergency_target_months == 2 and life.target_of(plan) == 2
+    assert life.fact_sheet(pid, raw=False)["emergency_target_months"] == 2
+    assert life.target_of(LifePlan(allocation=Allocation())) == 3

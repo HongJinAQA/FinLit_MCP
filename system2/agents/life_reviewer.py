@@ -15,7 +15,7 @@ from shared.llm_client import LLMFn, LLMUsage
 from system2.agents.judge import _json_object
 from system2.context import wrap_data
 
-PROMPT_FILE = "system2/prompts/life_review_v1.md"
+PROMPT_FILE = "system2/prompts/life_review_v2.md"
 ITEMS = 3
 
 STRENGTH_TEXT: dict[str, str] = {
