@@ -603,3 +603,135 @@ priority_ranking 的五個項目：high_interest_debt（還清高利負債）、
 | 評分員 v2 | feedback 有投資建議時，換成規則評分的 feedback（第 10.3 節） |
 | 連線測試 | GLM-4.7-flash 走完第 2–5 步；結果見 docs/reports/s2_flow_report.md |
 
+
+## 18. 方案試算修訂：存款動用與預備金參考線（W0–W2）
+
+2026-12-03 · W0 · 設計依據：docs/design/plan_flow_revision.md 第 9 節。本節修改第 6.3、9、10 節中與方案、預備金、取捨有關的部分；重疊時以本節為準。決策 D-54 至 D-64。
+
+### 18.1 里程碑
+
+| 代號 | 內容 | 分支 | 驗收 |
+| --- | --- | --- | --- |
+| W0 | 本節、決策、CLAUDE.md 的連續開發授權 | flow-w0-spec | 文件 |
+| W1 | 資料結構、計算、資料庫欄位、方案與目標月數的 flow 函式、比較表與中性提示、規劃書與取捨評分、第 6 步銜接、畫面 | flow-w1-core | test_plan_calc、test_plan_flow、test_plan_app、test_life_* 全部通過 |
+| W2 | MCP 工具（try_allocation、get_plan_scenarios）、評分員輸入、連線測試、README、程式導覽、報告 | flow-w2-tools | 全部單元測試通過；連線測試第 2–5 步通過 |
+
+### 18.2 原則
+
+1. **方案 = 每月結餘的分配 + 現有存款的一次性動用。** 分配和原本一樣分到 5 個用途；動用預設 0。
+2. **預備金是參考線，不是鎖定的帳戶。** 預備金和存款是同一個流動存款池（流動資產合計）。系統只顯示「預備金覆蓋月數 = 流動存款 ÷ 每月必要支出」。
+3. **3 到 6 個月只是參考範圍。** 使用者可以自訂目標月數；沒有設定時以參考下界（規則檔 emergency_months_min，3 個月）為目標。
+4. **只擋不可能的事**（硬限制，第 18.4 節）。低於目標或參考下界只顯示中性提示，不阻擋、不用警告色。
+5. **比較不評好壞**（沿用第 9 節）；AI 只用提問引導（教練提示詞不變）。
+
+### 18.3 資料結構
+
+- `shared/plan/models.py`
+  - `WithdrawUse = Literal["debt_extra", "goal", "invest"]`；`WITHDRAW_USE_LABELS = {"debt_extra": "額外還債", "goal": "目標儲蓄", "invest": "投資"}`。
+  - `Withdrawal(BaseModel)`：`amount: int = Field(0, ge=0, le=MAX_MONEY)`、`use: WithdrawUse = "debt_extra"`。amount 為 0 代表沒有動用（use 不影響計算）。
+  - 動用的用途不含「預備金」（錢本來就在池子裡）與「保費」（保費是每月的支出，D-55）。
+- `StepState.emergency_target_months: float | None = None`：使用者自訂的預備金目標月數，0–24、間距 0.5；None 代表用參考下界。存在步驟狀態而不是理財檔案，改目標不會讓第 3 步的報告過期（D-57）。
+- `plan_scenarios` 新增欄位 `withdrawal_json TEXT`（舊資料為 NULL，視為沒有動用）。`db.add_plan_scenario(..., withdrawal: dict | None = None)`；`list_plan_scenarios` 回傳 `withdrawal`（dict 或 None）。
+- `shared/life/models.LifePlan.withdrawal: Withdrawal = Withdrawal()`（舊的模擬資料沒有這個欄位，預設沒有動用）。
+
+### 18.4 硬限制（calc.validate_allocation(profile, allocation, rules, withdrawal=None)）
+
+原有的錯誤保留（結餘 ≤ 0、合計少於或多於結餘、沒有負債卻有額外還債）。新增：
+
+| 情況 | 錯誤訊息 |
+| --- | --- |
+| 動用金額超過流動存款 | 「動用 A 元超過你的流動存款 L 元；最多只能動用 L 元。」 |
+| 用途是額外還債，但沒有負債 | 「你沒有負債，動用存款的用途請選目標儲蓄或投資。」 |
+| 用途是額外還債，金額超過負債合計 | 「動用 A 元超過負債合計 D 元；還債最多只需要 D 元。」 |
+
+「必付項目不能低於下限」：負債的最低還款在計算結餘時已先扣除（D-37），不在分配內，使用者無法調低，不需要另外檢查。
+
+### 18.5 計算（shared/plan/calc.py）
+
+- `liquid_total(profile) -> int`：流動資產合計。
+- `apply_withdrawal(state: MonthState, withdrawal, rules) -> None`：第 1 個月月初（試算的第 0 個月）執行。現金減去 amount；
+  - debt_extra：依年利率由高到低直接扣負債餘額（不計當月利息）；
+  - goal：加進目標儲蓄池；
+  - invest：加進投資本金（不假設報酬，D-07）。
+- `simulate`、`_run_plan`、`assess_shock`、`scenario_metrics` 加上 `withdrawal: Withdrawal | None = None` 參數，在第 1 個月之前呼叫 apply_withdrawal。
+- `coverage_months(state) -> float | None`：現金 ÷ 每月必要流出（流出為 0 時 None）。
+- `scenario_metrics(profile, allocation, rules, horizon, withdrawal=None, target_months=None)` 的 data：
+  - 移除 `emergency_min_month`、`emergency_target_month`（達 3 個月、6 個月的月份）。
+  - 新增：
+
+| 鍵 | 內容 |
+| --- | --- |
+| withdrawal | `{"amount", "use"}`（沒有動用時 amount 0） |
+| target_months | 本次試算用的目標月數（使用者自訂或參考下界） |
+| coverage_start | 動用前的覆蓋月數（現況） |
+| coverage_after | 動用後、第 1 個月之前的覆蓋月數 |
+| coverage_low、coverage_low_month | 試算期間（含第 0 個月）覆蓋月數的最低點與發生的月份（沒有衝擊；最低點在第 0 個月時月份為 0） |
+| recovery_month | 覆蓋月數回到動用前水準的第一個月份；沒有動用時為 None，期間內沒有回到時為 None 並以 recovered = false 表示 |
+| recovered | 有動用時，期間內是否回到動用前水準；沒有動用時為 None |
+| target_month | 覆蓋月數第一次達到目標月數的月份；動用後就已達到為 0，期間內沒有達到為 None |
+
+  - 其餘鍵（goals、interest_12、high_interest_free_month、debt_free_month、shock）照舊，但都包含動用的效果。衝擊測試的月份與金額對所有方案相同，才能比較（D-60）。
+- `allocation_diff(a, b, surplus, wa=None, wb=None)`：除了 5 個用途，也比較「依用途分開的動用金額」，取最大的差距 ÷ 每月結餘（D-59）。scenario_distinct 跟著改。
+- `emergency_hints(coverage_after, target_months, rules, user_set: bool) -> list[str]`：中性提示（不阻擋）：
+  - 動用後的覆蓋月數低於目標：「動用後預備金可撐 X 個月，低於你設定的 N 個月。」（使用者沒有自訂時改成「低於一般常見的 N 個月」）
+  - 使用者自訂的目標低於參考下界：「你設定的目標 N 個月低於一般常見的 3 到 6 個月；合理的月數會因收入穩定度、家人支援與保險而不同。」
+
+### 18.6 flow（shared/plan/flow.py）
+
+- `set_emergency_target(pid, months: float | None)`：驗證 0–24、間距 0.5；模擬開始後不能改。
+- `target_months(state, rules) -> float`、`target_is_custom(state) -> bool`。
+- `save_scenario(pid, slot, allocation, name=None, withdrawal=None)`：驗證含動用；存 withdrawal_json。
+- `scenarios(pid)` 的每一項多 `withdrawal: Withdrawal` 與 `hints: list[str]`；metrics 以目前的目標月數重新計算。
+- `choose_scenario`：研究紀錄 scenarios 多 `withdrawal`（金額與用途）、`target_months`、`target_custom`。
+- `chosen_withdrawal(pid) -> Withdrawal | None`。
+- `risk_note_required(pid) -> list[str]`：選定方案有動用存款，或使用者自訂的目標低於參考下界時，回傳原因（空清單代表不需要）。
+
+### 18.7 第 4 步畫面
+
+- 「你的預備金目標」數字欄（0–24 個月，間距 0.5），預設為參考下界。說明：「一般常見 3 到 6 個月，只是參考；合理的月數會因收入穩定度、家人支援與保險而不同。」旁邊顯示目前的覆蓋月數。
+- 方案編輯區在 5 個用途下方多一列「現有存款的動用（一次性，選填）」：金額（0 到流動存款，間距 1,000）與用途下拉選單（沒有負債時不列額外還債），並顯示「流動存款 L 元（含預備金），動用後可撐 X 個月」。
+- 中性提示用 st.info，不用 st.warning；硬限制的錯誤才用 st.warning 並停用儲存按鈕。
+- 比較表：
+
+| 列 | 內容 |
+| --- | --- |
+| 每月（5 個用途） | 照舊 |
+| 動用存款 | 「A 元 → 用途」或「沒有動用」 |
+| 動用後覆蓋月數 | X 個月 |
+| 覆蓋月數最低點 | X 個月（第 n 個月；第 0 個月顯示「動用當下」） |
+| 回補到動用前 | 第 n 個月／期間內未回補／—（沒有動用） |
+| 達到你的目標（N 個月） | 第 n 個月／已達到／期間內未達成 |
+| 目標、利息、還清、衝擊 | 照舊 |
+
+- 假設表的「預備金門檻」改為「預備金參考範圍：一般常見 3 到 6 個月（只是參考）；你的目標 N 個月」，並加一列「存款動用：第 1 個月月初一次動用」。
+
+### 18.8 第 5 步：規劃書與取捨
+
+- 規劃書 Markdown：
+  - 「現況」的預備金改為「預備金覆蓋月數：約 X 個月（你的目標 N 個月；一般常見 3 到 6 個月）」。
+  - 有動用時新增「## 現有存款的動用」：金額、用途、動用後可撐 X 個月、回補到動用前的月份。
+  - 里程碑「預備金達 3 個月」改為「預備金達你的目標 N 個月」。
+- risk_note_required 有原因時，第 4 欄「接受的取捨」上方顯示：「你的方案動用了存款（動用後可撐 X 個月）／你的目標低於一般常見的範圍，請在這一欄說明怎麼承擔這個風險，例如遇到突發支出時怎麼辦。」不阻擋送出。
+- 取捨的評分（程式強制，D-61）：需要說明風險時，取捨欄沒有任何風險承擔詞（RISK_WORDS：風險、突發、萬一、急用、預備金、存款、回補、保險、家人、緊急）就最多 1 分，feedback 改為「你的方案動用了存款或目標低於一般常見的範圍，可以說明遇到突發支出時要怎麼承擔。」規則評分與評分員 v2 都套用。
+- reason_struct 多 `risk_note_required: bool`。
+
+### 18.9 第 6 步銜接（shared/life）
+
+- `life.service.start` 把選定方案的 withdrawal 放進 LifePlan。
+- `engine.start_state(profile, plan_rules, withdrawal=None)`：額外還債與目標儲蓄在起始帳面直接處理（現金減少；負債依年利率由高到低扣；目標儲蓄池增加）。
+- 投資：第 1 個月和定期定額一起買進（預算 = 當月投資分配 + 動用金額）。沒有選定期定額標的時，錢留在現金，和既有的「投資金額留在現金」一致（D-63）。
+- 模擬財務人生畫面的計畫摘要顯示動用。
+
+### 18.10 MCP 工具（W2）
+
+- `try_allocation` 新增參數 `withdraw_amount: int = 0`、`withdraw_use: str = "debt_extra"`；回傳 `coverage_after`、`withdrawal`。超過硬限制時回傳錯誤（同 validate_allocation 的訊息）。
+- `get_plan_scenarios` 的每一項：移除 emergency_min_month、emergency_target_month；D 層新增 `target_months`、`has_withdrawal`、`withdraw_use`、`coverage_after`、`coverage_low`、`coverage_low_month`、`recovery_month`、`recovered`、`target_month`、`hints`；R 層再加 `withdraw_amount`。
+- 評分員 v2 的 `<chosen_scenario>`（plan_answer.scenario_brief）同樣換成上面的 D 層欄位，並加 `risk_note_required`。提示詞不變。
+- 教練與報告的提示詞不變（規則 12；原文本來就只描述現況）。
+
+### 18.11 測試
+
+| 里程碑 | 測試 |
+| --- | --- |
+| W1 | test_plan_calc：三種用途的 apply_withdrawal；三個新的硬限制；coverage_after、最低點、回補月份、target_month；動用存款的方案衝擊後缺口較大；allocation_diff 計入動用；emergency_hints 兩種提示。<br>test_plan_flow：目標月數的設定與範圍；存取動用；舊資料（withdrawal_json 為 NULL）；risk_note_required；取捨沒有風險詞時最多 1 分。<br>test_life_engine／test_life_service：起始帳面的動用與第 1 個月的投資買進。<br>test_plan_app：第 4 步輸入動用與目標、比較表新列、提示用 info |
+| W2 | test_plan_servers：try_allocation 的動用參數與錯誤；get_plan_scenarios 的 D／R 分層。test_plan_grader：scenario_brief 的新欄位與強制。連線測試：第 2–5 步含動用存款的方案 |
