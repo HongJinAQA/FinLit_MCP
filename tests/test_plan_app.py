@@ -154,3 +154,32 @@ def test_coach_panel_shows_checked_numbers(monkeypatch: pytest.MonkeyPatch) -> N
     assert service.require_profile(pid).expenses[1].monthly == 6000
     assert not service.pending_changes(pid)
     assert change
+
+
+def _fixed_boxes(node) -> list:
+    """找出畫面中所有固定高度（可捲動）的容器。"""
+    found = []
+    for child in getattr(node, "children", {}).values():
+        proto = getattr(child, "proto", None)
+        if proto is not None and hasattr(proto, "height_config") and proto.height_config.pixel_height:
+            found.append(child)
+        found += _fixed_boxes(child)
+    return found
+
+
+def test_chat_box_is_fixed_height_with_messages_inside(monkeypatch: pytest.MonkeyPatch) -> None:
+    """第 2 步的對話放在固定高度、可捲動的對話框內，並注入「使用者靠右、AI 靠左」的樣式。"""
+    import shared.entry as entry
+    import ui.plan_page as plan_page
+    from system2.plan_answer import IntakeReply
+
+    pid = xiaochen_at(2)
+    monkeypatch.setattr(entry, "plan_intake", lambda *a, **k: IntakeReply(text="收到，房租是 9,000 元。"))
+    app = _plan_app(pid)
+    app.chat_input(key="plan_intake_input").set_value("房租 9000").run()
+    assert not app.exception
+    boxes = _fixed_boxes(app.main)
+    assert len(boxes) == 1 and boxes[0].proto.height_config.pixel_height == plan_page.CHAT_HEIGHT
+    roles = [m.name for m in boxes[0].chat_message]
+    assert roles[-2:] == ["user", "assistant"]
+    assert any("stChatMessageAvatarUser" in h.proto.body for h in app.get("html"))

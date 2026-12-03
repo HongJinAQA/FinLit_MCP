@@ -761,15 +761,38 @@ def _prefetch(pid: str, step: int) -> None:
         entry.plan_prefetch_opening(pid, step)
 
 
+CHAT_HEIGHT = 480   # 對話框固定高度（像素），超過時捲動，並自動捲到最新一則
+# 對話框內：使用者的訊息靠右（頭像在右、泡泡貼右），AI 的訊息靠左
+CHAT_CSS = """<style>
+[class*="st-key-plan_chat_box"] [data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"]) {
+  flex-direction: row-reverse; margin-left: 15%;
+}
+[class*="st-key-plan_chat_box"] [data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"])
+  [data-testid="stChatMessageContent"] {
+  flex: 0 1 auto; margin-left: auto; padding: 0.5rem 0.9rem; border-radius: 0.8rem;
+  background-color: rgba(28, 131, 225, 0.12);
+}
+[class*="st-key-plan_chat_box"] [data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarAssistant"]) {
+  margin-right: 15%;
+}
+</style>"""
+
+
+def chat_box(name: str):
+    """固定高度、可捲動的對話框；使用者與 AI 的訊息分左右（CHAT_CSS）。"""
+    st.html(CHAT_CSS)
+    return st.container(height=CHAT_HEIGHT, autoscroll=True, key=f"plan_chat_box_{name}")
+
+
 def coach_panel(pid: str, profile: PlanProfile, state: flow.StepState) -> None:
-    """AI 教練面板：待確認的變更、說明按鈕，接著是對話，輸入框緊接在對話下方（新的回答串流在輸入框正上方）。"""
+    """AI 教練面板：待確認的變更、說明按鈕，接著是固定高度的對話框，輸入框緊接在下方（新的回答串流在框內最下方）。"""
     st.subheader("🤖 AI 教練")
     messages: list[dict] = st.session_state.setdefault(f"plan_chat_{pid}", [])
     _prefetch(pid, state.step)
     _pending_cards(pid)
     pending = st.session_state.pop("plan_coach_trigger", None)
     opening = st.button("請教練說明這一步", key="plan_coach_opening")
-    chat = st.container()
+    chat = chat_box("coach")
     question = st.chat_input("問教練…", key="plan_chat_input")
     with chat:
         for msg in messages[-20:]:
@@ -796,7 +819,7 @@ def intake_panel(pid: str, profile: PlanProfile, state: flow.StepState) -> None:
     messages: list[dict] = st.session_state.setdefault(f"plan_intake_{pid}", [])
     if not messages:
         messages.append({"role": "assistant", "content": intake.opening(intake.effective(profile, state.intake_draft))})
-    chat = st.container()
+    chat = chat_box("intake")
     question = st.chat_input("跟資料蒐集員說…", key="plan_intake_input")
     with chat:
         # 對話在上、輸入框緊接在下方；送出後先顯示使用者的訊息，回覆整理好再重新整理畫面
