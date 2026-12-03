@@ -89,7 +89,10 @@ def _specs(step: int, state: flow.StepState, profile_id: str, message: str, want
     if step == 5:
         allocation = flow.chosen_allocation(profile_id)
         if allocation is not None:
-            specs.append(("try_allocation", {**allocation.model_dump(), "months": 12}, True))
+            withdrawal = flow.chosen_withdrawal(profile_id)
+            extra = ({"withdraw_amount": withdrawal.amount, "withdraw_use": withdrawal.use}
+                     if withdrawal is not None and withdrawal.amount > 0 else {})
+            specs.append(("try_allocation", {**allocation.model_dump(), "months": 12, **extra}, True))
     if wants_search:
         specs.append(("search_docs", {"query": message, "k": 3}, True))
     return specs

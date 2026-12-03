@@ -673,7 +673,7 @@ priority_ranking 的五個項目：high_interest_debt（還清高利負債）、
   - 其餘鍵（goals、interest_12、high_interest_free_month、debt_free_month、shock）照舊，但都包含動用的效果。衝擊測試的月份與金額對所有方案相同，才能比較（D-60）。
 - `allocation_diff(a, b, surplus, wa=None, wb=None)`：除了 5 個用途，也比較「依用途分開的動用金額」，取最大的差距 ÷ 每月結餘（D-59）。scenario_distinct 跟著改。
 - `emergency_hints(coverage_after, target_months, rules, user_set: bool) -> list[str]`：中性提示（不阻擋）：
-  - 動用後的覆蓋月數低於目標：「動用後預備金可撐 X 個月，低於你設定的 N 個月。」（使用者沒有自訂時改成「低於一般常見的 N 個月」）
+  - 動用後的覆蓋月數低於目標：「動用後預備金可撐 X 個月，低於你設定的 N 個月。」（使用者沒有自訂時改成「低於一般常見的 N 個月」；方案沒有動用存款時，「動用後」改成「目前」）
   - 使用者自訂的目標低於參考下界：「你設定的目標 N 個月低於一般常見的 3 到 6 個月；合理的月數會因收入穩定度、家人支援與保險而不同。」
 
 ### 18.6 flow（shared/plan/flow.py）
@@ -724,7 +724,7 @@ priority_ranking 的五個項目：high_interest_debt（還清高利負債）、
 
 ### 18.10 MCP 工具（W2）
 
-- `try_allocation` 新增參數 `withdraw_amount: int = 0`、`withdraw_use: str = "debt_extra"`；回傳 `coverage_after`、`withdrawal`。超過硬限制時回傳錯誤（同 validate_allocation 的訊息）。
+- `try_allocation` 新增參數 `withdraw_amount: int = 0`、`withdraw_use: str = "debt_extra"`；回傳 `coverage_after`、`withdrawal`。超過硬限制時回傳 BAD_ARGS：有 R 時訊息同 validate_allocation，沒有 R 時訊息不含金額（D-65）。動用金額（withdrawal）只在有 R 時回傳。
 - `get_plan_scenarios` 的每一項：移除 emergency_min_month、emergency_target_month；D 層新增 `target_months`、`has_withdrawal`、`withdraw_use`、`coverage_after`、`coverage_low`、`coverage_low_month`、`recovery_month`、`recovered`、`target_month`、`hints`；R 層再加 `withdraw_amount`。
 - 評分員 v2 的 `<chosen_scenario>`（plan_answer.scenario_brief）同樣換成上面的 D 層欄位，並加 `risk_note_required`。提示詞不變。
 - 教練與報告的提示詞不變（規則 12；原文本來就只描述現況）。
@@ -735,3 +735,11 @@ priority_ranking 的五個項目：high_interest_debt（還清高利負債）、
 | --- | --- |
 | W1 | test_plan_calc：三種用途的 apply_withdrawal；三個新的硬限制；coverage_after、最低點、回補月份、target_month；動用存款的方案衝擊後缺口較大；allocation_diff 計入動用；emergency_hints 兩種提示。<br>test_plan_flow：目標月數的設定與範圍；存取動用；舊資料（withdrawal_json 為 NULL）；risk_note_required；取捨沒有風險詞時最多 1 分。<br>test_life_engine／test_life_service：起始帳面的動用與第 1 個月的投資買進。<br>test_plan_app：第 4 步輸入動用與目標、比較表新列、提示用 info |
 | W2 | test_plan_servers：try_allocation 的動用參數與錯誤；get_plan_scenarios 的 D／R 分層。test_plan_grader：scenario_brief 的新欄位與強制。連線測試：第 2–5 步含動用存款的方案 |
+
+### 18.12 實作紀錄（W1–W2）
+
+| 項目 | 與前面章節的差異或補充 |
+| --- | --- |
+| 隱私 | 沒有 R 時，工具的錯誤訊息與結果不含動用金額、存款或負債合計（D-65） |
+| 匯入規劃檔 | 匯入時保留方案名稱與動用存款（原本匯入會遺失方案名稱） |
+| 連線測試 | 第 2–5 步改為選定有動用存款的方案；結果與限制見 docs/reports/s2_withdrawal_report.md |

@@ -552,7 +552,8 @@ def step4(pid: str, profile: PlanProfile, state: flow.StepState) -> None:
         st.warning(e)
     if not errors:
         preview = calc.scenario_metrics(profile, allocation, rules, flow._horizon(), withdrawal, target).data
-        for hint in calc.emergency_hints(preview["coverage_after"], target, rules, flow.target_is_custom(state)):
+        for hint in calc.emergency_hints(preview["coverage_after"], target, rules, flow.target_is_custom(state),
+                                         withdrawal.amount > 0):
             st.info(hint)
     b1, b2 = st.columns(2)
     if b1.button(f"存成{name or '方案 ' + slot}", key="plan_s4_save", disabled=bool(errors) or locked, type="primary"):

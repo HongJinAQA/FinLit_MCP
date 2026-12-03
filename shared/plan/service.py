@@ -226,7 +226,8 @@ def import_data(data: dict) -> str:
     if isinstance(data.get("session"), dict):
         db.save_plan_session(pid, data["session"], -1)
     for sc in data.get("scenarios") or []:
-        sid = db.add_plan_scenario(pid, str(sc["label"]), sc["allocation"], sc["result"])
+        sid = db.add_plan_scenario(pid, str(sc["label"]), sc["allocation"], sc["result"], sc.get("name"),
+                                   sc.get("withdrawal"))
         if sc.get("chosen"):
             db.choose_plan_scenario(pid, sid)
     for m in data.get("months") or []:

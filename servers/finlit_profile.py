@@ -16,7 +16,7 @@ from fastmcp import FastMCP
 from servers.common import failed, ok, register_tools, run_stdio, tool_function
 from servers.plan_common import CapabilityError, authorize, derived_summary, formulas_view, has_raw, log_access
 from shared.plan import calc, service
-from shared.plan.models import Allocation
+from shared.plan.models import Allocation, Withdrawal, WithdrawUse
 from shared.schemas import ToolResult
 
 SERVER_NAME = "finlit-profile"
@@ -59,10 +59,12 @@ def get_plan_summary(cap: str = "", caller: Caller = "agent") -> ToolResult:
 
 @tool_function(SOURCE)
 def try_allocation(debt_extra: int = 0, emergency: int = 0, insurance: int = 0, goal: int = 0, invest: int = 0,
-                   months: int = 12, cap: str = "", caller: Caller = "agent") -> ToolResult:
+                   months: int = 12, withdraw_amount: int = 0, withdraw_use: WithdrawUse = "debt_extra",
+                   cap: str = "", caller: Caller = "agent") -> ToolResult:
     """試算一種每月結餘分配（額外還債、存預備金、保費、目標儲蓄、投資，單位：元／月）在 months 個月後的結果。
 
-    分配合計不得超過每月結餘。投資以投入本金計算，不假設任何報酬。
+    可以加上一次性動用現有存款（含預備金），在第 1 個月月初發生。分配合計不得超過每月結餘，動用不得超過流動存款。
+    投資以投入本金計算，不假設任何報酬。
 
     Args:
         debt_extra: 每月額外還債金額
@@ -71,6 +73,8 @@ def try_allocation(debt_extra: int = 0, emergency: int = 0, insurance: int = 0, 
         goal: 每月為目標儲蓄的金額
         invest: 每月投資金額
         months: 試算月數（1–60）
+        withdraw_amount: 一次性動用現有存款的金額（元），0 代表不動用
+        withdraw_use: 動用的用途（debt_extra 額外還債、goal 目標儲蓄、invest 投資）
         cap: 能力憑證（由系統綁定）
         caller: 呼叫者（由系統綁定）
     """
@@ -83,16 +87,24 @@ def try_allocation(debt_extra: int = 0, emergency: int = 0, insurance: int = 0, 
     allocation = Allocation(debt_extra=debt_extra, emergency=emergency, insurance=insurance, goal=goal,
                             invest=invest)
     profile = service.require_profile(capability.pid)
-    result = calc.simulate(profile, allocation, months, service.rules())
+    raw = has_raw(capability)
+    withdrawal = Withdrawal(amount=withdraw_amount, use=withdraw_use)
+    errors = calc.withdrawal_errors(profile, withdrawal)
+    if errors:
+        # 錯誤訊息含流動存款或負債合計：沒有 R 權限時不能給（決策 D-65）
+        raise ValueError(errors[0] if raw else "動用金額超過可動用的存款或負債合計，或沒有負債可以還")
+    result = calc.simulate(profile, allocation, months, service.rules(), withdrawal=withdrawal)
     d = result.data
     data = {
         "allocation": d["allocation"], "months": months, "interest_paid_total": d["interest_paid_total"],
         "high_interest_free_month": d["high_interest_free_month"], "debt_free_month": d["debt_free_month"],
         "emergency_months_end": d["emergency_months_end"], "net_worth_change": d["net_worth_end"] - d["net_worth_start"],
         "unallocated": d["unallocated"], "calc_id": result.calc_id, "rule_version": result.rule_version,
+        "coverage_after": d["coverage_after"], "has_withdrawal": withdrawal.amount > 0,
+        "withdraw_use": withdrawal.use if withdrawal.amount > 0 else None,
     }
-    raw = has_raw(capability)
     if raw:
+        data["withdrawal"] = d["withdrawal"]
         data["rows"] = [r for r in d["rows"] if r["month"] in SUMMARY_ROWS or r["month"] == months]
         data["net_worth_end"] = d["net_worth_end"]
     log_access(capability, "try_allocation", "R" if raw else "D", ["allocation"], None, caller)
@@ -101,10 +113,11 @@ def try_allocation(debt_extra: int = 0, emergency: int = 0, insurance: int = 0, 
 
 @tool_function(SOURCE)
 def get_plan_scenarios(cap: str = "", caller: Caller = "agent") -> ToolResult:
-    """讀取使用者在第 4 步存的方案（最多 3 個）與同一組比較指標：各用途佔每月結餘的比例、預備金與目標的達成月份、
-    高利負債還清月份、突發支出後的預備金與目標延後月數，以及哪些方案幾乎相同。不比較好壞。
+    """讀取使用者在第 4 步存的方案（最多 3 個）與同一組比較指標：各用途佔每月結餘的比例、是否動用存款、預備金覆蓋
+    月數（動用後、最低點、回補與達到使用者目標的月份）、目標與高利負債的月份、突發支出的影響，以及哪些方案幾乎相同。
+    不比較好壞。
 
-    沒有原始金額權限時只回傳比例與月份；有權限時加上每月金額、利息與現金缺口。
+    沒有原始金額權限時只回傳比例與月份；有權限時加上每月金額、動用金額、利息與現金缺口。
 
     Args:
         cap: 能力憑證（由系統綁定）
@@ -128,8 +141,7 @@ def get_plan_scenarios(cap: str = "", caller: Caller = "agent") -> ToolResult:
         item = {
             "slot": s["slot"], "name": s["name"], "chosen": s["chosen"], "feasible": not s["errors"],
             "shares": {k: calc.ratio(v / surplus) if surplus > 0 else None for k, v in alloc.items()},
-            "emergency_min_month": m.get("emergency_min_month"),
-            "emergency_target_month": m.get("emergency_target_month"),
+            **flow.coverage_view(s),
             "high_interest_free_month": m.get("high_interest_free_month"),
             "goals": [{k: g[k] for k in ("name", "deadline", "reach_month", "within_deadline")}
                       for g in m.get("goals", [])],
@@ -139,7 +151,7 @@ def get_plan_scenarios(cap: str = "", caller: Caller = "agent") -> ToolResult:
                                       for g in shock.get("goals", [])]},
         }
         if raw:
-            item.update({"allocation": alloc, "interest_12": m.get("interest_12"),
+            item.update({"allocation": alloc, "withdraw_amount": s["withdrawal"].amount, "interest_12": m.get("interest_12"),
                          "shock_amount": shock.get("amount"), "cash_shortfall": shock.get("cash_shortfall")})
         items.append(item)
     data = {"scenarios": items, "warnings": flow.scenario_warnings(capability.pid),

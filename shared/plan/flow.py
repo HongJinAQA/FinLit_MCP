@@ -400,11 +400,24 @@ def scenarios(profile_id: str) -> list[dict]:
         errors = calc.validate_allocation(profile, allocation, rules, withdrawal)
         metrics = None if errors else calc.scenario_metrics(profile, allocation, rules, _horizon(), withdrawal,
                                                             target).data
-        hints = [] if metrics is None else calc.emergency_hints(metrics["coverage_after"], target, rules, custom)
+        hints = [] if metrics is None else calc.emergency_hints(metrics["coverage_after"], target, rules, custom,
+                                                                    withdrawal.amount > 0)
         result.append({"id": s["id"], "slot": s["label"], "name": s.get("name") or f"方案 {s['label']}",
                        "chosen": s["chosen"], "allocation": allocation, "withdrawal": withdrawal,
                        "metrics": metrics, "errors": errors, "hints": hints})
     return result
+
+
+COVERAGE_KEYS = ("target_months", "coverage_after", "coverage_low", "coverage_low_month", "recovery_month",
+                 "recovered", "target_month")
+
+
+def coverage_view(scenario: dict) -> dict:
+    """方案的存款動用與預備金指標，不含金額（給 MCP 工具與評分員；第 18.10 節）。"""
+    m = scenario.get("metrics") or {}
+    w = scenario["withdrawal"]
+    return {"has_withdrawal": w.amount > 0, "withdraw_use": w.use if w.amount > 0 else None,
+            **{k: m.get(k) for k in COVERAGE_KEYS}, "hints": scenario.get("hints", [])}
 
 
 def scenario_warnings(profile_id: str) -> list[str]:

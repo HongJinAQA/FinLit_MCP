@@ -237,8 +237,13 @@ def _grader_prompt() -> str | None:
         return None
 
 
-def scenario_brief(chosen: dict | None, surplus: int) -> dict:
-    """選定方案的衍生摘要（給評分員）：名稱、各用途佔結餘的比例、達成月份與衝擊結果，不含金額。"""
+def scenario_brief(chosen: dict | None, surplus: int, risk_note_required: bool = False) -> dict:
+    """選定方案的衍生摘要（給評分員）：名稱、各用途佔結餘的比例、存款動用與預備金、達成月份與衝擊結果，不含金額。
+
+    risk_note_required 為 True 代表取捨應該說明怎麼承擔風險（第 18.8 節）。
+    """
+    from shared.plan import flow
+
     if not chosen:
         return {}
     alloc = chosen["allocation"].model_dump()
@@ -247,7 +252,7 @@ def scenario_brief(chosen: dict | None, surplus: int) -> dict:
     return {
         "name": chosen["name"],
         "shares": {k: round(v / surplus, 4) if surplus > 0 else None for k, v in alloc.items()},
-        "emergency_min_month": m.get("emergency_min_month"), "emergency_target_month": m.get("emergency_target_month"),
+        **flow.coverage_view(chosen), "risk_note_required": risk_note_required,
         "high_interest_free_month": m.get("high_interest_free_month"),
         "goals": [{k: g[k] for k in ("name", "deadline", "reach_month", "within_deadline")} for g in m.get("goals", [])],
         "shock": {"emergency_months_after": shock.get("emergency_months_after"),
@@ -273,7 +278,8 @@ def plan_grade_reason(profile_id: str, fields: dict, llm: LLMFn | None = None) -
         verified = flow.verify_number(str(fields.get("number") or ""), profile)
         surplus = service.summary(profile).data["surplus"]
         summary = {"metrics": plan_report_mod.report_input(profile, service.rules(), raw=False)["metrics"],
-                   "chosen_scenario": scenario_brief(flow.chosen_scenario(profile_id), surplus)}
+                   "chosen_scenario": scenario_brief(flow.chosen_scenario(profile_id), surplus,
+                                                     bool(flow.risk_note_required(profile_id)))}
         masked = {k: guardrails.mask_pii(str(v))[0] for k, v in fields.items() if k in plan_grader.REASON_LABELS}
         chosen = flow.chosen_scenario(profile_id)
         if chosen:

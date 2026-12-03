@@ -12,6 +12,7 @@ import pytest
 from servers import finlit_profile
 from shared import db
 from shared.plan import capability, flow, service
+from shared.plan.models import Allocation, Withdrawal
 from system2 import plan_answer, plan_prepare
 from tests.fakes import FakeLLM
 from tests.plan_helpers import REASON, xiaochen_at
@@ -100,3 +101,18 @@ def test_get_plan_scenarios_layers_and_forbidden() -> None:
     forged = finlit_profile.get_plan_scenarios(cap="forged.token")
     assert forged.status == "failed" and "FORBIDDEN" in forged.error
     assert sum(a["tool"] == "get_plan_scenarios" for a in db.list_plan_access(pid)) == 2
+
+
+def test_grader_and_coach_see_withdrawal_without_amount() -> None:
+    """動用存款的方案：評分員輸入有覆蓋月數與 risk_note_required、沒有金額；第 5 步預先試算包含動用。"""
+    pid = xiaochen_at(4)
+    first = flow.save_scenario(pid, 1, Allocation(debt_extra=8000), withdrawal=Withdrawal(amount=31000))
+    flow.save_scenario(pid, 2, Allocation(emergency=8000))
+    flow.choose_scenario(pid, first["id"])
+    llm = FakeLLM([_grade()])
+    assert plan_answer.plan_grade_reason(pid, REASON, llm=llm) is not None
+    sent = json.dumps(llm.calls[0]["messages"][1:], ensure_ascii=False)
+    assert "risk_note_required" in sent and "coverage_after" in sent
+    assert "31000" not in sent and "31,000" not in sent
+    specs = {s[0]: s[1] for s in plan_prepare._specs(5, flow.load_state(pid)[1], pid, "", False)}
+    assert specs["try_allocation"]["withdraw_amount"] == 31000

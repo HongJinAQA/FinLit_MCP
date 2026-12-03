@@ -15,6 +15,7 @@ from servers.common import BOUND_PARAMS
 from shared import db
 from shared.config import load_config
 from shared.plan import capability, flow, service
+from shared.plan.models import Allocation, Withdrawal
 from shared.schemas import ToolResult
 from system2 import plan_prepare
 from system2.mcp_client import MCP_PROTOCOL, InProcessCaller, StdioCaller
@@ -129,6 +130,27 @@ def test_consent_change_takes_effect_on_next_turn() -> None:
     assert "get_plan_raw" not in plan_prepare.allowed_tools(3, levels)
     assert "propose_plan_update" not in plan_prepare.allowed_tools(1, plan_prepare.levels_for(pid, 1))
     assert "W" not in plan_prepare.levels_for(pid, 2)          # 第 2 步由資料蒐集員處理
+
+
+def test_withdrawal_tools_hide_amounts_without_raw() -> None:
+    """try_allocation 可帶動用存款；沒有 R 時，動用金額與錯誤訊息中的存款、負債合計都不給（決策 D-65）。"""
+    pid = xiaochen_at(4)
+    d, r = _cap(pid, ["D"], 4), _cap(pid, ["D", "R"], 4)
+    done = finlit_profile.try_allocation(debt_extra=8000, withdraw_amount=30000, cap=d)
+    assert done.data["coverage_after"] == 0.7143 and done.data["withdraw_use"] == "debt_extra"
+    assert "withdrawal" not in done.data
+    hidden = finlit_profile.try_allocation(debt_extra=8000, withdraw_amount=60000, cap=d)
+    assert _code(hidden) == "BAD_ARGS" and "50,000" not in hidden.error
+    shown = finlit_profile.try_allocation(debt_extra=8000, withdraw_amount=60000, cap=r)
+    assert "最多只能動用 50,000 元" in shown.error
+    assert _code(finlit_profile.try_allocation(withdraw_amount=1, withdraw_use="insurance", cap=d)) == "BAD_ARGS"
+
+    flow.save_scenario(pid, 1, Allocation(debt_extra=8000), withdrawal=Withdrawal(amount=31000))
+    item = finlit_profile.get_plan_scenarios(cap=d).data["scenarios"][0]
+    assert item["has_withdrawal"] and item["target_months"] == 3 and item["hints"]
+    assert "emergency_min_month" not in item and "withdraw_amount" not in item
+    assert "31000" not in str(item) and "31,000" not in str(item)
+    assert finlit_profile.get_plan_scenarios(cap=r).data["scenarios"][0]["withdraw_amount"] == 31000
 
 
 def test_allowlist_by_step() -> None:

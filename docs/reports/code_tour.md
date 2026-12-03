@@ -531,3 +531,21 @@ AI 只負責「聽」：它抽出的每個數字都要能在使用者自己的�
 **口試問題：連線測試找到什麼單元測試找不到的問題？**
 
 模型把負債比 6.8 倍寫成「6.8%」，而共用的數字比對為了殖利率會接受「v ÷ 100」，所以這個錯誤通過了檢查。單元測試的假模型不會犯這種錯，只有真的模型才暴露出來。修正分兩層：檢查改成百分比只比對比率本身，輸入改成直接給「680.0%」這樣的顯示文字，讓模型不必自己換算。
+
+## 方案試算修訂 W0–W2：存款動用與預備金參考線
+
+規格：docs/spec/architecture_flow.md 第 18 節；決策 D-54 至 D-65。
+
+| 檔案 | 做什麼 |
+| --- | --- |
+| shared/plan/models.py | `Withdrawal`：一次性動用的金額與用途 |
+| shared/plan/calc.py | `MonthState.withdraw` 在第 1 個月月初動用；`withdrawal_errors` 只擋不可能的事；`scenario_metrics` 算覆蓋月數、最低點、回補月份；`emergency_hints` 產生中性提示 |
+| shared/plan/flow.py | `set_emergency_target` 自訂目標月數；`save_scenario` 存動用；`risk_note_required` 與 `apply_risk_cap` 處理取捨的風險說明；`coverage_view` 是給 AI 的不含金額版本 |
+| shared/db.py | plan_scenarios 新增 withdrawal_json 欄位，舊資料為 NULL，視為沒有動用 |
+| shared/life/engine.py | `start_state` 處理還債與目標儲蓄；投資在第 1 個月和定期定額一起買進 |
+| servers/finlit_profile.py | try_allocation 可帶動用；get_plan_scenarios 改回傳覆蓋月數的欄位 |
+| ui/plan_page.py | 第 4 步的 `_target_input`、`_withdrawal_input` 與比較表；第 5 步的風險提示 |
+
+**一次動用的資料流**：第 4 步輸入 → `validate_allocation` 檢查 → 存進 plan_scenarios → 比較表與規劃書重新計算 → 第 5 步要求說明風險 → `life.service.start` 帶進第 6 步。
+
+測試：tests/test_plan_withdrawal.py（flow 與第 6 步）、test_plan_calc.py（計算）、test_plan_servers.py 與 test_plan_grader.py（給 AI 的資料不含金額）。

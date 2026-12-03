@@ -70,7 +70,7 @@ def test_save_scenario_with_withdrawal_and_neutral_hints() -> None:
     assert first["withdrawal"] == Withdrawal(amount=30000) and second["withdrawal"].amount == 0
     assert first["metrics"]["coverage_after"] == 0.7143 and first["metrics"]["recovered"] is True
     assert first["hints"] == ["動用後預備金可撐 0.7 個月，低於一般常見的 3 個月。"]
-    assert second["hints"] == ["動用後預備金可撐 1.8 個月，低於一般常見的 3 個月。"]
+    assert second["hints"] == ["目前預備金可撐 1.8 個月，低於一般常見的 3 個月。"]
     assert flow.scenario_warnings(pid) == []
     flow.set_emergency_target(pid, 1.5)
     first, second = flow.scenarios(pid)
@@ -105,6 +105,15 @@ def test_choose_records_withdrawal_in_research() -> None:
     assert research["withdrawal"] == {"amount": 20000, "use": "goal"}
     assert research["target_months"] == 3 and research["target_custom"] is False
     assert flow.chosen_withdrawal(pid) == Withdrawal(amount=20000, use="goal")
+
+
+def test_export_import_keeps_name_and_withdrawal() -> None:
+    """匯出再匯入規劃檔：方案名稱與動用存款都保留。"""
+    pid = xiaochen_at(4)
+    flow.choose_scenario(pid, _save_pair(pid, Withdrawal(amount=20000, use="goal")))
+    copy = service.import_data(service.export_data(pid))
+    chosen = flow.chosen_scenario(copy)
+    assert chosen["name"] == "先還卡債" and chosen["withdrawal"] == Withdrawal(amount=20000, use="goal")
 
 
 # ---------------------------------------------------------------- 規劃書與取捨
