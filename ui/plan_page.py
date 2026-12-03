@@ -17,6 +17,7 @@ from shared.plan import calc, flow, intake, learning, service
 from shared.plan.models import (
     ALLOCATION_LABELS,
     PRIORITY_LABELS,
+    WITHDRAW_USE_LABELS,
     Allocation,
     AssetItem,
     DebtItem,
@@ -25,6 +26,7 @@ from shared.plan.models import (
     IncomeItem,
     Insurance,
     PlanProfile,
+    Withdrawal,
 )
 from shared.plan.personas import list_personas
 from shared.schemas import Turn
@@ -393,14 +395,16 @@ def _month(value: int | None, empty: str = "期間內未達成") -> str:
     return "已達到" if value == 0 else f"第 {value} 個月"
 
 
-def _assumptions(profile: PlanProfile) -> None:
-    """方案試算的假設（設計原則 3）：規則版本、門檻、利率、策略與衝擊；示意的項目加註。"""
+def _assumptions(profile: PlanProfile, target: float) -> None:
+    """方案試算的假設（設計原則 3、第 18.7 節）：規則版本、門檻、利率、策略、衝擊與存款動用；示意的項目加註。"""
     r = service.rules()
     mark = lambda key: "（示意）" if key in r.illustrative else ""  # noqa: E731
     rows = [
         ("規則版本", r.version),
         ("高利負債門檻", f"年利率 {r.high_interest_rate * 100:g}% 以上"),
-        ("預備金門檻", f"{r.emergency_months_min:g} 個月與 {r.emergency_months_target:g} 個月的必要支出"),
+        ("預備金參考範圍", f"一般常見 {r.emergency_months_min:g} 到 {r.emergency_months_target:g} 個月（只是參考）；"
+                       f"你的目標 {target:g} 個月"),
+        ("存款動用", "第 1 個月月初一次動用；還債先還年利率最高的負債"),
         ("負債的年利率", "、".join(f"{d.name} {d.annual_rate * 100:g}%" for d in profile.debts) or "（沒有負債）"),
         ("還款策略", "額外還款先還年利率最高的負債"),
         ("投資", "以投入本金計算，不假設任何報酬"),
@@ -414,6 +418,21 @@ def _assumptions(profile: PlanProfile) -> None:
         st.dataframe(pd.DataFrame(rows, columns=["項目", "內容"]), hide_index=True, use_container_width=True)
 
 
+def _months_value(value: float | None) -> str:
+    """覆蓋月數的顯示：小數一位；沒有必要支出時為「—」。"""
+    return "—" if value is None else f"{value:.1f} 個月"
+
+
+def _low_text(m: dict) -> str:
+    """覆蓋月數最低點與發生的月份（第 0 個月顯示「動用當下」）。"""
+    if m.get("coverage_low") is None:
+        return "—"
+    month = m.get("coverage_low_month")
+    withdrew = bool((m.get("withdrawal") or {}).get("amount"))
+    when = ("動用當下" if withdrew else "現在") if month == 0 else f"第 {month} 個月"
+    return f"{m['coverage_low']:.1f} 個月（{when}）"
+
+
 def _compare_table(items: list[dict]) -> pd.DataFrame:
     """方案比較表：每個方案一欄，列出同一組指標（全部由程式計算，不排名）。"""
     rows: dict[str, list[str]] = {}
@@ -424,8 +443,16 @@ def _compare_table(items: list[dict]) -> pd.DataFrame:
     for key, label in ALLOCATION_LABELS.items():
         put(f"每月{label}", [f"{getattr(s['allocation'], key):,} 元" for s in items])
     metrics = [s["metrics"] or {} for s in items]
-    put("預備金達 3 個月", [_month(m.get("emergency_min_month")) for m in metrics])
-    put("預備金達 6 個月", [_month(m.get("emergency_target_month")) for m in metrics])
+    put("動用存款", [f"{s['withdrawal'].amount:,} 元 → {WITHDRAW_USE_LABELS[s['withdrawal'].use]}"
+                     if s["withdrawal"].amount else "沒有動用" for s in items])
+    put("動用後覆蓋月數", [_months_value(m.get("coverage_after")) for m in metrics])
+    put("覆蓋月數最低點", [_low_text(m) for m in metrics])
+    put("回補到動用前", [
+        "—（沒有動用）" if m.get("recovered") is None else _month(m.get("recovery_month"), "期間內未回補")
+        for m in metrics])
+    target = metrics[0].get("target_months") if metrics and metrics[0] else None
+    put(f"達到你的目標（{target:g} 個月）" if target is not None else "達到你的目標",
+        [_month(m.get("target_month")) for m in metrics])
     goal_names = [g["name"] for g in (metrics[0].get("goals") or [])] if metrics else []
     for i, name in enumerate(goal_names):
         put(f"目標「{name}」達成", [
@@ -444,6 +471,43 @@ def _compare_table(items: list[dict]) -> pd.DataFrame:
     return pd.DataFrame(rows, index=[s["name"] for s in items]).T
 
 
+TARGET_NOTE = "一般常見 3 到 6 個月，只是參考；合理的月數會因收入穩定度、家人支援與保險而不同。"
+
+
+def _target_input(pid: str, state: flow.StepState, summary: dict, locked: bool) -> float:
+    """「你的預備金目標」（第 18.7 節）：0–24 個月、間距 0.5，預設為參考下界；改了就存進步驟狀態。"""
+    target = flow.target_months(state)
+    c1, c2 = st.columns([1, 2])
+    value = c1.number_input("你的預備金目標（月）", 0.0, float(flow.TARGET_MAX), float(target), step=0.5,
+                            key="plan_s4_target", disabled=locked)
+    months = summary["emergency_months"]
+    now = "—" if months is None else f"{months:.1f} 個月"
+    c2.caption(f"預備金覆蓋月數 = 流動存款 ÷ 每月必要支出，目前 {now}。{TARGET_NOTE}")
+    if not locked and float(value) != float(target):
+        try:
+            flow.set_emergency_target(pid, float(value))
+        except flow.StepError as exc:
+            st.error(str(exc))
+        else:
+            st.rerun()
+    return target
+
+
+def _withdrawal_input(profile: PlanProfile, slot: str, existing: dict | None) -> Withdrawal:
+    """方案的第二部分：現有存款的一次性動用（金額與用途，預設 0；第 18.7 節）。"""
+    liquid = calc.liquid_total(profile)
+    start = existing["withdrawal"] if existing else Withdrawal()
+    uses = [k for k in WITHDRAW_USE_LABELS if k != "debt_extra" or any(d.balance > 0 for d in profile.debts)]
+    st.markdown("**現有存款的動用**（一次性，選填）")
+    c1, c2 = st.columns(2)
+    amount = int(c1.number_input("動用金額", 0, liquid, min(start.amount, liquid), step=1000,
+                                 key=f"plan_s4_{slot}_w_amount"))
+    use = c2.selectbox("用途", uses, index=uses.index(start.use) if start.use in uses else 0,
+                       format_func=lambda k: WITHDRAW_USE_LABELS[k], key=f"plan_s4_{slot}_w_use")
+    st.caption(f"流動存款 {money(liquid)}（含預備金）。動用在第 1 個月月初一次發生；之後可以每月分配到「預備金」回補。")
+    return Withdrawal(amount=amount, use=use)
+
+
 def step4(pid: str, profile: PlanProfile, state: flow.StepState) -> None:
     """步驟 4：自己設計 2–3 個方案，用同一組指標比較，選定一個（不評好壞）。"""
     st.header("④ 方案試算與比較")
@@ -460,7 +524,8 @@ def step4(pid: str, profile: PlanProfile, state: flow.StepState) -> None:
                 f"請設計 {rules.scenario_min} 到 {rules.scenario_max} 個方案，每個方案都要把結餘剛好分完。")
     if profile.priority_ranking:
         st.caption("你的排序：" + " → ".join(PRIORITY_LABELS[k] for k in profile.priority_ranking))
-    _assumptions(profile)
+    target = _target_input(pid, state, summary, locked)
+    _assumptions(profile, target)
     items = flow.scenarios(pid)
     saved = {s["slot"]: s for s in items}
     slot = st.radio("要編輯哪一個方案？", list(flow.SLOTS), horizontal=True, key="plan_s4_slot",
@@ -481,13 +546,18 @@ def step4(pid: str, profile: PlanProfile, state: flow.StepState) -> None:
     total = allocation.total()
     st.progress(min(1.0, total / surplus), text=f"已分配 {money(total)}／每月結餘 {money(surplus)}，"
                                                  f"{'還差 ' + money(surplus - total) if total <= surplus else '超過 ' + money(total - surplus)}")
-    errors = calc.validate_allocation(profile, allocation, rules)
+    withdrawal = _withdrawal_input(profile, slot, existing)
+    errors = calc.validate_allocation(profile, allocation, rules, withdrawal)
     for e in errors:
         st.warning(e)
+    if not errors:
+        preview = calc.scenario_metrics(profile, allocation, rules, flow._horizon(), withdrawal, target).data
+        for hint in calc.emergency_hints(preview["coverage_after"], target, rules, flow.target_is_custom(state)):
+            st.info(hint)
     b1, b2 = st.columns(2)
     if b1.button(f"存成{name or '方案 ' + slot}", key="plan_s4_save", disabled=bool(errors) or locked, type="primary"):
         try:
-            flow.save_scenario(pid, slot, allocation, name)
+            flow.save_scenario(pid, slot, allocation, name, withdrawal)
         except flow.StepError as exc:
             st.error(str(exc))
         else:
@@ -500,6 +570,9 @@ def step4(pid: str, profile: PlanProfile, state: flow.StepState) -> None:
     st.subheader("方案比較")
     st.caption("同一組指標，全部由系統計算；不排名、不標好壞，選哪一個由你決定。")
     st.dataframe(_compare_table(items), use_container_width=True)
+    for s in items:
+        for hint in s["hints"]:
+            st.info(f"{s['name']}：{hint}")
     for w in flow.scenario_warnings(pid):
         st.warning(w)
     if len(items) < rules.scenario_min:
@@ -537,6 +610,9 @@ def step5(pid: str, profile: PlanProfile, state: flow.StepState) -> None:
     st.subheader("為什麼這樣安排？")
     prior = state.reason_struct or {}
     goal_options = [g.name for g in profile.goals] + [GOAL_OTHER]
+    reasons = flow.risk_note_required(pid)
+    if reasons:
+        st.info("、".join(reasons) + "。請在「④ 接受的取捨」說明怎麼承擔這個風險，例如遇到突發支出時怎麼辦。")
     with st.form("plan_s5_form"):
         picked = st.selectbox("① 你的目標", goal_options, key="plan_s5_goal_pick")
         goal_text = st.text_input("目標的說明（選「其他」時必填）", value=prior.get("goal", ""), max_chars=100,

@@ -25,7 +25,7 @@ from shared.life.models import (
 )
 from shared.life.rules import LifeRules
 from shared.plan import calc
-from shared.plan.models import Allocation, DebtItem, PlanProfile
+from shared.plan.models import Allocation, DebtItem, PlanProfile, Withdrawal
 from shared.plan.rules import PlanRules
 from shared.sim import costs
 from shared.sim.models import CostParams
@@ -54,12 +54,29 @@ def context_for(profile: PlanProfile, market: LifeMarket, rules: LifeRules, plan
                          living=sum(e.monthly for e in profile.expenses))
 
 
-def start_state(profile: PlanProfile, plan_rules: PlanRules) -> LifeState:
-    """第 0 個月：現金 = 流動資產，其他資產不變，負債照檔案；有醫療險時 insured 為 True。"""
+def start_state(profile: PlanProfile, plan_rules: PlanRules, withdrawal: Withdrawal | None = None) -> LifeState:
+    """第 0 個月：現金 = 流動資產，其他資產不變，負債照檔案；有醫療險時 insured 為 True。
+
+    withdrawal（現有存款的一次性動用）的額外還債依年利率由高到低直接扣餘額、目標儲蓄加進目標池；
+    投資不在這裡處理，第 1 個月和定期定額一起買進（決策 D-63）。
+    """
     debts = [LifeDebt(name=d.name, balance=d.balance, annual_rate=d.annual_rate, min_payment=d.min_payment,
                       kind=d.kind, high_interest=d.annual_rate >= plan_rules.high_interest_rate)
              for d in profile.debts]
-    return LifeState(month=0, cash=sum(a.value for a in profile.assets if a.liquid),
+    cash = sum(a.value for a in profile.assets if a.liquid)
+    goal = 0
+    if withdrawal is not None and withdrawal.amount > 0:
+        if withdrawal.use == "goal":
+            cash -= withdrawal.amount
+            goal += withdrawal.amount
+        elif withdrawal.use == "debt_extra":
+            left = withdrawal.amount
+            for i in sorted(range(len(debts)), key=lambda i: (-debts[i].annual_rate, debts[i].balance, i)):
+                pay = min(left, debts[i].balance)
+                debts[i] = debts[i].model_copy(update={"balance": debts[i].balance - pay})
+                left -= pay
+            cash -= withdrawal.amount - left
+    return LifeState(month=0, cash=cash, goal=goal,
                      other_assets=sum(a.value for a in profile.assets if not a.liquid), debts=debts,
                      insured=profile.insurance.medical is True)
 
@@ -240,8 +257,10 @@ def step(state: LifeState, plan: LifePlan, decisions: MonthDecisions, effect: Ca
 
     # 8. 定期定額、卡片的買單、9. 使用者下單（先賣後買）
     trades: list[TradeResult] = []
-    if plan.dca_code and alloc.invest > 0:
-        shares = shares_for_budget(plan.dca_code, min(alloc.invest, max(work.cash, 0)), n, ctx)
+    # 第 1 個月：動用存款到投資的錢和定期定額一起買進（決策 D-63）
+    extra = plan.withdrawal.amount if n == 1 and plan.withdrawal.use == "invest" else 0
+    if plan.dca_code and alloc.invest + extra > 0:
+        shares = shares_for_budget(plan.dca_code, min(alloc.invest + extra, max(work.cash, 0)), n, ctx)
         if shares > 0:
             work, done = _execute(work, [OrderInput(code=plan.dca_code, side="buy", shares=shares)], n, ctx, "dca")
             trades += done

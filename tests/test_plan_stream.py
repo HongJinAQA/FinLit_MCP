@@ -180,11 +180,17 @@ def test_prepare_runs_tools_concurrently() -> None:
             return self.inner.call(tool, args, bound)
 
     cap = capability.issue(pid, ["D", "W"], 5)
+    # 基準：不加延遲的時間（機器忙時本身就可能要 0.4 秒，不能用固定門檻）
+    t0 = time.perf_counter()
+    plan_prepare.prepare_plan(SlowCaller(0), pid, 5, "（進入這一步）", "step_opening", cap, ["D", "W"], 1,
+                              tool_timeout_s=5, search_timeout_s=5)
+    base = time.perf_counter() - t0
     t0 = time.perf_counter()
     ctx = plan_prepare.prepare_plan(Slow(0), pid, 5, "（進入這一步）", "step_opening", cap, ["D", "W"], 1,
                                     tool_timeout_s=5, search_timeout_s=5)
-    assert len(ctx.records) == 3      # 摘要、方案比較、選定方案的試算（三個並行，不是 0.9 秒）
-    assert time.perf_counter() - t0 < 0.55
+    assert len(ctx.records) == 3      # 摘要、方案比較、選定方案的試算
+    # 並行時只多約 0.3 秒；依序執行會多 0.9 秒
+    assert time.perf_counter() - t0 < base + 0.6
 
 
 # ---------------------------------------------------------------- 保護元件
