@@ -109,7 +109,7 @@ def test_steps_render_for_persona_without_llm() -> None:
     _button(app, "存成方案 2").click().run()
     assert not app.exception
     assert len(flow.scenarios(pid)) == 2
-    assert any("預備金達 3 個月" in str(df.value.index.tolist()) for df in app.dataframe)
+    assert any("達到你的目標（3 個月）" in str(df.value.index.tolist()) for df in app.dataframe)
     _button(app, "選定方案 1").click().run()
     assert not app.exception
     assert 4 in flow.load_state(pid)[1].completed
@@ -183,3 +183,27 @@ def test_chat_box_is_fixed_height_with_messages_inside(monkeypatch: pytest.Monke
     roles = [m.name for m in boxes[0].chat_message]
     assert roles[-2:] == ["user", "assistant"]
     assert any("stChatMessageAvatarUser" in h.proto.body for h in app.get("html"))
+
+
+def test_step4_withdrawal_target_and_neutral_hints() -> None:
+    """第 4 步：自訂預備金目標、輸入動用存款；低於目標只用 info 提示、可以存（動用金額欄的上限就是流動存款）。"""
+    from shared.plan.models import Withdrawal
+
+    pid = xiaochen_at(4)
+    app = _plan_app(pid)
+    app.number_input(key="plan_s4_target").set_value(2.0).run()
+    assert not app.exception
+    assert flow.target_months(flow.load_state(pid)[1]) == 2.0
+    app.number_input(key="plan_s4_1_w_amount").set_value(30000).run()
+    assert not app.exception
+    assert any("動用後預備金可撐 0.7 個月，低於你設定的 2 個月" in i.value for i in app.info)
+    assert not any("動用後預備金" in w.value for w in app.warning)
+    _button(app, "存成方案 1").click().run()
+    assert not app.exception
+    assert flow.scenarios(pid)[0]["withdrawal"] == Withdrawal(amount=30000)
+    index = " ".join(str(df.value.index.tolist()) for df in app.dataframe)
+    assert all(row in index for row in ("動用存款", "動用後覆蓋月數", "覆蓋月數最低點", "回補到動用前"))
+    app.selectbox(key="plan_s4_1_w_use").set_value("goal")
+    app.number_input(key="plan_s4_1_w_amount").set_value(50000).run()
+    assert not app.exception
+    assert _button(app, "存成方案 1").disabled is False

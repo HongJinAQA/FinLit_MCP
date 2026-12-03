@@ -21,6 +21,7 @@ from shared.plan.models import (
     FormulaStep,
     Light,
     PlanProfile,
+    Withdrawal,
 )
 from shared.plan.rules import PlanRules
 
@@ -357,6 +358,30 @@ class MonthState:
         """高利負債的餘額合計。"""
         return sum(b for d, b in zip(self.debts, self.balances) if b > 0 and d.annual_rate >= rules.high_interest_rate)
 
+    def coverage(self) -> float | None:
+        """預備金覆蓋月數 = 現金 ÷ 每月必要流出；流出為 0 時為 None。"""
+        outflow = self.outflow()
+        return ratio(self.cash / outflow) if outflow > 0 else None
+
+    def withdraw(self, withdrawal: "Withdrawal | None") -> None:
+        """第 1 個月月初從流動存款一次動用（決策 D-56）：還債依年利率由高到低直接扣餘額（不計當月利息），
+        目標儲蓄與投資加進各自的池子。金額的上限由 withdrawal_errors 檢查。"""
+        if withdrawal is None or withdrawal.amount <= 0:
+            return
+        amount = withdrawal.amount
+        self.cash -= amount
+        if withdrawal.use == "goal":
+            self.goal += amount
+        elif withdrawal.use == "invest":
+            self.invest += amount
+        else:
+            left = amount
+            for i in _order(self.debts, "avalanche"):
+                pay = min(left, max(self.balances[i], 0))
+                self.balances[i] -= pay
+                left -= pay
+            self.cash += left          # 超過負債合計的部分（驗證會擋下）留在現金
+
     def step(self, allocation: Allocation, free_cash: int, strategy: Strategy, shock: int = 0) -> int:
         """前進一個月；free_cash 為未分配的結餘（可為負，代表入不敷出），shock 為事件造成的現金增減。
 
@@ -371,15 +396,23 @@ class MonthState:
 
 
 def simulate(profile: PlanProfile, allocation: Allocation, months: int, rules: PlanRules,
-             strategy: Strategy = "avalanche") -> CalcResult:
-    """方案試算：依每月分配模擬 months 個月；分配合計超過每月結餘時丟出 ValueError。"""
+             strategy: Strategy = "avalanche", withdrawal: Withdrawal | None = None) -> CalcResult:
+    """方案試算：第 1 個月月初先動用存款（withdrawal），再依每月分配模擬 months 個月。
+
+    分配合計超過每月結餘，或動用超過硬限制（withdrawal_errors）時丟出 ValueError。
+    """
     if not 1 <= months <= 120:
         raise ValueError("months 必須介於 1 與 120")
     base = summarize(profile, rules).data
     surplus = base["surplus"]
     if allocation.total() > max(surplus, 0):
         raise ValueError(f"分配合計 {allocation.total():,} 元超過每月結餘 {surplus:,} 元")
+    errors = withdrawal_errors(profile, withdrawal)
+    if errors:
+        raise ValueError(errors[0])
     state = MonthState(profile)
+    state.withdraw(withdrawal)
+    coverage_after = state.coverage()
     free_cash = surplus - allocation.total()
     rows = []
     high_free = 0 if state.high_interest_left(rules) == 0 else None
@@ -397,6 +430,7 @@ def simulate(profile: PlanProfile, allocation: Allocation, months: int, rules: P
     last = rows[-1]
     data = {
         "allocation": allocation.model_dump(), "months": months, "strategy": strategy, "rows": rows,
+        "withdrawal": (withdrawal or Withdrawal()).model_dump(), "coverage_after": coverage_after,
         "interest_paid_total": state.cum_interest, "net_worth_start": base["net_worth"],
         "net_worth_end": last["net_worth"], "cash_end": last["cash"], "invest_end": last["invest"],
         "goal_end": last["goal"], "debt_total_end": last["debt_total"],
@@ -410,7 +444,8 @@ def simulate(profile: PlanProfile, allocation: Allocation, months: int, rules: P
         FormulaStep(name=f"{months} 個月累計利息", formula="逐月利息加總", substituted=f"{months} 個月",
                     value=state.cum_interest),
     ]
-    payload = [_profile_payload(profile), allocation.model_dump(), months, strategy]
+    payload = [_profile_payload(profile), allocation.model_dump(), months, strategy,
+               (withdrawal or Withdrawal()).model_dump()]
     return _result("simulate", payload, rules, data, formulas)
 
 
@@ -639,10 +674,36 @@ def default_allocation(profile: PlanProfile, rules: PlanRules) -> Allocation:
     return Allocation(**values)
 
 
-def validate_allocation(profile: PlanProfile, allocation: Allocation, rules: PlanRules) -> list[str]:
-    """方案的可行性檢查（設計原則 2）；回傳說明修正方式的錯誤訊息，空清單代表可行。
+def liquid_total(profile: PlanProfile) -> int:
+    """流動存款（含預備金）= 流動資產合計（預備金與存款是同一個池子，決策 D-54）。"""
+    return sum(a.value for a in profile.assets if a.liquid)
+
+
+def withdrawal_errors(profile: PlanProfile, withdrawal: Withdrawal | None) -> list[str]:
+    """動用存款的硬限制（docs/spec/architecture_flow.md 第 18.4 節）：只擋真正不可能的事。"""
+    if withdrawal is None or withdrawal.amount <= 0:
+        return []
+    errors = []
+    liquid = liquid_total(profile)
+    if withdrawal.amount > liquid:
+        errors.append(f"動用 {fmt(withdrawal.amount)} 元超過你的流動存款 {fmt(liquid)} 元；"
+                      f"最多只能動用 {fmt(liquid)} 元。")
+    if withdrawal.use == "debt_extra":
+        debt_total = sum(d.balance for d in profile.debts if d.balance > 0)
+        if debt_total == 0:
+            errors.append("你沒有負債，動用存款的用途請選目標儲蓄或投資。")
+        elif withdrawal.amount > debt_total:
+            errors.append(f"動用 {fmt(withdrawal.amount)} 元超過負債合計 {fmt(debt_total)} 元；"
+                          f"還債最多只需要 {fmt(debt_total)} 元。")
+    return errors
+
+
+def validate_allocation(profile: PlanProfile, allocation: Allocation, rules: PlanRules,
+                        withdrawal: Withdrawal | None = None) -> list[str]:
+    """方案的可行性檢查（設計原則 2、第 18.4 節）；回傳說明修正方式的錯誤訊息，空清單代表可行。
 
     負債的最低還款在計算結餘時已先扣除，是必付項目，不在分配內（決策 D-37）。
+    預備金低於目標或參考範圍不是錯誤，只有中性提示（emergency_hints）。
     """
     surplus = summarize(profile, rules).data["surplus"]
     if surplus <= 0:
@@ -657,20 +718,26 @@ def validate_allocation(profile: PlanProfile, allocation: Allocation, rules: Pla
                       f"請從任一個用途減少 {fmt(total - surplus)} 元。")
     if allocation.debt_extra > 0 and not any(d.balance > 0 for d in profile.debts):
         errors.append("你沒有負債，額外還債請填 0。")
-    return errors
+    return errors + withdrawal_errors(profile, withdrawal)
 
 
-def allocation_diff(a: Allocation, b: Allocation, surplus: int) -> float:
-    """兩個方案各用途差距的最大值 ÷ 每月結餘（比率）；結餘 ≤ 0 時為 0。"""
+def allocation_diff(a: Allocation, b: Allocation, surplus: int, wa: Withdrawal | None = None,
+                    wb: Withdrawal | None = None) -> float:
+    """兩個方案差距的最大值 ÷ 每月結餘（比率）：比較 5 個用途的每月金額，以及依用途分開的動用金額（決策 D-59）。
+
+    結餘 ≤ 0 時為 0。
+    """
     if surplus <= 0:
         return 0.0
-    da, dbb = a.model_dump(), b.model_dump()
+    da = a.model_dump() | {f"w_{k}": v for k, v in (wa or Withdrawal()).by_use().items()}
+    dbb = b.model_dump() | {f"w_{k}": v for k, v in (wb or Withdrawal()).by_use().items()}
     return ratio(max(abs(da[k] - dbb[k]) for k in da) / surplus)
 
 
-def scenario_distinct(a: Allocation, b: Allocation, surplus: int, rules: PlanRules) -> bool:
-    """兩個方案是否有真正的取捨：至少一個用途相差達每月結餘的 scenario_diff_min（決策 D-35）。"""
-    return allocation_diff(a, b, surplus) >= rules.scenario_diff_min
+def scenario_distinct(a: Allocation, b: Allocation, surplus: int, rules: PlanRules, wa: Withdrawal | None = None,
+                      wb: Withdrawal | None = None) -> bool:
+    """兩個方案是否有真正的取捨：至少一個用途（或一種動用）相差達每月結餘的 scenario_diff_min（決策 D-35、D-59）。"""
+    return allocation_diff(a, b, surplus, wa, wb) >= rules.scenario_diff_min
 
 
 def _goal_targets(profile: PlanProfile) -> list[int]:
@@ -683,17 +750,23 @@ def _goal_targets(profile: PlanProfile) -> list[int]:
 
 
 def _run_plan(profile: PlanProfile, allocation: Allocation, rules: PlanRules, horizon: int,
-              shock: tuple[int, int] | None = None) -> dict:
+              shock: tuple[int, int] | None = None, withdrawal: Withdrawal | None = None) -> dict:
     """依方案逐月試算 horizon 個月（與 simulate 同一套每月步驟），可加上一次突發支出 (月份, 金額)。
 
     突發支出在該月月底發生：先從現金支付，不夠的部分從目標儲蓄池扣除，再不夠記為現金缺口（現金不為負）。
-    回傳逐月的預備金月數、目標達成月份、前 12 個月利息、還清月份與衝擊後的狀態。
+    第 1 個月月初先動用存款（withdrawal）。
+    回傳動用後（第 0 個月）與逐月的預備金覆蓋月數、目標達成月份、前 12 個月利息、還清月份與衝擊後的狀態。
     """
     surplus = summarize(profile, rules).data["surplus"]
     state = MonthState(profile)
+    state.withdraw(withdrawal)
+    coverage_after = state.coverage()
     free_cash = surplus - allocation.total()
     targets = _goal_targets(profile)
     reach: list[int | None] = [None for _ in targets]
+    for i, target in enumerate(targets):
+        if state.goal >= target:
+            reach[i] = 0
     em_rows: list[float | None] = []
     after: dict = {"emergency_months_after": None, "cash_shortfall": 0}
     interest_12 = 0
@@ -722,7 +795,8 @@ def _run_plan(profile: PlanProfile, allocation: Allocation, rules: PlanRules, ho
             debt_free = month
         outflow = state.outflow()
         em_rows.append(ratio(state.cash / outflow) if outflow > 0 else None)
-    return {"emergency_months": em_rows, "goal_reach": reach, "interest_12": interest_12,
+    return {"coverage_after": coverage_after, "emergency_months": em_rows, "goal_reach": reach,
+            "interest_12": interest_12,
             "high_interest_free_month": high_free, "debt_free_month": debt_free, **after}
 
 
@@ -733,18 +807,19 @@ def _first_month(start: float | None, rows: list[float | None], threshold: float
     return next((i + 1 for i, v in enumerate(rows) if v is None or v >= threshold), None)
 
 
-def assess_shock(profile: PlanProfile, allocation: Allocation, rules: PlanRules, horizon: int = 60) -> CalcResult:
+def assess_shock(profile: PlanProfile, allocation: Allocation, rules: PlanRules, horizon: int = 60,
+                 withdrawal: Withdrawal | None = None) -> CalcResult:
     """衝擊測試（決策 D-48）：第 shock_month 個月月底發生「每月必要支出 × shock_outflow_months」的突發支出。
 
     回傳 amount、month、emergency_months_after、cash_shortfall，以及每個目標的 delay_months
-    （有衝擊與沒有衝擊的達成月份差；任一個為 None 時為 None）。
+    （有衝擊與沒有衝擊的達成月份差；任一個為 None 時為 None）。衝擊的月份與金額不因動用存款而改變（決策 D-60）。
     """
     horizon = max(1, min(120, horizon))
     s = summarize(profile, rules).data
     amount = money(s["outflow"] * rules.shock_outflow_months)
     month = min(rules.shock_month, horizon)
-    base = _run_plan(profile, allocation, rules, horizon)
-    hit = _run_plan(profile, allocation, rules, horizon, (month, amount))
+    base = _run_plan(profile, allocation, rules, horizon, withdrawal=withdrawal)
+    hit = _run_plan(profile, allocation, rules, horizon, (month, amount), withdrawal)
     goals = []
     for g, before, after in zip(profile.goals, base["goal_reach"], hit["goal_reach"]):
         goals.append({"name": g.name, "reach_month": after,
@@ -753,30 +828,69 @@ def assess_shock(profile: PlanProfile, allocation: Allocation, rules: PlanRules,
             "cash_shortfall": hit["cash_shortfall"], "goals": goals}
     formulas = [FormulaStep(name="突發支出（示意）", formula=f"每月必要支出 × {rules.shock_outflow_months:g}",
                             substituted=f"{fmt(s['outflow'])} × {rules.shock_outflow_months:g}", value=amount)]
-    payload = [_profile_payload(profile), allocation.model_dump(), horizon]
+    payload = [_profile_payload(profile), allocation.model_dump(), horizon, (withdrawal or Withdrawal()).model_dump()]
     return _result("shock", payload, rules, data, formulas)
 
 
-def scenario_metrics(profile: PlanProfile, allocation: Allocation, rules: PlanRules, horizon: int = 60) -> CalcResult:
-    """方案比較的同一組指標（設計原則 5，全由程式計算）：預備金與目標的達成月份、前 12 個月利息、
-    還清月份與衝擊測試。分配合計超過每月結餘時丟出 ValueError（同 simulate）。"""
+def _recovery_month(start: float | None, rows: list[float | None]) -> int | None:
+    """覆蓋月數回到動用前水準（start）的第一個月份；期間內沒有回到為 None。"""
+    if start is None:
+        return None
+    return next((i + 1 for i, v in enumerate(rows) if v is None or v >= start - 0.005), None)
+
+
+def scenario_metrics(profile: PlanProfile, allocation: Allocation, rules: PlanRules, horizon: int = 60,
+                     withdrawal: Withdrawal | None = None, target_months: float | None = None) -> CalcResult:
+    """方案比較的同一組指標（設計原則 5、第 18.5 節，全由程式計算）。
+
+    含動用存款後的覆蓋月數、最低點、回補到動用前的月份、達到目標月數的月份、目標達成月份、前 12 個月利息、
+    還清月份與衝擊測試。target_months 為 None 時用參考下界（emergency_months_min）。
+    分配合計超過每月結餘或動用超過硬限制時丟出 ValueError（同 simulate）。
+    """
     horizon = max(1, min(120, horizon))
     s = summarize(profile, rules).data
     if allocation.total() > max(s["surplus"], 0):
         raise ValueError(f"分配合計 {allocation.total():,} 元超過每月結餘 {s['surplus']:,} 元")
-    run = _run_plan(profile, allocation, rules, horizon)
+    errors = withdrawal_errors(profile, withdrawal)
+    if errors:
+        raise ValueError(errors[0])
+    w = withdrawal or Withdrawal()
+    target = rules.emergency_months_min if target_months is None else target_months
+    run = _run_plan(profile, allocation, rules, horizon, withdrawal=w)
     start = s["emergency_months"]
+    after = run["coverage_after"]
+    series = [after, *run["emergency_months"]]
+    known = [(v, i) for i, v in enumerate(series) if v is not None]
+    low, low_month = min(known, key=lambda x: (x[0], x[1])) if known else (None, None)
+    withdrew = w.amount > 0
+    recovery = _recovery_month(start, run["emergency_months"]) if withdrew else None
     goals = [{"name": g.name, "amount": g.amount, "deadline": g.months, "reach_month": r,
               "within_deadline": r is not None and r <= g.months}
              for g, r in zip(profile.goals, run["goal_reach"])]
-    shock = assess_shock(profile, allocation, rules, horizon).data
+    shock = assess_shock(profile, allocation, rules, horizon, w).data
     data = {
-        "allocation": allocation.model_dump(), "horizon": horizon,
-        "emergency_min_month": _first_month(start, run["emergency_months"], rules.emergency_months_min),
-        "emergency_target_month": _first_month(start, run["emergency_months"], rules.emergency_months_target),
+        "allocation": allocation.model_dump(), "horizon": horizon, "withdrawal": w.model_dump(),
+        "target_months": target, "coverage_start": start, "coverage_after": after,
+        "coverage_low": low, "coverage_low_month": low_month,
+        "recovery_month": recovery, "recovered": (recovery is not None) if withdrew else None,
+        "target_month": _first_month(after, run["emergency_months"], target),
         "goals": goals, "interest_12": run["interest_12"],
         "high_interest_free_month": run["high_interest_free_month"], "debt_free_month": run["debt_free_month"],
         "shock": shock,
     }
-    payload = [_profile_payload(profile), allocation.model_dump(), horizon]
+    payload = [_profile_payload(profile), allocation.model_dump(), horizon, w.model_dump(), target]
     return _result("scenario", payload, rules, data, [])
+
+
+def emergency_hints(coverage_after: float | None, target_months: float, rules: PlanRules,
+                    user_set: bool) -> list[str]:
+    """預備金的中性提示（第 18.5 節）：不阻擋、不給建議，只描述動用後的覆蓋月數與目標、參考範圍的關係。"""
+    hints = []
+    lo, hi = rules.emergency_months_min, rules.emergency_months_target
+    if coverage_after is not None and coverage_after < target_months:
+        whose = f"你設定的 {target_months:g} 個月" if user_set else f"一般常見的 {target_months:g} 個月"
+        hints.append(f"動用後預備金可撐 {coverage_after:.1f} 個月，低於{whose}。")
+    if user_set and target_months < lo:
+        hints.append(f"你設定的目標 {target_months:g} 個月低於一般常見的 {lo:g} 到 {hi:g} 個月；"
+                     "合理的月數會因收入穩定度、家人支援與保險而不同。")
+    return hints

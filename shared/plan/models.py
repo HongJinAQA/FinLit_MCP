@@ -121,6 +121,24 @@ class Allocation(BaseModel):
         return self.debt_extra + self.emergency + self.insurance + self.goal + self.invest
 
 
+WithdrawUse = Literal["debt_extra", "goal", "invest"]
+WITHDRAW_USE_LABELS: dict[str, str] = {"debt_extra": "額外還債", "goal": "目標儲蓄", "invest": "投資"}
+
+
+class Withdrawal(BaseModel):
+    """現有存款的一次性動用（docs/spec/architecture_flow.md 第 18.3 節）；amount 為 0 代表沒有動用。
+
+    在試算第 1 個月月初從流動存款（含預備金）扣出，用途為額外還債、目標儲蓄或投資（決策 D-55、D-56）。
+    """
+
+    amount: int = Field(default=0, ge=0, le=MAX_MONEY)
+    use: WithdrawUse = "debt_extra"
+
+    def by_use(self) -> dict[str, int]:
+        """依用途分開的動用金額（比較方案差異用）。"""
+        return {key: (self.amount if key == self.use else 0) for key in WITHDRAW_USE_LABELS}
+
+
 ALLOCATION_LABELS: dict[str, str] = {
     "debt_extra": "額外還債", "emergency": "預備金", "insurance": "保費", "goal": "目標儲蓄", "invest": "投資",
 }

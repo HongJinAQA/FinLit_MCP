@@ -14,6 +14,7 @@ from shared.plan.models import (
     IncomeItem,
     Insurance,
     PlanProfile,
+    Withdrawal,
 )
 from tests.plan_helpers import rules, xiaochen, xiaochen_full
 
@@ -248,7 +249,7 @@ def test_scenario_metrics_goal_and_emergency_months() -> None:
     assert [g["within_deadline"] for g in data["goals"]] == [True, True]
     assert data["high_interest_free_month"] is not None and data["interest_12"] > 0
     rich = profile.model_copy(update={"assets": [AssetItem(name="活存", value=500000)]})
-    assert calc.scenario_metrics(rich, Allocation(debt_extra=8000), rules(), 12).data["emergency_target_month"] == 0
+    assert calc.scenario_metrics(rich, Allocation(debt_extra=8000), rules(), 12).data["target_month"] == 0
     with pytest.raises(ValueError, match="超過每月結餘"):
         calc.scenario_metrics(profile, Allocation(invest=9000), rules())
 
@@ -280,3 +281,93 @@ def test_validate_profile_has_eight_checks() -> None:
     with pytest.raises(ValueError, match="五個項目"):
         xiaochen_full().model_copy(update={}).model_validate({**xiaochen_full().model_dump(),
                                                                "priority_ranking": ["investing"] * 5})
+
+
+# ---------------------------------------------------------------- 存款動用與預備金參考線（第 18 節）
+
+
+def test_withdrawal_hard_limits_only_block_impossible_cases() -> None:
+    """硬限制：超過流動存款、沒有負債卻還債、還債超過負債合計；低於預備金參考範圍不是錯誤。"""
+    profile = xiaochen_full()
+    alloc = Allocation(debt_extra=8000)
+    assert calc.validate_allocation(profile, alloc, rules(), Withdrawal(amount=50000, use="goal")) == []
+    assert "最多只能動用 50,000 元" in calc.validate_allocation(profile, alloc, rules(),
+                                                              Withdrawal(amount=50001, use="goal"))[0]
+    no_debt = profile.model_copy(update={"debts": [], "no_debt_confirmed": True})
+    surplus = calc.summarize(no_debt, rules()).data["surplus"]
+    assert calc.validate_allocation(no_debt, Allocation(goal=surplus), rules(), Withdrawal(amount=1000)) == [
+        "你沒有負債，動用存款的用途請選目標儲蓄或投資。"]
+    rich = profile.model_copy(update={"assets": [AssetItem(name="活存", value=500000)]})
+    assert "還債最多只需要 340,000 元" in calc.validate_allocation(rich, alloc, rules(), Withdrawal(amount=340001))[0]
+    with pytest.raises(ValueError, match="最多只能動用"):
+        calc.scenario_metrics(profile, alloc, rules(), 12, Withdrawal(amount=60000, use="invest"))
+
+
+def test_withdrawal_to_debt_pays_highest_rate_first() -> None:
+    """還債：月初直接扣年利率最高的負債；還清卡債後最低還款不再是必要流出。"""
+    profile = xiaochen_full()
+    part = calc.simulate(profile, Allocation(emergency=8000), 1, rules(), withdrawal=Withdrawal(amount=30000)).data
+    assert part["coverage_after"] == 0.7143            # 20,000 ÷ 28,000
+    full = calc.simulate(profile, Allocation(emergency=8000), 1, rules(), withdrawal=Withdrawal(amount=40000)).data
+    assert full["coverage_after"] == 0.3846            # 10,000 ÷（23,500 + 學貸 2,500）
+    assert full["high_interest_free_month"] == 0        # 動用當下就還清
+    assert full["debt_total_end"] < 300000
+
+
+def test_withdrawal_to_goal_and_invest() -> None:
+    """目標儲蓄：動用的錢先放進目標池，目標提早達成；投資：加進投資本金。"""
+    profile = xiaochen_full()
+    alloc = Allocation(debt_extra=4000, goal=4000)
+    base = calc.scenario_metrics(profile, alloc, rules(), 24).data
+    sped = calc.scenario_metrics(profile, alloc, rules(), 24, Withdrawal(amount=20000, use="goal")).data
+    assert base["goals"][0]["reach_month"] == 15 and sped["goals"][0]["reach_month"] == 10
+    assert sped["goals"][0]["within_deadline"] is True
+    inv = calc.simulate(profile, alloc, 3, rules(), withdrawal=Withdrawal(amount=10000, use="invest")).data
+    assert inv["invest_end"] == 10000 and inv["cash_end"] == 40000
+
+
+def test_scenario_metrics_coverage_low_and_recovery() -> None:
+    """動用後覆蓋月數、最低點（第 0 個月）、回補到動用前的月份、達到目標的月份；沒有動用時回補為 None。"""
+    profile = xiaochen_full()
+    data = calc.scenario_metrics(profile, Allocation(emergency=8000), rules(), 24, Withdrawal(amount=30000)).data
+    assert data["coverage_start"] == 1.7857 and data["coverage_after"] == 0.7143
+    assert data["coverage_low"] == 0.7143 and data["coverage_low_month"] == 0
+    # 每月存回 8,000：第 4 個月現金 52,000 ÷ 28,000 = 1.857 ≥ 1.7857
+    assert data["recovery_month"] == 4 and data["recovered"] is True
+    assert data["target_months"] == 3 and data["target_month"] > data["recovery_month"]
+    assert data["withdrawal"] == {"amount": 30000, "use": "debt_extra"}
+    none = calc.scenario_metrics(profile, Allocation(emergency=8000), rules(), 24).data
+    assert none["recovery_month"] is None and none["recovered"] is None and none["coverage_after"] == 1.7857
+    custom = calc.scenario_metrics(profile, Allocation(emergency=8000), rules(), 24, target_months=1.5).data
+    assert custom["target_months"] == 1.5 and custom["target_month"] == 0
+    never = calc.scenario_metrics(profile, Allocation(debt_extra=8000), rules(), 3, Withdrawal(amount=30000)).data
+    assert never["recovered"] is False and never["recovery_month"] is None
+
+
+def test_withdrawal_makes_shock_harder() -> None:
+    """衝擊的月份與金額相同；動用存款的方案在衝擊後的覆蓋月數較低。"""
+    profile = xiaochen_full()
+    alloc = Allocation(debt_extra=4000, emergency=4000)
+    base = calc.assess_shock(profile, alloc, rules(), 24).data
+    hit = calc.assess_shock(profile, alloc, rules(), 24, Withdrawal(amount=40000)).data
+    assert (base["amount"], base["month"]) == (hit["amount"], hit["month"])
+    assert hit["emergency_months_after"] < base["emergency_months_after"]
+
+
+def test_allocation_diff_counts_withdrawal() -> None:
+    """方案差異也比較依用途分開的動用金額（決策 D-59）。"""
+    a = Allocation(debt_extra=4000, emergency=4000)
+    assert calc.allocation_diff(a, a, 8000) == 0.0
+    assert calc.allocation_diff(a, a, 8000, Withdrawal(amount=10000, use="goal")) == 1.25
+    assert calc.scenario_distinct(a, a, 8000, rules(), Withdrawal(amount=5000, use="goal"),
+                                  Withdrawal(amount=5000, use="invest"))
+    assert not calc.scenario_distinct(a, a, 8000, rules(), Withdrawal(amount=5000), Withdrawal(amount=5500))
+
+
+def test_emergency_hints_are_neutral() -> None:
+    """中性提示：低於目標（自訂或參考下界）、自訂目標低於參考範圍；都不是錯誤。"""
+    assert calc.emergency_hints(0.7143, 3, rules(), False) == ["動用後預備金可撐 0.7 個月，低於一般常見的 3 個月。"]
+    assert calc.emergency_hints(1.2, 3, rules(), True) == ["動用後預備金可撐 1.2 個月，低於你設定的 3 個月。"]
+    hints = calc.emergency_hints(2.5, 2, rules(), True)
+    assert len(hints) == 1 and "你設定的目標 2 個月低於一般常見的 3 到 6 個月" in hints[0]
+    assert calc.emergency_hints(4.0, 3, rules(), False) == []

@@ -13,7 +13,7 @@ from shared.life import service as life
 from shared.life.behaviors import BEHAVIOR_LABELS
 from shared.life.models import CardChoice, MonthDecisions, OrderInput, Repayment
 from shared.plan import flow
-from shared.plan.models import ALLOCATION_LABELS, Allocation, PlanProfile
+from shared.plan.models import ALLOCATION_LABELS, WITHDRAW_USE_LABELS, Allocation, PlanProfile
 
 LIGHT_ICON = {"green": "🟢", "yellow": "🟡", "red": "🔴"}
 SIDE_LABELS = {"buy": "買進", "sell": "賣出"}
@@ -55,10 +55,15 @@ def start_page(pid: str) -> None:
         return
     st.markdown("**你的計畫 v1（每月）**  \n" + "  \n".join(
         f"{ALLOCATION_LABELS[k]}：{v:,} 元" for k, v in allocation.model_dump().items() if v) or "（沒有分配）")
+    withdrawal = flow.chosen_withdrawal(pid)
+    if withdrawal is not None and withdrawal.amount > 0:
+        where = "第 1 個月和定期定額一起買進（沒有設定時留在現金）" if withdrawal.use == "invest" else "開始時就處理"
+        st.markdown(f"**現有存款的動用（一次性）**：{withdrawal.amount:,} 元用於{WITHDRAW_USE_LABELS[withdrawal.use]}，{where}。")
+    invests = allocation.invest > 0 or (withdrawal is not None and withdrawal.amount > 0 and withdrawal.use == "invest")
     market = life.load_market()
     options = [NO_DCA] + [f"{market.alias(c)}（{market.kind_label(c)}）" for c in market.codes()]
     picked = st.selectbox("投資的金額要自動定期定額買哪一檔？", options, key="life_dca",
-                          disabled=allocation.invest == 0,
+                          disabled=not invests,
                           help="計畫中的投資金額每月自動買進；不設定時留在現金，由你自己決定買什麼。")
     dca = None if picked == NO_DCA else market.codes()[options.index(picked) - 1]
     if st.button("開始模擬", key="life_start", type="primary"):

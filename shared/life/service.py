@@ -110,8 +110,9 @@ def start(profile_id: str, dca_code: str | None = None) -> LifePlan:
     if dca_code is not None and dca_code not in _market().codes():
         raise LifeError("定期定額的標的不存在")
     profile = plan_service.require_profile(profile_id)
-    plan = LifePlan(allocation=allocation, dca_code=dca_code)
-    start_state = engine.start_state(profile, plan_service.rules())
+    withdrawal = flow.chosen_withdrawal(profile_id)
+    plan = LifePlan(allocation=allocation, dca_code=dca_code, **({"withdrawal": withdrawal} if withdrawal else {}))
+    start_state = engine.start_state(profile, plan_service.rules(), plan.withdrawal)
     # 檔案在開始時存一份快照：模擬期間的基本收支以快照為準，不受之後修改影響
     stored = plan.model_dump() | {"profile": profile.model_dump()}
     return LifePlan(**db.create_life_run(profile_id, stored, start_state.model_dump())["plan"])

@@ -7,17 +7,22 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from shared.plan.models import Allocation, DebtKind
+from shared.plan.models import Allocation, DebtKind, Withdrawal
 
 LifeDebtKind = DebtKind | Literal["revolving", "installment"]
 Side = Literal["buy", "sell"]
 
 
 class LifePlan(BaseModel):
-    """計畫 v1：第 6 步選定的分配；dca_code 為定期定額標的（None 代表投資金額留在現金）。"""
+    """計畫 v1：第 4 步選定的分配與現有存款的一次性動用；dca_code 為定期定額標的（None 代表投資金額留在現金）。
+
+    withdrawal 的額外還債與目標儲蓄在起始帳面處理，投資在第 1 個月和定期定額一起買進（決策 D-63）。
+    舊的模擬資料沒有 withdrawal，預設沒有動用。
+    """
 
     allocation: Allocation
     dca_code: str | None = None
+    withdrawal: Withdrawal = Withdrawal()
 
 
 class Holding(BaseModel):

@@ -171,7 +171,8 @@ CREATE TABLE IF NOT EXISTS plan_scenarios (
   result_json      TEXT    NOT NULL,
   chosen           INTEGER NOT NULL DEFAULT 0,
   created_at       TEXT    NOT NULL,
-  name             TEXT
+  name             TEXT,
+  withdrawal_json  TEXT
 );
 CREATE TABLE IF NOT EXISTS plan_months (
   profile_id     TEXT    NOT NULL,
@@ -251,7 +252,7 @@ ADDED_TURN_COLUMNS = {
 ADDED_SIM_ACCOUNT_COLUMNS = {"start_month": "TEXT"}
 
 # 規劃流程修訂：方案可以命名（docs/spec/architecture_flow.md 第 9 節）
-ADDED_PLAN_SCENARIO_COLUMNS = {"name": "TEXT"}
+ADDED_PLAN_SCENARIO_COLUMNS = {"name": "TEXT", "withdrawal_json": "TEXT"}
 
 # 舊版 judgments 沒有的欄位；ALTER TABLE 補上的欄位沒有 CHECK（SQLite 限制），值由程式保證為 0、1 或 NULL
 ADDED_JUDGMENT_COLUMNS = {"citation_ok": "INTEGER", "refused": "INTEGER"}
@@ -953,14 +954,19 @@ def save_plan_session(profile_id: str, state: dict, expected_version: int) -> in
     return expected_version + 1
 
 
-def add_plan_scenario(profile_id: str, label: str, allocation: dict, result: dict, name: str | None = None) -> int:
-    """新增一個試算方案並回傳 id；同一個 label（方案槽 1–3）的舊方案先刪除。name 為使用者取的名稱。"""
+def add_plan_scenario(profile_id: str, label: str, allocation: dict, result: dict, name: str | None = None,
+                      withdrawal: dict | None = None) -> int:
+    """新增一個試算方案並回傳 id；同一個 label（方案槽 1–3）的舊方案先刪除。
+
+    name 為使用者取的名稱；withdrawal 為現有存款的一次性動用（{"amount", "use"}，None 代表沒有動用）。
+    """
     with closing(_connect()) as conn, conn:
         conn.execute("DELETE FROM plan_scenarios WHERE profile_id = ? AND label = ?", (profile_id, label))
         cur = conn.execute(
-            "INSERT INTO plan_scenarios (profile_id, label, allocation_json, result_json, chosen, created_at, name)"
-            " VALUES (?, ?, ?, ?, 0, ?, ?)",
-            (profile_id, label, _dumps(allocation), _dumps(result), _now(), name),
+            "INSERT INTO plan_scenarios (profile_id, label, allocation_json, result_json, chosen, created_at, name,"
+            " withdrawal_json) VALUES (?, ?, ?, ?, 0, ?, ?, ?)",
+            (profile_id, label, _dumps(allocation), _dumps(result), _now(), name,
+             None if withdrawal is None else _dumps(withdrawal)),
         )
         return int(cur.lastrowid)
 
@@ -981,7 +987,7 @@ def delete_plan_scenario(profile_id: str, label: str) -> None:
 
 
 def list_plan_scenarios(profile_id: str) -> list[dict]:
-    """列出試算方案（依 label 排序）；allocation 與 result 已還原成 dict。"""
+    """列出試算方案（依 label 排序）；allocation、result 與 withdrawal 已還原成 dict（withdrawal 可能為 None）。"""
     with closing(_connect()) as conn:
         rows = conn.execute("SELECT * FROM plan_scenarios WHERE profile_id = ? ORDER BY label",
                             (profile_id,)).fetchall()
@@ -990,6 +996,8 @@ def list_plan_scenarios(profile_id: str) -> list[dict]:
         data = dict(row)
         data["allocation"] = json.loads(data.pop("allocation_json"))
         data["result"] = json.loads(data.pop("result_json"))
+        raw = data.pop("withdrawal_json", None)
+        data["withdrawal"] = json.loads(raw) if raw else None
         data["chosen"] = bool(data["chosen"])
         result.append(data)
     return result
