@@ -237,7 +237,7 @@ class LifeSettings(BaseModel):
     cards_file: str = "exercises/life/cards.yaml"
     rules_file: str = "rules/life_rules_2026.yaml"
     coach_prompt_file: str = "system2/prompts/life_coach_v1.md"
-    review_prompt_file: str = "system2/prompts/life_review_v1.md"
+    review_prompt_file: str = "system2/prompts/life_review_v2.md"
     review_max_reruns: int = 3
 
 
