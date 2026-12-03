@@ -7,6 +7,7 @@
 4. docs/spec/architecture_plan.md（理財規劃練習室，System 2 的 plan 模式；與前三份重疊的部分以前三份為準）
 5. docs/spec/architecture_life.md（模擬財務人生，System 2 改版 L0 建立；改版範圍內以它與 docs/design/s2_revamp_plan.md 為準）
 6. docs/spec/architecture_flow.md（規劃流程修訂，F0 建立；第 1–5 步的流程、評分、提示詞與允許清單以它與 docs/design/plan_flow_revision.md 為準）
+7. docs/spec/architecture_daily.md（每日人生，Y0 建立；模擬財務人生改為 365 天的範圍內以它為準）
 
 docs/design/s2_revamp_plan.md 是 System 2 改版計畫（理財規劃練習室 × 模擬財務人生），docs/design/product_design_proposal.md 是理財規劃練習室的產品設計，docs/design/s2_decisions.md 是開發中自行做的決定。開始任何階段或里程碑前，先讀相關章節；規格沒寫到的地方先問，不要自行假設（改版的例外見「S2 改版連續開發」）。
 
@@ -76,6 +77,16 @@ Commit 訊息的里程碑代號為 [F0] 至 [F5]，例如 feat(plan): [F1] add s
 | W1 | 資料結構、計算、方案與目標月數、比較表、規劃書與取捨、第 6 步銜接、畫面 | flow-w1-core |
 | W2 | MCP 工具、評分員輸入、連線測試、README、程式導覽、報告 | flow-w2-tools |
 Commit 訊息的里程碑代號為 [W0] 至 [W2]，例如 feat(plan): [W1] add one-time savings withdrawal。
+
+## 每日人生改版連續開發（使用者於 2026-12-04 授權：「自行評估與開發，等我早上睡醒的測試後再修改」）
+適用於模擬財務人生改為 365 天的里程碑 Y0 至 Y3（docs/spec/architecture_daily.md 第 0.3 節）。規則同「S2 改版連續開發」第 1–5 條；決策接續寫在 docs/design/s2_decisions.md（D-70 起）。
+| 代號 | 內容 | 分支 |
+| --- | --- | --- |
+| Y0 | 施工規格、決策 | life-y0-spec |
+| Y1 | 每日行情、台灣生活環境與角色細節、每日引擎、事件 | life-y1-engine |
+| Y2 | 資料表、服務、每日畫面、年終一年回顧 | life-y2-daily-ui |
+| Y3 | MCP 工具與教練銜接、連線測試、README、程式導覽、總報告 | life-y3-polish |
+Commit 訊息的里程碑代號為 [Y0] 至 [Y3]，例如 feat(life): [Y1] add daily engine。
 
 ## Git 與 GitHub
 1. 遠端儲存庫在 GitHub（私有）；main 分支必須隨時可以執行。
