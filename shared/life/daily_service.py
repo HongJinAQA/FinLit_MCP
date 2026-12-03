@@ -4,6 +4,8 @@
 所有寫入都帶 expected_day（或 version），兩個分頁同時操作時後到的會收到 VersionConflict。
 """
 
+import re
+
 from pydantic import BaseModel
 
 from shared import db
@@ -22,6 +24,8 @@ __all__ = ["VersionConflict", "DailySetup", "start_daily", "today", "next_day", 
 
 DAILY_MODE = "daily"
 TREND_DAYS = 30
+HIDDEN_AMOUNT = "（金額見畫面）"
+_AMOUNT = re.compile(r"[+-]?\d[\d,]*\s*元")
 
 
 class DailySetup(BaseModel):
@@ -317,6 +321,48 @@ def current_life(profile_id: str) -> LifeState | None:
     """每日人生目前的帳面；不是每日人生時為 None。"""
     row = db.latest_life_day(profile_id)
     return None if row is None else LifeState(**row["state"]["life"])
+
+
+def _hide(text: str, raw: bool) -> str:
+    """沒有 R 權限時把「n 元」換成「（金額見畫面）」。"""
+    return text if raw else _AMOUNT.sub(HIDDEN_AMOUNT, text)
+
+
+def day_view(profile_id: str, day: int | None, raw: bool) -> dict:
+    """工具用的某一天（docs/spec/architecture_daily.md 第 11 節 get_life_day）：只用代稱與「第 m 個月第 d 天」。
+
+    沒有 R 權限時不含金額；自己寫的做法只顯示「自行填寫」與類型（D-74）；待選擇的事件只列選項文字，不含效果。
+    """
+    ctx = context(profile_id)
+    state, _, _ = _latest(profile_id)
+    n = state.day if day is None else day
+    if not 1 <= n <= state.day:
+        raise life.LifeError(f"沒有第 {n} 天的資料")
+    row = db.list_life_days(profile_id, n, n)[0]
+    log = DayLog(**row["log"])
+    day_state = DayState(**row["state"])
+    env = ctx.env
+    data: dict = {
+        "day": n, "days": ctx.days, "date": log.date_label, "trading_day": log.trading, "holiday": log.holiday,
+        "summary": _hide(log.headline, raw), "lines": [_hide(line.text, raw) for line in log.lines],
+        "meals": {env.meals[s].label: env.meals[s].get(i).label for s, i in log.meals.items()},
+        "market_moves": log.market_moves, "actions": [a.kind for a in log.actions],
+        "emergency_months": _emergency(day_state, ctx),
+        "emergency_target_months": days.target_months(ctx),
+        "high_interest_cleared": day_state.life.high_interest_left == 0,
+    }
+    if log.event is not None:
+        e = log.event
+        data["event"] = {"title": e.title, "choice": "自行填寫" if e.free_text is not None else _hide(e.option_label, raw),
+                         "free_kind": e.free_kind}
+    if n == state.day and day_state.pending is not None:
+        p = day_state.pending
+        data["pending"] = {"title": p.title, "text": _hide(p.text, raw),
+                           "options": [_hide(o["label"], raw) for o in p.options]}
+    if raw:
+        data |= {"spending": log.spending, "income": log.income, "cash": day_state.life.cash,
+                 "goal": day_state.life.goal, "debt_total": day_state.life.debt_total}
+    return data
 
 
 def year_summary(profile_id: str) -> dict:

@@ -47,9 +47,17 @@ def get_plan_step(cap: str = "", caller: Caller = "agent") -> ToolResult:
     data = {"step": state.step, "step_title": flow.STEP_TITLES[state.step], "completed": state.completed,
             "report_confirmed": state.report_confirmed, "scenario_count": len(flow.db.list_plan_scenarios(capability.pid)),
             "life_started": started, "life_months_done": len(life.history(capability.pid)) if started else 0,
+            "life_day": _life_day(capability.pid),
             "life_finished": life.finished(capability.pid)}
     log_access(capability, "get_plan_step", "D", ["step"], None, caller)
     return ok("get_plan_step", SOURCE, data)
+
+
+def _life_day(profile_id: str) -> int | None:
+    """每日人生進行到第幾天；不是每日人生時為 None。"""
+    from shared.life import daily_service as daily
+
+    return daily.today(profile_id).state.day if daily.is_daily(profile_id) else None
 
 
 def _not_started(tool: str) -> ToolResult:
@@ -80,6 +88,33 @@ def get_life_month(month: int | None = None, cap: str = "", caller: Caller = "ag
         return failed("get_life_month", SOURCE, f"NOT_FOUND: {exc}")
     log_access(capability, "get_life_month", "R" if raw else "D", ["life_month"], None, caller)
     return ok("get_life_month", SOURCE, data)
+
+
+@tool_function(SOURCE)
+def get_life_day(day: int | None = None, cap: str = "", caller: Caller = "agent") -> ToolResult:
+    """讀取每日人生某一天（省略時為今天）：日期（第 m 個月第 d 天）、當天發生的事、三餐、選擇事件與結果、
+    大漲大跌、預備金月數。標的只用代稱；沒有原始金額權限時不含金額；選項不含後果。
+
+    Args:
+        day: 第幾天（1 起算）
+        cap: 能力憑證（由系統綁定）
+        caller: 呼叫者（由系統綁定）
+    """
+    from shared.life import daily_service as daily
+
+    try:
+        capability = authorize(cap, "D")
+    except CapabilityError as exc:
+        return _forbidden("get_life_day", exc)
+    if not daily.is_daily(capability.pid):
+        return failed("get_life_day", SOURCE, "NOT_FOUND: 還沒開始每日人生")
+    raw = has_raw(capability)
+    try:
+        data = daily.day_view(capability.pid, day, raw)
+    except life.LifeError as exc:
+        return failed("get_life_day", SOURCE, f"NOT_FOUND: {exc}")
+    log_access(capability, "get_life_day", "R" if raw else "D", ["life_day"], None, caller)
+    return ok("get_life_day", SOURCE, data)
 
 
 @tool_function(SOURCE)
@@ -120,7 +155,7 @@ def get_life_review(cap: str = "", caller: Caller = "agent") -> ToolResult:
     return ok("get_life_review", SOURCE, data)
 
 
-TOOLS = [get_plan_step, get_life_month, get_behaviors, get_life_review]
+TOOLS = [get_plan_step, get_life_month, get_life_day, get_behaviors, get_life_review]
 
 
 def build_server() -> FastMCP:

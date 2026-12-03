@@ -564,3 +564,24 @@ AI 只負責「聽」：它抽出的每個數字都要能在使用者自己的�
 - **shared/life/service.fact_sheet**：新增 emergency_target_months，教練可以對照使用者自己的目標。
 - **ui/life_page.start_page**：開始前顯示預備金目標與它的用途。
 - **system2/prompts/life_review_v2.md**：第 6 條改成陳述事實的範例；`life_reviewer.PROMPT_FILE` 指向 v2。
+
+## 每日人生（Y0–Y3：模擬財務人生改為 365 天）
+
+規格：docs/spec/architecture_daily.md；決策 D-70 至 D-78。
+
+| 檔案 | 做什麼 |
+| --- | --- |
+| scripts/fetch_history.py | 新增 `daily` 指令：下載同一批標的的日收盤與除息日，並檢查月底收盤和 prices.csv 相同 |
+| shared/life/market.py | `load_daily()` 讀日資料；LifeMarket 以「第 day 天」查收盤、當日漲跌、月初至今、除息與近 30 個交易日；載入時檢查日、月資料一致 |
+| exercises/life/daily_env.yaml | 台灣生活環境：城市物價、三餐與日用品的示意價格、節日、發票規則、固定與隨機事件 |
+| exercises/life/people.yaml | 三位練習角色的職業、城市、通勤、發薪日、三節獎金與用餐人數 |
+| shared/life/daily_env.py | 讀環境與角色；`split_budget()` 把生活支出拆成三餐、日用品、固定帳單與其他；`calibrate_meals()` 依餐飲預算選預設三餐 |
+| shared/life/days.py | 每日引擎（純函式）：`open_day()` 依序處理帳單、發薪、繳款、股利、定期定額、三餐、事件；`resolve_choice()` 處理選擇與「自己寫」；`apply_action()` 處理暫停時的調整；`close_month()` 由每日累計產生 MonthLog |
+| shared/life/daily_service.py | 服務：開始、`next_day()`（冪等）、`choose()`、`act()`（version 樂觀鎖）、`fast_forward()`、流水帳、年終與「這一年」、工具用的 `day_view()` |
+| shared/db.py | `life_days` 資料表；`insert_life_day()` 跨過月底時在同一個交易寫入 life_months |
+| shared/life/service.py | `current_state()` 改讀最新一天，年終盤點、客戶資料表與工具照舊 |
+| ui/life_page.py | 開始頁（角色細節與預算拆分）、每日頁（`st.fragment(run_every)` 自動前進、選擇與自己寫、暫停調整的五個分頁、流水帳、行情）、年終加上「這一年」 |
+| servers/finlit_practice.py | 新工具 `get_life_day`；沒有 R 時把金額換成「（金額見畫面）」，自己寫的做法只顯示「自行填寫」 |
+| system2/life_prepare.py | 每日人生進行中改為預先呼叫 get_life_day，說明寫「第 d 天」 |
+
+一天的流程：畫面計時器觸發 → `daily_service.next_day()` → `days.open_day()` → `db.insert_life_day()`（月底時一起寫 life_months）→ 有選擇事件時計時器停止 → 使用者選擇 → `daily_service.choose()` → 計時器恢復。第 365 天之後 `daily_service.finish()` 月結最後一個月並產生年終盤點。
