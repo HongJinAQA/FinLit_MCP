@@ -139,3 +139,11 @@ life:
   coach_prompt_file: "system2/prompts/life_coach_v1.md"
   review_prompt_file: "system2/prompts/life_review_v2.md"
   review_max_reruns: 3                  # 年終 AI 評等每輪最多重跑次數
+  # 每日人生（docs/spec/architecture_daily.md 第 12 節）
+  daily_env_file: "exercises/life/daily_env.yaml"   # 台灣生活環境：城市物價、三餐、日用品、節日、發票、事件
+  people_file: "exercises/life/people.yaml"         # 練習角色的職業、城市、通勤、發薪日、三節獎金
+  day_seconds: 15                       # 自動前進時每天的預設秒數
+  day_seconds_options: [5, 10, 15, 30]
+  daily_event_rate: 0.25                # 每天出現隨機選擇事件的機率
+  fast_forward_max_days: 31             # 「快轉到下一個事件」最多前進幾天
+  feed_days: 30                         # 流水帳顯示最近幾天

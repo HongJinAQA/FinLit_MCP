@@ -1,0 +1,258 @@
+# 每日人生的台灣生活環境（docs/spec/architecture_daily.md 第 5 節）。
+# 價格為 2022 年前後常見的示意價格（基準價），實際扣款 = 基準價 × 城市物價係數（三餐再乘用餐人數），四捨五入到元。
+# 事件內容為虛構；日期依行情年份（exercises/life/market.yaml 的 start_month）的實際日曆，只在內部使用，畫面只顯示「第 m 個月第 d 天」。
+version: "daily-env-2022.1"
+
+cities:
+  - {id: taipei, label: 台北市, factor: 1.15}
+  - {id: new_taipei, label: 新北市, factor: 1.0}
+  - {id: taoyuan, label: 桃園市, factor: 1.0}
+  - {id: taichung, label: 台中市, factor: 1.0}
+  - {id: tainan, label: 台南市, factor: 1.0}
+  - {id: kaohsiung, label: 高雄市, factor: 1.0}
+  - {id: other, label: 其他縣市, factor: 0.9}
+
+commutes:
+  - {id: scooter, label: 騎機車}
+  - {id: mrt, label: 搭捷運或公車}
+  - {id: car, label: 開車}
+  - {id: walk, label: 走路或騎腳踏車}
+
+occupations:   # 自己的數字（self 模式）可以選的職業類型
+  - {id: office_overtime, label: 上班族（偶爾可以加班）, overtime: true}
+  - {id: office, label: 上班族（不加班）, overtime: false}
+  - {id: freelance, label: 自營或接案, overtime: false}
+
+meals:
+  breakfast:
+    label: 早餐
+    options:
+      - {id: home, label: 自己準備, price: 30}
+      - {id: shop, label: 早餐店, price: 60, invoice: true}
+      - {id: store, label: 便利商店, price: 75, invoice: true}
+      - {id: skip, label: 不吃, price: 0}
+  lunch:
+    label: 午餐
+    options:
+      - {id: lunchbox, label: 自己帶便當, price: 50}
+      - {id: buffet, label: 自助餐, price: 90, invoice: true}
+      - {id: bento, label: 便當店, price: 100, invoice: true}
+      - {id: noodles, label: 麵店, price: 110, invoice: true}
+      - {id: cafe, label: 簡餐店, price: 180, invoice: true}
+      - {id: delivery, label: 外送, price: 170, invoice: true}
+  dinner:
+    label: 晚餐
+    options:
+      - {id: cook, label: 自己煮, price: 70}
+      - {id: buffet, label: 自助餐, price: 100, invoice: true}
+      - {id: snack, label: 小吃, price: 120, invoice: true}
+      - {id: store, label: 便利商店, price: 90, invoice: true}
+      - {id: restaurant, label: 餐廳, price: 250, invoice: true}
+      - {id: delivery, label: 外送, price: 190, invoice: true}
+default_daily_meals: 260      # 檔案沒有任何餐飲預算時，每人每天的預設餐費（基準價）
+
+goods:
+  first_day: 4                 # 第一次補貨的天數
+  options:
+    - {id: wholesale, label: 量販店一次買齊大包裝, price: 700, days: 28, invoice: true}
+    - {id: supermarket, label: 超市買兩週的量, price: 400, days: 14, invoice: true}
+    - {id: convenience, label: 便利商店臨時買小包裝, price: 200, days: 7, invoice: true}
+  default: supermarket
+
+budget_keywords:   # 檔案的生活支出依名稱分類（第 7 節）；依序比對，先符合的為準
+  household: [生活費, 家用]
+  food: [餐, 食, 飲, 伙食, 吃]
+  goods: [日用, 雜支, 生活用品]
+  fixed: [房租, 租金, 管理費, 保險, 保費, 電信, 通訊, 手機, 網路, 學費, 育兒, 托育, 補習, 孝親, 水電, 瓦斯]
+household_food_share: 0.6
+other_food_share: 0.35
+
+schedule:
+  bills_day: 1
+  debt_day: 15
+  default_payday: 5
+
+holidays:   # 國定假日（行情年份的實際日期）
+  "2022-01-01": 元旦
+  "2022-01-31": 除夕
+  "2022-02-01": 春節
+  "2022-02-02": 春節
+  "2022-02-03": 春節
+  "2022-02-28": 和平紀念日
+  "2022-04-04": 兒童節
+  "2022-04-05": 清明節
+  "2022-05-01": 勞動節
+  "2022-06-03": 端午節
+  "2022-09-10": 中秋節
+  "2022-10-10": 國慶日
+
+festival_bonus: ["2022-06-03", "2022-09-10"]   # 端午、中秋：節日前最後一個工作日發三節獎金
+
+invoice:
+  draw_day: 25
+  first_month: 3
+  prizes:   # 末 3／4／5 碼與 3 組頭獎號碼相同（D-72）
+    - {label: 四獎, amount: 4000, chance: 0.00003}
+    - {label: 五獎, amount: 1000, chance: 0.0003}
+    - {label: 六獎, amount: 200, chance: 0.003}
+  tip: 統一發票單數月 25 日開獎；六獎是末 3 碼和頭獎相同，一張大約只有千分之三的機會。
+
+market_move: 0.02   # 大盤當日漲跌超過這個幅度時，流水帳多一行
+
+plain_texts:
+  workday:
+    - 又過完一天，今天花了 {total} 元。
+    - 上班、通勤、吃飯，平凡的一天，花了 {total} 元。
+    - 今天工作有點累，回家早早休息，花了 {total} 元。
+    - 又是一個普通的工作天，今天花了 {total} 元。
+  weekend:
+    - 週末在家休息，今天花了 {total} 元。
+    - 週末出門走走，今天花了 {total} 元。
+    - 週末整理房間、洗衣服，今天花了 {total} 元。
+  holiday:
+    - "{holiday}，股市休市。今天花了 {total} 元。"
+
+fixed_events:
+  - id: year_end_party
+    date: "2022-01-19"
+    title: 公司尾牙
+    text: 公司尾牙，吃了一頓好料，還參加了抽獎。
+    kind: lottery
+    chance: 0.3
+    prize: 2000
+    win_text: 運氣不錯，抽中 {amount} 元禮券，當現金用！
+    lose_text: 這次沒抽中，只拿到參加獎。
+  - id: red_envelope
+    date: "2022-01-31"
+    title: 春節紅包
+    text: 除夕回家吃年夜飯。你打算包多少紅包給爸媽？
+    kind: choice
+    options:
+      - {id: big, label: 包大一點（約月收入的六分之一）, income_factor: 0.17}
+      - {id: normal, label: 包一般的金額（約月收入的十二分之一）, income_factor: 0.08}
+      - {id: none, label: 今年手頭緊，先不包}
+  - id: mothers_day
+    date: "2022-05-08"
+    title: 母親節
+    text: 今天是母親節。你想怎麼表達心意？
+    kind: choice
+    options:
+      - {id: dinner, label: 請家人上餐廳吃飯, income_factor: 0.06}
+      - {id: gift, label: 買一份禮物, cost: 800, invoice: true}
+      - {id: card, label: 手寫卡片、陪媽媽吃飯}
+  - id: moon_bbq
+    date: "2022-09-10"
+    title: 中秋烤肉
+    text: 中秋節，朋友約烤肉。
+    kind: choice
+    options:
+      - {id: host, label: 自己買食材辦一場, cost: 600, invoice: true}
+      - {id: join, label: 去朋友家，分攤費用, cost: 300}
+      - {id: skip, label: 在家休息}
+  - id: double_eleven
+    date: "2022-11-11"
+    title: 購物節
+    text: 購物節到了，購物車裡已經放滿了東西。
+    kind: choice
+    options:
+      - {id: all, label: 全部結帳, cost: 3000, invoice: true}
+      - {id: needed, label: 只買真的需要的, cost: 800, invoice: true}
+      - {id: none, label: 清空購物車}
+  - id: countdown
+    date: "2022-12-31"
+    title: 跨年
+    text: 一年的最後一天，朋友約去跨年。
+    kind: choice
+    options:
+      - {id: party, label: 去跨年晚會、吃宵夜, cost: 1500, invoice: true}
+      - {id: home, label: 在家看轉播, cost: 100}
+
+random_events:
+  - id: team_tea
+    title: 下午茶團購
+    text: 同事在揪團購下午茶，大家都在等你回覆。
+    weight: 3
+    when: {weekday: true}
+    options:
+      - {id: join, label: 跟一份, cost: 120, invoice: true}
+      - {id: skip, label: 這次不跟}
+  - id: bubble_tea
+    title: 手搖飲
+    text: 經過手搖飲店，第二杯半價的看板好吸引人。
+    weight: 4
+    options:
+      - {id: buy, label: 買一杯大杯珍奶, cost: 65, invoice: true}
+      - {id: skip, label: 喝白開水就好}
+  - id: friends_dinner
+    title: 朋友聚餐
+    text: 好久不見的朋友約晚餐。
+    weight: 3
+    when: {weekday: false}
+    options:
+      - {id: bbq, label: 吃燒肉吃到飽, cost: 800, invoice: true}
+      - {id: cheap, label: 改吃平價餐廳, cost: 300, invoice: true}
+      - {id: decline, label: 婉拒，下次再約}
+  - id: rainy_delivery
+    title: 下大雨
+    text: 外面下大雨，完全不想出門買晚餐。
+    weight: 2
+    options:
+      - {id: delivery, label: 叫外送（多付外送費與加價）, cost: 80}
+      - {id: go, label: 撐傘照常出門}
+  - id: cold_clinic
+    title: 感冒了
+    text: 喉嚨痛、有點發燒。
+    weight: 2
+    options:
+      - {id: clinic, label: 去診所看病（掛號費與部分負擔）, cost: 250}
+      - {id: pharmacy, label: 去藥局買成藥, cost: 180, invoice: true}
+      - {id: rest, label: 多喝水、早點睡}
+  - id: vehicle_service
+    title: 交通工具保養
+    text: 里程數到了，該做定期保養了。
+    weight: 1
+    when: {commute: [scooter, car]}
+    options:
+      - {id: service, label: 去做定期保養, cost: 900, car_cost: 3500, invoice: true}
+      - {id: later, label: 先不保養}
+  - id: season_clothes
+    title: 換季
+    text: 換季了，衣櫃裡好像沒有適合的衣服。
+    weight: 3
+    when: {months: [4, 10]}
+    options:
+      - {id: all, label: 網購特價一次買齊, cost: 1200, invoice: true}
+      - {id: needed, label: 只買需要的一兩件, cost: 500, invoice: true}
+      - {id: none, label: 穿舊的就好}
+  - id: overtime
+    title: 加班
+    text: 主管問你今天能不能留下來加班兩小時。
+    weight: 2
+    when: {weekday: true, overtime: true}
+    options:
+      - {id: stay, label: 留下來加班, overtime_hours: 2}
+      - {id: leave, label: 準時下班}
+  - id: gym_offer
+    title: 健身房推銷
+    text: 路過健身房，業務說現在簽年約最划算。
+    weight: 1
+    options:
+      - {id: contract, label: 簽年約（之後每月扣款）, monthly: 1200}
+      - {id: once, label: 只買一次單次入場, cost: 150, invoice: true}
+      - {id: decline, label: 不用了，謝謝}
+  - id: family_birthday
+    title: 家人生日
+    text: 家人下週生日。
+    weight: 1
+    options:
+      - {id: gift, label: 買一份像樣的禮物, cost: 1500, invoice: true}
+      - {id: small, label: 買小禮物, cost: 600, invoice: true}
+      - {id: card, label: 寫一張卡片}
+  - id: typhoon
+    title: 颱風要來了
+    text: 氣象局發布颱風警報，超市大排長龍。
+    weight: 3
+    when: {months: [7, 8, 9]}
+    options:
+      - {id: stock, label: 跟著去囤糧, cost: 500, invoice: true}
+      - {id: normal, label: 家裡還有吃的，照常生活}
