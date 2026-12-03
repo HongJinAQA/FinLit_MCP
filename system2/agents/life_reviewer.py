@@ -29,7 +29,7 @@ STRENGTH_TEXT: dict[str, str] = {
     "fraud_avoided": "識破了詐騙，先打 165 查證。",
 }
 SUGGESTION_TEXT: dict[str, str] = {
-    "liquidity": "先把預備金補到至少 3 個月的必要支出，再考慮其他目標。",
+    "liquidity": "預備金不到 3 個月。",                   # 紅燈；黃燈用 YELLOW_TEXT
     "savings": "檢查每月的非必要支出，讓儲蓄率至少達到一成。",
     "debt": "把額外的錢優先拿去還高利負債，避免再動用信用卡循環。",
     "execution": "計畫要調整時先想清楚原因，不要每個月臨時改變分配。",
@@ -42,6 +42,8 @@ SUGGESTION_TEXT: dict[str, str] = {
     "deviation": "計畫要調整時先想清楚原因，不要每個月臨時改變分配。",
     "fraud_victim": "保證獲利、要你先匯款的訊息都是詐騙特徵，先打 165 查證。",
 }
+# 黃燈時和紅燈說法不同的指標（流動性黃燈是 3 到 6 個月，不能說「不到 3 個月」）
+YELLOW_TEXT: dict[str, str] = {"liquidity": "預備金有 3 個月以上，但不到 6 個月。"}
 GENERIC_STRENGTHS = ["完成了 12 個月的模擬，每個月都面對卡片做出選擇。",
                      "每個月都有月結，清楚知道自己的現金與負債變化。",
                      "願意把自己的計畫放進真實行情裡檢驗。"]
@@ -122,7 +124,8 @@ def template(inp: dict) -> AIReview:
     for b in inp["behaviors"]:
         if b["id"] in STRENGTH_TEXT and b["id"] not in {s.basis for s in strengths}:
             strengths.append(ReviewItem(basis=b["id"], text=STRENGTH_TEXT[b["id"]]))
-    suggestions = [ReviewItem(basis=i["key"], text=SUGGESTION_TEXT[i["key"]]) for i in red + yellow]
+    suggestions = [ReviewItem(basis=i["key"], text=SUGGESTION_TEXT[i["key"]]) for i in red]
+    suggestions += [ReviewItem(basis=i["key"], text=YELLOW_TEXT.get(i["key"], SUGGESTION_TEXT[i["key"]])) for i in yellow]
     for b in inp["behaviors"]:
         if b["id"] in SUGGESTION_TEXT and b["id"] not in {s.basis for s in suggestions}:
             suggestions.append(ReviewItem(basis=b["id"], text=SUGGESTION_TEXT[b["id"]]))
