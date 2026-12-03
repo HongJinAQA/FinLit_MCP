@@ -210,3 +210,10 @@ def test_template_liquidity_text_only_states_facts(light: str, text: str) -> Non
     items = [{**i, "light": light} if i["key"] == "liquidity" else i for i in INPUT["indicators"]]
     result = life_reviewer.template({**INPUT, "indicators": items})
     assert [s.text for s in result.suggestions if s.basis == "liquidity"][0] == text
+
+
+def test_review_prompt_config_points_to_v2() -> None:
+    """設定與 life_reviewer 使用同一份提示詞（v2，決策 D-69）。"""
+    from shared.config import LifeSettings, load_config
+
+    assert load_config().life.review_prompt_file == life_reviewer.PROMPT_FILE == LifeSettings().review_prompt_file

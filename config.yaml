@@ -137,5 +137,5 @@ life:
   cards_file: "exercises/life/cards.yaml"
   rules_file: "rules/life_rules_2026.yaml"
   coach_prompt_file: "system2/prompts/life_coach_v1.md"
-  review_prompt_file: "system2/prompts/life_review_v1.md"
+  review_prompt_file: "system2/prompts/life_review_v2.md"
   review_max_reruns: 3                  # 年終 AI 評等每輪最多重跑次數
