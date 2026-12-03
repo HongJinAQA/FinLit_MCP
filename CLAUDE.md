@@ -68,6 +68,15 @@ System 1 已凍結（使用者於 2026-12-01 決定只開發 System 2）：S1 �
 | F5 | 連線測試、README、程式導覽、總報告 | flow-f5-polish |
 Commit 訊息的里程碑代號為 [F0] 至 [F5]，例如 feat(plan): [F1] add scenario slots。
 
+## 方案試算修訂連續開發（使用者於 2026-12-03 授權）
+適用於存款動用與預備金參考線的里程碑 W0 至 W2（docs/spec/architecture_flow.md 第 18 節；設計輸入為 docs/design/plan_flow_revision.md 第 9 節）。規則同「S2 改版連續開發」第 1–5 條；決策接續寫在 docs/design/s2_decisions.md（D-54 起）。
+| 代號 | 內容 | 分支 |
+| --- | --- | --- |
+| W0 | 施工規格、決策 | flow-w0-spec |
+| W1 | 資料結構、計算、方案與目標月數、比較表、規劃書與取捨、第 6 步銜接、畫面 | flow-w1-core |
+| W2 | MCP 工具、評分員輸入、連線測試、README、程式導覽、報告 | flow-w2-tools |
+Commit 訊息的里程碑代號為 [W0] 至 [W2]，例如 feat(plan): [W1] add one-time savings withdrawal。
+
 ## Git 與 GitHub
 1. 遠端儲存庫在 GitHub（私有）；main 分支必須隨時可以執行。
 2. 每個里程碑開一個短分支（名稱見「S2 改版連續開發」；臨時修正用 fix-簡述）。開始前先執行 git switch main 與 git pull，再用 git switch -c 建立分支；合併後刪除該分支（本機與遠端）。
