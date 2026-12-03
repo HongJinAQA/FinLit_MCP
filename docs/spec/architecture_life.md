@@ -173,7 +173,7 @@ rules.py 以 pydantic 讀取（`LifeRules`），讀取失敗時丟出 ValueError
 
 | id | 條件 | detail |
 | --- | --- | --- |
-| `invest_unprepared` | 本月有買進（含定期定額），且買進前 emergency_months < plan 規則的 emergency_months_min，或還有高利負債 | emergency_months、high_interest（是否還有） |
+| `invest_unprepared` | 本月有買進（含定期定額），且買進前 emergency_months < 計畫 v1 鎖定的預備金目標月數（使用者在第 4 步設定；舊資料沒有時用 plan 規則的 emergency_months_min，決策 D-68），或還有高利負債 | emergency_months、target_months、high_interest（是否還有） |
 | `panic_sell` | 本月有賣出，且賣出價低於平均成本，並且（該標的當月跌幅 ≤ panic_drop_instrument 或大盤當月跌幅 ≤ panic_drop_market） | alias、標的漲跌、大盤漲跌 |
 | `concentration` | 月結時投資市值 ≥ concentration_min_value，且單一個股市值占比 > concentration_share | alias、占比 |
 | `revolving` | 本月 revolving_added > 0 | 不足額 |
@@ -412,6 +412,14 @@ CREATE TABLE IF NOT EXISTS life_reviews (
 {"grade": "B", "reason": "兩三句話", "strengths": [{"basis": "liquidity", "text": "一句話"}], "suggestions": [{"basis": "panic_sell", "text": "一句話"}], "next_round": "一兩句話"}
 
 /no_think
+```
+
+### 15.3 system2/prompts/life_review_v2.md（決策 D-69，取代 v1）
+
+和 v1 只差第 6 條，其餘逐字相同：
+
+```text
+6. 建議只談理財行為，用陳述事實的方式寫出發生了什麼，例如「第 n 個月預備金低於你的目標時買進」「第 n 個月大跌時賠錢賣出」；不要用「先…再…」替使用者決定順序。不推薦任何金融商品或個股，不預測行情。標的只用代稱，時間只用「第 n 個月」。
 ```
 
 ## 16. 畫面（ui/life_page.py）

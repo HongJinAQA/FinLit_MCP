@@ -110,6 +110,7 @@ def test_start_page_requires_chosen_plan_and_shows_dca_choice() -> None:
     flow.go_to(pid, LIFE_STEP)
     app = _app(pid)
     assert any("計畫 v1" in m.value for m in app.markdown)
+    assert any("預備金目標**：3 個月" in m.value for m in app.markdown)
     assert app.selectbox(key="life_dca").options[0].startswith("不設定")
     _button(app, "開始模擬").click().run()
     assert life.started(pid)

@@ -18,11 +18,14 @@ class LifePlan(BaseModel):
 
     withdrawal 的額外還債與目標儲蓄在起始帳面處理，投資在第 1 個月和定期定額一起買進（決策 D-63）。
     舊的模擬資料沒有 withdrawal，預設沒有動用。
+    emergency_target_months 是第 4 步使用者設定的預備金目標月數，開始時鎖定；
+    舊資料為 None，行為偵測改用規則檔的參考下界（決策 D-68）。
     """
 
     allocation: Allocation
     dca_code: str | None = None
     withdrawal: Withdrawal = Withdrawal()
+    emergency_target_months: float | None = None
 
 
 class Holding(BaseModel):

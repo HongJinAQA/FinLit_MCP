@@ -556,3 +556,11 @@ AI 只負責「聽」：它抽出的每個數字都要能在使用者自己的�
 - **ui/life_page.py**：`invest_lines()` 把紀錄寫成「行為：n 個月（第 …個月）」，年終畫面與下載的規劃書都會顯示，並註明不亮燈、不影響等第。
 - **system2/agents/life_reviewer.py**：備用評語移除投資行為的句子；流動性紅燈為「預備金不到 3 個月。」，黃燈為「預備金有 3 個月以上，但不到 6 個月。」。
 - **rules/life_rules_2026.yaml**：移除 investing 的燈號門檻；參考等第的門檻不變。
+
+## 第 6 步改用自訂的預備金目標（fix-life-custom-target，D-68、D-69）
+
+- **shared/life/models.py**：`LifePlan.emergency_target_months`，開始模擬時由 `shared/life/service.start()` 從 `flow.target_months()` 鎖定；`service.target_of(plan)` 在舊資料沒有目標時回傳規則檔的 3 個月。
+- **shared/life/behaviors.py**：`detect(..., target_months)` 以目標月數判斷 invest_unprepared，detail 多了 target_months；engine.step 傳入 plan 的目標。
+- **shared/life/service.fact_sheet**：新增 emergency_target_months，教練可以對照使用者自己的目標。
+- **ui/life_page.start_page**：開始前顯示預備金目標與它的用途。
+- **system2/prompts/life_review_v2.md**：第 6 條改成陳述事實的範例；`life_reviewer.PROMPT_FILE` 指向 v2。

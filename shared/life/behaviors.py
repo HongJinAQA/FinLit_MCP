@@ -13,7 +13,7 @@ if TYPE_CHECKING:
 
 INVEST_BEHAVIORS = ("invest_unprepared", "panic_sell", "concentration")
 BEHAVIOR_LABELS: dict[str, str] = {
-    "invest_unprepared": "預備金不足或有高利負債時投資",
+    "invest_unprepared": "預備金低於你的目標或有高利負債時投資",
     "panic_sell": "大跌時賠錢賣出",
     "concentration": "投資集中在單一個股",
     "revolving": "現金不足，動用信用卡循環",
@@ -25,8 +25,12 @@ BEHAVIOR_LABELS: dict[str, str] = {
 
 
 def detect(before_buy: LifeState, after: LifeState, log: MonthLog, effect: CardEffect, month_outflow: int,
-           ctx: "EngineContext") -> list[BehaviorEvent]:
-    """偵測這個月的行為；before_buy 是買進前（股利入帳後）的帳面，after 是月結後的帳面。"""
+           ctx: "EngineContext", target_months: float | None = None) -> list[BehaviorEvent]:
+    """偵測這個月的行為；before_buy 是買進前（股利入帳後）的帳面，after 是月結後的帳面。
+
+    target_months 是使用者的預備金目標月數；None 時用規則檔的參考下界（決策 D-68）。
+    """
+    target = ctx.plan_rules.emergency_months_min if target_months is None else target_months
     n = log.month
     events: list[BehaviorEvent] = []
     done = [t for t in log.trades if t.ok]
@@ -35,11 +39,11 @@ def detect(before_buy: LifeState, after: LifeState, log: MonthLog, effect: CardE
 
     if buys:
         months = calc.ratio(before_buy.cash / month_outflow) if month_outflow > 0 else None
-        short = months is not None and months < ctx.plan_rules.emergency_months_min
+        short = months is not None and months < target
         high = before_buy.high_interest_left > 0
         if short or high:
             events.append(BehaviorEvent(id="invest_unprepared", month=n,
-                                        detail={"emergency_months": months, "high_interest": high,
+                                        detail={"emergency_months": months, "target_months": target, "high_interest": high,
                                                 "aliases": sorted({ctx.market.alias(t.code) for t in buys})}))
 
     market_drop = ctx.market.benchmark_change(n)

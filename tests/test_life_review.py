@@ -72,7 +72,7 @@ def test_investing_recorded_without_light_and_fraud_light() -> None:
     assert "investing" not in lights and len(lights) == 5 and lights["fraud"] == "red"
     events = [b for log in logs for b in log.behaviors]
     assert review.invest_records(events) == [
-        {"id": "invest_unprepared", "label": "預備金不足或有高利負債時投資", "months": [2, 3]},
+        {"id": "invest_unprepared", "label": "預備金低於你的目標或有高利負債時投資", "months": [2, 3]},
         {"id": "panic_sell", "label": "大跌時賠錢賣出", "months": [6]}]
     assert "investing" not in review.thresholds(RULES)
 

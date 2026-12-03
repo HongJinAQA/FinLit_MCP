@@ -111,11 +111,19 @@ def start(profile_id: str, dca_code: str | None = None) -> LifePlan:
         raise LifeError("定期定額的標的不存在")
     profile = plan_service.require_profile(profile_id)
     withdrawal = flow.chosen_withdrawal(profile_id)
-    plan = LifePlan(allocation=allocation, dca_code=dca_code, **({"withdrawal": withdrawal} if withdrawal else {}))
+    plan = LifePlan(allocation=allocation, dca_code=dca_code, emergency_target_months=flow.target_months(state),
+                    **({"withdrawal": withdrawal} if withdrawal else {}))
     start_state = engine.start_state(profile, plan_service.rules(), plan.withdrawal)
     # 檔案在開始時存一份快照：模擬期間的基本收支以快照為準，不受之後修改影響
     stored = plan.model_dump() | {"profile": profile.model_dump()}
     return LifePlan(**db.create_life_run(profile_id, stored, start_state.model_dump())["plan"])
+
+
+def target_of(plan: LifePlan) -> float:
+    """計畫的預備金目標月數；舊資料沒有鎖定時用規則檔的參考下界（決策 D-68）。"""
+    if plan.emergency_target_months is not None:
+        return plan.emergency_target_months
+    return plan_service.rules().emergency_months_min
 
 
 def profile_of(profile_id: str) -> PlanProfile:
@@ -283,6 +291,7 @@ def fact_sheet(profile_id: str, raw: bool) -> dict:
                       "investments": _ratio(market_value, assets), "other": _ratio(state.other_assets, assets)},
         "savings_rate": last.savings_rate if last else _ratio(ctx.income - living - min_payments, ctx.income),
         "emergency_months": last.emergency_months if last else engine.emergency_months(state.cash, outflow),
+        "emergency_target_months": None if plan is None else target_of(plan),
         "debt_service_ratio": _ratio(min_payments, ctx.income),
         "plan_allocation_share": None if plan is None else {
             k: _ratio(v, total_alloc) for k, v in plan.allocation.model_dump().items() if v},
