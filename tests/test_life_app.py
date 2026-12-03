@@ -98,6 +98,10 @@ def test_persona_plays_twelve_months_on_screen(persona: str) -> None:
     text = _page_text(app)
     assert "參考等第" in text and "2022 年 1 月至 12 月" in text
     assert "AI 評等" in text and "行為建議" in text
+    assert "投資行為紀錄" in text and "不亮燈" in text and "投資行為" not in [m.label[2:] for m in app.metric]
+    from ui.life_page import full_plan_markdown
+
+    assert "投資行為紀錄" in full_plan_markdown(pid)
 
 
 def test_start_page_requires_chosen_plan_and_shows_dca_choice() -> None:

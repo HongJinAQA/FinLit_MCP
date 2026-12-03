@@ -17,7 +17,7 @@ Light = Literal["green", "yellow", "red"]
 GRADES = ["A", "B", "C", "D"]
 INDICATOR_LABELS: dict[str, str] = {
     "liquidity": "流動性", "savings": "儲蓄紀律", "debt": "負債健康", "execution": "計畫執行",
-    "investing": "投資行為", "fraud": "詐騙辨識",
+    "fraud": "詐騙辨識",
 }
 
 
@@ -83,7 +83,7 @@ def _fewer_better(value: float, green_max: float, yellow_max: float) -> Light:
 
 
 def indicators(logs: list[MonthLog], start: LifeState, end: LifeState, rules: LifeRules) -> list[Indicator]:
-    """六項年終指標（規格第 9.1 節）。"""
+    """五項年終指標（規格第 9.1 節；投資行為只記錄、不亮燈，見 invest_records，決策 D-67）。"""
     lights = rules.lights
     events = [b for log in logs for b in log.behaviors]
     ids = {b.id for b in events}
@@ -115,18 +115,22 @@ def indicators(logs: list[MonthLog], start: LifeState, end: LifeState, rules: Li
                           light=_fewer_better(deviated, lights["execution"].green_max, lights["execution"].yellow_max),
                           detail={"months": [log.month for log in logs if log.deviated]})
 
-    invested = any(t.ok and t.side == "buy" for log in logs for t in log.trades)
-    kinds = sorted(i for i in ids if i in INVEST_BEHAVIORS)
-    investing = Indicator(key="investing", label=INDICATOR_LABELS["investing"], value=len(kinds),
-                          light=_fewer_better(len(kinds), lights["investing"].green_max, lights["investing"].yellow_max),
-                          detail={"kinds": kinds, "invested": invested, "note": "" if invested else "未投資"})
-
     if "fraud_victim" in ids:
         fraud = Indicator(key="fraud", label=INDICATOR_LABELS["fraud"], value="victim", light="red")
     else:
         fraud = Indicator(key="fraud", label=INDICATOR_LABELS["fraud"],
                           value="avoided" if "fraud_avoided" in ids else "none", light="green")
-    return [liquidity, savings, debt, execution, investing, fraud]
+    return [liquidity, savings, debt, execution, fraud]
+
+
+def invest_records(behaviors: list[BehaviorEvent]) -> list[dict]:
+    """投資行為紀錄（不亮燈、不影響等第，決策 D-67）：每種出現過的行為與月份，依 INVEST_BEHAVIORS 的順序。"""
+    records = []
+    for kind in INVEST_BEHAVIORS:
+        months = sorted({b.month for b in behaviors if b.id == kind})
+        if months:
+            records.append({"id": kind, "label": BEHAVIOR_LABELS[kind], "months": months})
+    return records
 
 
 def reference_grade(items: list[Indicator], rules: LifeRules) -> str:
@@ -204,7 +208,6 @@ def thresholds(rules: LifeRules) -> dict[str, str]:
         "savings": f"平均儲蓄率 ≥ {lights['savings'].green_from * 100:g}% 為綠燈，≥ {lights['savings'].yellow_from * 100:g}% 為黃燈",
         "debt": "高利負債還清為綠燈，比年初少為黃燈，沒有減少或動用循環為紅燈",
         "execution": f"偏離計畫 ≤ {lights['execution'].green_max:g} 個月為綠燈，≤ {lights['execution'].yellow_max:g} 個月為黃燈",
-        "investing": "沒有需要注意的投資行為為綠燈，1 種為黃燈，2 種以上為紅燈",
         "fraud": "識破詐騙為綠燈，受騙為紅燈",
         "months": f"模擬期間 {rules.months} 個月",
     }

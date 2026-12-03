@@ -244,7 +244,7 @@ cards:
 | savings | 儲蓄紀律 | 12 個月平均 savings_rate | ≥ 20%／≥ 10%／< 10% |
 | debt | 負債健康 | 年底高利負債餘額（含循環） | 0 為綠；比年初少為黃；沒有減少或曾出現 revolving 為紅 |
 | execution | 計畫執行 | 偏離計畫的月數 | ≤ 2／≤ 5／≥ 6 |
-| investing | 投資行為 | invest_unprepared、panic_sell、concentration 出現的種類數 | 0／1／≥ 2；完全沒有投資時為綠，detail 註明「未投資」 |
+| ~~investing~~ | ~~投資行為~~ | 已移除（決策 D-67）：invest_unprepared、panic_sell、concentration 照常記錄，年終只列出每種出現的月份（review.invest_records），不亮燈、不影響等第 | — |
 | fraud | 詐騙辨識 | 詐騙卡結果 | avoided 為綠；victim 為紅 |
 
 年初沒有高利負債且年底也沒有時，debt 為綠。

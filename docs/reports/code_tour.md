@@ -549,3 +549,10 @@ AI 只負責「聽」：它抽出的每個數字都要能在使用者自己的�
 **一次動用的資料流**：第 4 步輸入 → `validate_allocation` 檢查 → 存進 plan_scenarios → 比較表與規劃書重新計算 → 第 5 步要求說明風險 → `life.service.start` 帶進第 6 步。
 
 測試：tests/test_plan_withdrawal.py（flow 與第 6 步）、test_plan_calc.py（計算）、test_plan_servers.py 與 test_plan_grader.py（給 AI 的資料不含金額）。
+
+## 年終投資行為不亮燈（fix-investing-no-light，D-66、D-67）
+
+- **shared/life/review.py**：`indicators()` 只回傳五項指標；新增 `invest_records(behaviors)`，列出三種投資行為各自出現的月份。行為偵測（shared/life/behaviors.py）不變。
+- **ui/life_page.py**：`invest_lines()` 把紀錄寫成「行為：n 個月（第 …個月）」，年終畫面與下載的規劃書都會顯示，並註明不亮燈、不影響等第。
+- **system2/agents/life_reviewer.py**：備用評語移除投資行為的句子；流動性紅燈為「預備金不到 3 個月。」，黃燈為「預備金有 3 個月以上，但不到 6 個月。」。
+- **rules/life_rules_2026.yaml**：移除 investing 的燈號門檻；參考等第的門檻不變。
