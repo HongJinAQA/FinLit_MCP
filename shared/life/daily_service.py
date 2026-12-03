@@ -1,0 +1,333 @@
+"""每日人生的服務（docs/spec/architecture_daily.md 第 9 節）：開始、前進、選擇、調整、快轉、流水帳與年終。
+
+讀寫一律透過 shared/db.py；計算一律透過 shared/life/days.py。畫面與 MCP Server 只呼叫這裡與 shared/life/service.py。
+所有寫入都帶 expected_day（或 version），兩個分頁同時操作時後到的會收到 VersionConflict。
+"""
+
+from pydantic import BaseModel
+
+from shared import db
+from shared.db import VersionConflict
+from shared.life import cards, daily_env, days
+from shared.life import service as life
+from shared.life.daily_env import Budget, DailyEnv, Person
+from shared.life.days import ChoiceInput, DayAction, DayContext, DayLog, DayState
+from shared.life.models import LifePlan, LifeState, OrderInput, TradeResult
+from shared.plan import calc, flow
+from shared.plan import service as plan_service
+from shared.plan.models import PlanProfile
+
+__all__ = ["VersionConflict", "DailySetup", "start_daily", "today", "next_day", "choose", "act", "fast_forward",
+           "feed", "is_daily"]
+
+DAILY_MODE = "daily"
+TREND_DAYS = 30
+
+
+class DailySetup(BaseModel):
+    """self 模式在開始頁選的生活條件（練習角色用 people.yaml，不需要）。"""
+
+    city: str = "new_taipei"
+    commute: str = "mrt"
+    occupation: str = "office_overtime"
+    festival_bonus: int = 0
+
+
+class SetupPreview(BaseModel):
+    """開始頁的預覽：角色細節、預算拆分、預設三餐與每月花費。"""
+
+    person: Person
+    budget: Budget
+    habits: dict[str, str]
+    meals_month: int
+    other_day: int
+
+
+class MarketRow(BaseModel):
+    """今天的一檔標的（只用代稱）。"""
+
+    code: str
+    alias: str
+    kind_label: str
+    close: float
+    change: float
+    trend: list[float]
+    shares: int = 0
+    value: int = 0
+
+
+class TodayView(BaseModel):
+    """畫面資料：最新一天的帳面、紀錄與行情。"""
+
+    state: DayState
+    log: DayLog | None
+    version: int
+    days: int
+    finished: bool
+    cash: int
+    goal: int
+    market_value: int
+    debt_total: int
+    net_worth: int
+    emergency_months: float | None
+    market: list[MarketRow]
+    person: Person
+
+
+def _env() -> DailyEnv:
+    """生活環境。"""
+    return daily_env.load_env()
+
+
+def _settings():  # noqa: ANN202 — LifeSettings
+    """config.yaml 的 life 區塊。"""
+    from shared.config import load_config
+
+    return load_config().life
+
+
+def is_daily(profile_id: str) -> bool:
+    """這次模擬是不是每日人生（舊的每月模擬沒有 mode，D-76）。"""
+    run = db.get_life_run(profile_id)
+    return run is not None and run["plan"].get("mode") == DAILY_MODE
+
+
+def legacy_unfinished(profile_id: str) -> bool:
+    """是不是還沒完成的舊版每月模擬。"""
+    return life.started(profile_id) and not is_daily(profile_id) and not life.finished(profile_id)
+
+
+def person_from_setup(profile: PlanProfile, setup: DailySetup, env: DailyEnv) -> Person:
+    """self 模式的角色細節：職業類型、城市、通勤、三節獎金；用餐人數 = 1 + 0.5 × 扶養人數。"""
+    occupation = next((o for o in env.occupations if o.id == setup.occupation), env.occupations[0])
+    env.city(setup.city)
+    return Person(occupation=occupation.label, overtime=occupation.overtime, city=setup.city, commute=setup.commute,
+                  payday=env.schedule.default_payday, festival_bonus=setup.festival_bonus,
+                  eaters=daily_env.default_eaters(profile))
+
+
+def preview_setup(profile_id: str, setup: DailySetup | None = None) -> SetupPreview:
+    """開始頁：依檔案與選擇算出預算拆分與預設三餐。"""
+    env = _env()
+    profile = plan_service.require_profile(profile_id)
+    person = daily_env.person_for(profile) or person_from_setup(profile, setup or DailySetup(), env)
+    budget = daily_env.split_budget(profile, env, person)
+    habits = daily_env.calibrate_meals(env, person, budget.food)
+    return SetupPreview(person=person, budget=budget, habits=habits,
+                        meals_month=daily_env.meals_cost(env, habits, person) * 30, other_day=daily_env.daily_other(budget))
+
+
+def start_daily(profile_id: str, dca_code: str | None = None, setup: DailySetup | None = None) -> LifePlan:
+    """規劃書完成後開始每日人生：鎖定計畫 v1、角色細節與三餐習慣，寫入第 0 天；重複呼叫回傳既有的計畫。"""
+    existing = db.get_life_run(profile_id)
+    if existing is not None:
+        return LifePlan(**existing["plan"])
+    _, state = flow.load_state(profile_id)
+    if flow.LIFE_STEP - 1 not in state.completed:
+        raise life.LifeError(f"請先完成第 {flow.LIFE_STEP - 1} 步「{flow.STEP_TITLES[flow.LIFE_STEP - 1]}」")
+    allocation = flow.chosen_allocation(profile_id)
+    if allocation is None:
+        raise life.LifeError("請先在第 4 步選定一個方案")
+    if dca_code is not None and dca_code not in life.load_market().codes():
+        raise life.LifeError("定期定額的標的不存在")
+    profile = plan_service.require_profile(profile_id)
+    preview = preview_setup(profile_id, setup)
+    withdrawal = flow.chosen_withdrawal(profile_id)
+    plan = LifePlan(allocation=allocation, dca_code=dca_code, emergency_target_months=flow.target_months(state),
+                    **({"withdrawal": withdrawal} if withdrawal else {}))
+    stored = plan.model_dump() | {"profile": profile.model_dump(), "mode": DAILY_MODE,
+                                  "person": preview.person.model_dump(), "habits": preview.habits}
+    ctx = _context_for(profile_id, stored)
+    day0 = days.start(profile, ctx, preview.habits)
+    db.create_life_run(profile_id, stored, day0.life.model_dump())
+    db.insert_life_day(profile_id, 0, f"start-{profile_id}", day0.model_dump(), {})
+    return plan
+
+
+def _context_for(profile_id: str, stored: dict) -> DayContext:
+    """由 life_runs 的 plan_json 建立每日引擎的環境。"""
+    profile = PlanProfile(**stored["profile"])
+    env = _env()
+    person = Person(**stored["person"])
+    settings = _settings()
+    return DayContext(engine=life._context(profile), env=env, person=person,
+                      budget=daily_env.split_budget(profile, env, person), plan=LifePlan(**stored),
+                      profile_id=profile_id, deck=cards.load_deck(),
+                      salary=profile.incomes[0].monthly if profile.incomes else 0,
+                      event_rate=settings.daily_event_rate)
+
+
+def context(profile_id: str) -> DayContext:
+    """已開始的每日人生的引擎環境；還沒開始或不是每日人生時丟出 LifeError。"""
+    run = db.get_life_run(profile_id)
+    if run is None or run["plan"].get("mode") != DAILY_MODE:
+        raise life.LifeError("還沒開始每日人生")
+    return _context_for(profile_id, run["plan"])
+
+
+def _latest(profile_id: str) -> tuple[DayState, DayLog | None, int]:
+    """最新一天的（狀態, 紀錄, version）。"""
+    row = db.latest_life_day(profile_id)
+    if row is None:
+        raise life.LifeError("還沒開始每日人生")
+    return DayState(**row["state"]), (DayLog(**row["log"]) if row["log"] else None), row["version"]
+
+
+def _emergency(state: DayState, ctx: DayContext) -> float | None:
+    """目前的預備金月數。"""
+    outflow = days.monthly_outflow(state, ctx)
+    return calc.ratio(state.life.cash / outflow) if outflow > 0 else None
+
+
+def today(profile_id: str) -> TodayView:
+    """畫面資料：最新一天的帳面、紀錄、行情（今日收盤、漲跌與近 30 個交易日）。"""
+    ctx = context(profile_id)
+    state, log, version = _latest(profile_id)
+    day = max(state.day, 1)
+    rows = []
+    for code in ctx.market.codes():
+        close = ctx.market.close(code, day)
+        shares = state.life.shares(code)
+        rows.append(MarketRow(code=code, alias=ctx.market.alias(code), kind_label=ctx.market.kind_label(code),
+                              close=close, change=ctx.market.day_change(code, state.day) if state.day else 0.0,
+                              trend=ctx.market.recent_closes(code, day, TREND_DAYS), shares=shares,
+                              value=calc.money(shares * close)))
+    market_value = sum(r.value for r in rows)
+    lf = state.life
+    return TodayView(state=state, log=log, version=version, days=ctx.days, finished=life.finished(profile_id),
+                     cash=lf.cash, goal=lf.goal, market_value=market_value, debt_total=lf.debt_total,
+                     net_worth=lf.cash + lf.goal + lf.other_assets + market_value - lf.debt_total,
+                     emergency_months=_emergency(state, ctx), market=rows, person=ctx.person)
+
+
+def next_day(profile_id: str, expected_day: int, idem_key: str) -> DayLog | None:
+    """前進到第 expected_day + 1 天（冪等）；第 365 天之後改為完成年終（回傳 None）。"""
+    ctx = context(profile_id)
+    state, _, _ = _latest(profile_id)
+    if state.day != expected_day:
+        existing = db.list_life_days(profile_id, expected_day + 1, expected_day + 1)
+        if existing and existing[0]["idem_key"] == idem_key:
+            return DayLog(**existing[0]["log"])
+        raise VersionConflict(f"畫面已過時：目前是第 {state.day} 天")
+    if state.pending is not None:
+        raise life.LifeError("請先完成今天的選擇")
+    if state.day >= ctx.days:
+        finish(profile_id)
+        return None
+    try:
+        result = days.open_day(state, ctx)
+    except days.DayError as exc:
+        raise life.LifeError(str(exc)) from exc
+    month = None
+    if result.month_log is not None:
+        assert result.month_state is not None
+        month = (result.month_log.month, result.month_card, result.month_state.model_dump(),
+                 result.month_log.model_dump())
+    row, _ = db.insert_life_day(profile_id, result.state.day, idem_key, result.state.model_dump(),
+                                result.log.model_dump(), month)
+    return DayLog(**row["log"])
+
+
+def finish(profile_id: str) -> None:
+    """第 365 天之後：月結最後一個月、產生年終盤點並把模擬財務人生標為完成（重複呼叫沒有作用）。"""
+    if life.finished(profile_id):
+        return
+    ctx = context(profile_id)
+    state, log, version = _latest(profile_id)
+    if state.day < ctx.days or state.pending is not None:
+        raise life.LifeError("還沒過完全部的天數")
+    closed, month_log, card = days.close_month(state, ctx)
+    db.insert_life_month(profile_id, month_log.month, f"finish-{profile_id}", {"daily": True}, card,
+                         closed.life.model_dump(), month_log.model_dump())
+    assert log is not None
+    db.update_life_day(profile_id, state.day, version, closed.model_dump(), log.model_dump())
+    life._finish(profile_id)
+
+
+def _update(profile_id: str, day: int, version: int, state: DayState, log: DayLog) -> DayLog:
+    """寫回當天。"""
+    return DayLog(**db.update_life_day(profile_id, day, version, state.model_dump(), log.model_dump())["log"])
+
+
+def _current(profile_id: str, day: int, version: int) -> tuple[DayContext, DayState, DayLog]:
+    """取得當天並檢查天數與 version。"""
+    ctx = context(profile_id)
+    state, log, current = _latest(profile_id)
+    if state.day != day or current != version or log is None:
+        raise VersionConflict("畫面已過時，請重新整理")
+    return ctx, state, log
+
+
+def choose(profile_id: str, day: int, version: int, choice: ChoiceInput) -> DayLog:
+    """回答今天的選擇事件。"""
+    ctx, state, log = _current(profile_id, day, version)
+    try:
+        state, log = days.resolve_choice(state, log, choice, ctx)
+    except days.DayError as exc:
+        raise life.LifeError(str(exc)) from exc
+    return _update(profile_id, day, version, state, log)
+
+
+def act(profile_id: str, day: int, version: int, action: DayAction) -> DayLog:
+    """暫停時的調整（買賣、存錢與領錢、還款、分配、三餐）。"""
+    ctx, state, log = _current(profile_id, day, version)
+    if state.pending is not None:
+        raise life.LifeError("請先完成今天的選擇")
+    try:
+        state, log = days.apply_action(state, log, action, ctx)
+    except days.DayError as exc:
+        raise life.LifeError(str(exc)) from exc
+    return _update(profile_id, day, version, state, log)
+
+
+def fast_forward(profile_id: str, expected_day: int, idem_key: str, max_days: int | None = None) -> int:
+    """連續前進，直到出現選擇事件、過完全部天數或前進 max_days 天；回傳前進的天數。"""
+    limit = max_days if max_days is not None else _settings().fast_forward_max_days
+    ctx = context(profile_id)
+    moved = 0
+    day = expected_day
+    while moved < limit:
+        log = next_day(profile_id, day, f"{idem_key}:{moved}")
+        if log is None:
+            break
+        moved += 1
+        day += 1
+        state, _, _ = _latest(profile_id)
+        if state.pending is not None or state.day >= ctx.days:
+            break
+    return moved
+
+
+def feed(profile_id: str, n: int | None = None) -> list[DayLog]:
+    """最近 n 天的紀錄（新的在前）。"""
+    count = n if n is not None else _settings().feed_days
+    state, _, _ = _latest(profile_id)
+    rows = db.list_life_days(profile_id, max(1, state.day - count + 1), state.day)
+    return [DayLog(**r["log"]) for r in reversed(rows) if r["log"]]
+
+
+def quote(profile_id: str, order: OrderInput) -> TradeResult:
+    """下單試算（今天的收盤價，不改變帳面）。"""
+    ctx = context(profile_id)
+    state, _, _ = _latest(profile_id)
+    return days.quote_day(order.code, order.side, order.shares, max(state.day, 1), ctx)
+
+
+def current_life(profile_id: str) -> LifeState | None:
+    """每日人生目前的帳面；不是每日人生時為 None。"""
+    row = db.latest_life_day(profile_id)
+    return None if row is None else LifeState(**row["state"]["life"])
+
+
+def year_summary(profile_id: str) -> dict:
+    """年終的「這一年」回顧：三餐、發票、選擇與最常見的事件。"""
+    ctx = context(profile_id)
+    state, _, _ = _latest(profile_id)
+    s = state.stats
+    titles = ({e.id: e.title for e in ctx.env.random_events + ctx.env.fixed_events} | {"goods": "日用品補貨"}
+              | {c.id: c.title for c in ctx.deck.cards})
+    top = sorted(s.events.items(), key=lambda kv: (-kv[1], kv[0]))[:3]
+    return {"meals_cost": s.meals_cost, "meals_out": s.meals_out, "meals_total": 3 * state.day,
+            "invoices": s.invoices, "invoice_wins": s.invoice_wins, "invoice_prizes": s.invoice_prizes,
+            "choices": s.choices, "free_choices": s.free_choices,
+            "top_events": [{"title": titles.get(k, k), "count": v} for k, v in top]}

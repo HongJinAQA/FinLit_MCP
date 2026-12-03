@@ -137,7 +137,10 @@ def _months(profile_id: str) -> list[dict]:
 
 
 def current_state(profile_id: str) -> LifeState:
-    """目前的帳面（最近一次月結；還沒月結時為起始帳面）。"""
+    """目前的帳面：每日人生為最新一天；每月模擬為最近一次月結，還沒月結時為起始帳面。"""
+    day = db.latest_life_day(profile_id)
+    if day is not None:
+        return LifeState(**day["state"]["life"])
     months = _months(profile_id)
     return LifeState(**(months[-1]["state"] if months else _run(profile_id)["start"]))
 
