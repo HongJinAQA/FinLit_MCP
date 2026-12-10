@@ -16,14 +16,16 @@ from shared.life import daily_service as daily
 from shared.life import review as life_review
 from shared.life import service as life
 from shared.life.behaviors import BEHAVIOR_LABELS
-from shared.life.days import FREE_OPTION, MEAL_SLOTS, ChoiceInput, DayAction, DayLog
+from shared.life.days import FREE_OPTION, MEAL_SLOTS, PAY_FROM_LABELS, ChoiceInput, DayAction, DayLog
 from shared.life.models import OrderInput
+from shared.numbers import group_digits
 from shared.plan import flow
 from shared.plan.models import ALLOCATION_LABELS, WITHDRAW_USE_LABELS, Allocation, PlanProfile
+from ui.widgets import money_input
 
 LIGHT_ICON = {"green": "🟢", "yellow": "🟡", "red": "🔴"}
 SIDE_LABELS = {"buy": "買進", "sell": "賣出"}
-ORDER_MODES = {"amount": "依金額", "shares": "依股數"}   # D-86：預設依金額
+ORDER_MODES = {"amount": "依金額", "shares": "依股數"}   # D-97：預設依金額
 NO_DCA = "不設定（投資金額留在現金）"
 FREE_KINDS = {"expense": "支出", "income": "收入", "none": "不影響金錢"}
 LINE_ICON = {"meal": "🍱", "bill": "🧾", "income": "💰", "event": "📌", "invest": "📈", "debt": "💳", "market": "📊",
@@ -66,21 +68,27 @@ def render(pid: str, profile: PlanProfile, state: flow.StepState) -> None:
 # ---------------------------------------------------------------- 開始
 
 
-def _setup(profile: PlanProfile) -> daily.DailySetup | None:
-    """self 模式選生活條件；練習角色回傳 None（用角色細節）。"""
-    if profile.mode == "persona":
-        return None
+def _setup(profile: PlanProfile) -> daily.DailySetup:
+    """生活條件（第 16.6 節）：self 模式選城市、通勤、工作型態與三節獎金；練習角色預設為角色的值，可以調整。"""
     env = daily_env.load_env()
-    st.markdown("**你的生活條件**（決定物價、通勤與會遇到的事件）")
+    persona = daily_env.person_for(profile)
+    cities = [c.id for c in env.cities]
+    commutes = [c.id for c in env.commutes]
+    st.markdown("**你的生活條件**（決定物價、通勤與會遇到的事件；可以自己調整）")
     c1, c2, c3 = st.columns(3)
-    city = c1.selectbox("住在哪裡", [c.id for c in env.cities], index=1, key="life_city",
-                        format_func=lambda i: env.city(i).label)
-    commute = c2.selectbox("通勤方式", [c.id for c in env.commutes], index=1, key="life_commute",
-                           format_func=lambda i: env.label_of(env.commutes, i))
-    occupation = c3.selectbox("工作型態", [o.id for o in env.occupations], key="life_occupation",
-                              format_func=lambda i: env.label_of(env.occupations, i))
-    bonus = int(st.number_input("端午、中秋的三節獎金（每次，沒有就填 0）", 0, 1_000_000, 0, step=500,
-                                key="life_festival_bonus"))
+    city = c1.selectbox("住在哪裡", cities, index=cities.index(persona.city) if persona and persona.city in cities else 1,
+                        key="life_city", format_func=lambda i: env.city(i).label)
+    commute = c2.selectbox("通勤方式", commutes,
+                           index=commutes.index(persona.commute) if persona and persona.commute in commutes else 1,
+                           key="life_commute", format_func=lambda i: env.label_of(env.commutes, i))
+    occupation = None
+    if persona:
+        c3.text_input("工作", value=persona.occupation, disabled=True, key="life_occupation_persona")
+    else:
+        occupation = c3.selectbox("工作型態", [o.id for o in env.occupations], key="life_occupation",
+                                  format_func=lambda i: env.label_of(env.occupations, i))
+    bonus = money_input("端午、中秋的三節獎金（每次，沒有就填 0）", persona.festival_bonus if persona else 0,
+                        "life_festival_bonus", max_value=1_000_000)
     return daily.DailySetup(city=city, commute=commute, occupation=occupation, festival_bonus=bonus)
 
 
@@ -152,7 +160,7 @@ def _speed() -> float:
 
 
 def _skip_quiet() -> bool:
-    """自動前進時是否一次帶過平淡的日子（D-83）。"""
+    """自動前進時是否一次帶過平淡的日子（D-94）。"""
     return st.session_state.setdefault("life_skip_quiet", daily._settings().skip_quiet_days)
 
 
@@ -217,7 +225,8 @@ def _status(view: daily.TodayView) -> None:
         st.markdown(f"### {log.date_label}{tag}")
     cols = st.columns(5)
     cols[0].metric("現金", money(view.cash))
-    cols[1].metric("目標儲蓄", money(view.goal))
+    cols[1].metric("目標儲蓄", money(view.goal),
+                   help=f"付款帳戶：{PAY_FROM_LABELS[state.pay_from]}（在「暫停並調整」的「付款帳戶」分頁修改）")
     cols[2].metric("投資市值", money(view.market_value))
     cols[3].metric("負債合計", money(view.debt_total))
     cols[4].metric("預備金", months_text(view.emergency_months))
@@ -294,11 +303,18 @@ def _choice(pid: str, view: daily.TodayView) -> None:
             c1, c2 = st.columns(2)
             kind = c1.radio("這個做法", list(FREE_KINDS), format_func=FREE_KINDS.get, horizontal=True,
                             key=f"life_free_kind_{day}")
-            amount = int(c2.number_input("金額（元）", 0, 10_000_000, 0, step=100, key=f"life_free_amount_{day}",
-                                         disabled=kind == "none"))
+            with c2:
+                amount = money_input("金額", 0, f"life_free_amount_{day}", max_value=10_000_000,
+                                     disabled=kind == "none")
             choice = ChoiceInput(option_id=FREE_OPTION, free_text=text, free_kind=kind, free_amount=amount)
         elif option is not None:
             choice = ChoiceInput(option_id=option)
+        if choice is not None:
+            pays = list(PAY_FROM_LABELS)
+            pay = st.radio("這次的支出從哪個帳戶付", pays, index=pays.index(view.state.pay_from), horizontal=True,
+                           format_func=PAY_FROM_LABELS.get, key=f"life_pay_choice_{day}",
+                           help=f"目前現金 {money(view.cash)}、目標儲蓄 {money(view.goal)}；目標儲蓄不夠的部分從現金付。")
+            choice = choice.model_copy(update={"pay_from": pay})
         c1, c2 = st.columns(2)
         if c1.button("確定", key=f"life_choose_{day}", type="primary", disabled=choice is None):
             try:
@@ -381,7 +397,8 @@ def _market(pid: str, view: daily.TodayView) -> None:
     st.caption(f"{alias}（{rows[alias].kind_label}）最近 {daily._settings().chart_days} 個交易日的收盤，"
                "含模擬開始前約半年的行情。")
     table = pd.DataFrame([{"標的": r.alias, "類型": r.kind_label, "收盤": r.close, "今日漲跌": f"{r.change * 100:+.2f}%",
-                           "近 30 個交易日": r.trend, "持股（股）": r.shares, "市值": r.value} for r in view.market])
+                           "近 30 個交易日": r.trend, "持股（股）": f"{r.shares:,}", "市值": money(r.value)}
+                          for r in view.market])
     st.dataframe(table, hide_index=True, width="stretch",
                  column_config={"近 30 個交易日": st.column_config.LineChartColumn("近 30 個交易日")})
 
@@ -402,15 +419,15 @@ def _act(pid: str, view: daily.TodayView, action: DayAction) -> None:
 def _adjust(pid: str, view: daily.TodayView) -> None:
     """暫停時的調整：買賣、存錢與領錢、額外還款、之後每月的分配、三餐。"""
     st.markdown("#### 🛠️ 調整資產")
-    names = [TRADE_TAB, "存錢與領錢", "額外還款", "每月分配", "三餐"]
-    trade, save, repay, alloc, meals = st.tabs(names, default=st.session_state.get("life_tab") or TRADE_TAB)
+    names = [TRADE_TAB, "存錢與領錢", "額外還款", "每月分配", "三餐", "付款帳戶"]
+    trade, save, repay, alloc, meals, pay = st.tabs(names, default=st.session_state.get("life_tab") or TRADE_TAB)
     day = view.state.day
     with trade:
         _trade_tab(pid, view)
     with save:
         kind = st.radio("要做什麼", ["save", "withdraw"], horizontal=True, key=f"life_save_kind_{day}",
                         format_func={"save": "從現金多存到目標儲蓄", "withdraw": "從目標儲蓄領出來"}.get)
-        amount = int(st.number_input("金額", 0, 10_000_000, 0, step=1000, key=f"life_save_amount_{day}"))
+        amount = money_input("金額", 0, f"life_save_amount_{day}", max_value=10_000_000)
         if st.button("送出", key=f"life_save_go_{day}", disabled=amount <= 0):
             _act(pid, view, DayAction(kind=kind, amount=amount))
     with repay:
@@ -421,7 +438,7 @@ def _adjust(pid: str, view: daily.TodayView) -> None:
             name = st.selectbox("還哪一筆", [d.name for d in debts], key=f"life_repay_name_{day}",
                                 format_func=lambda n: next(f"{d.name}（餘額 {d.balance:,} 元，年利率 "
                                                            f"{d.annual_rate * 100:g}%）" for d in debts if d.name == n))
-            amount = int(st.number_input("金額", 0, 10_000_000, 0, step=1000, key=f"life_repay_amount_{day}"))
+            amount = money_input("金額", 0, f"life_repay_amount_{day}", max_value=10_000_000)
             if st.button("送出", key=f"life_repay_go_{day}", disabled=amount <= 0):
                 _act(pid, view, DayAction(kind="repay", debt_name=name, amount=amount))
     with alloc:
@@ -430,8 +447,9 @@ def _adjust(pid: str, view: daily.TodayView) -> None:
         values = {}
         cols = st.columns(5)
         for col, key in zip(cols, ALLOCATION_LABELS):
-            values[key] = int(col.number_input(ALLOCATION_LABELS[key], 0, 10_000_000, int(getattr(current, key)),
-                                               step=500, key=f"life_alloc_{key}_{day}"))
+            with col:
+                values[key] = money_input(ALLOCATION_LABELS[key], int(getattr(current, key)), f"life_alloc_{key}_{day}",
+                                          max_value=10_000_000)
         if st.button("儲存分配", key=f"life_alloc_go_{day}", disabled=Allocation(**values) == current):
             _act(pid, view, DayAction(kind="set_allocation", allocation=Allocation(**values)))
     with meals:
@@ -448,6 +466,16 @@ def _adjust(pid: str, view: daily.TodayView) -> None:
         keep = st.checkbox("之後都這樣吃", key=f"life_meal_keep_{day}")
         if st.button("改今天的三餐", key=f"life_meal_go_{day}", disabled=picks == today_meals and not keep):
             _act(pid, view, DayAction(kind="set_meals", meals=picks, keep_meals=keep))
+    with pay:
+        pays = list(PAY_FROM_LABELS)
+        current_pay = view.state.pay_from
+        picked = st.radio("之後的支出從哪個帳戶付", pays, index=pays.index(current_pay), format_func=PAY_FROM_LABELS.get,
+                          key=f"life_pay_from_{day}")
+        st.caption(f"目前現金 {money(view.cash)}、目標儲蓄 {money(view.goal)}。選目標儲蓄時，不夠的部分從現金付。"
+                   "三餐、日用品、帳單與事件的支出都適用；保費、轉入目標儲蓄、負債繳款與買股票不受影響。"
+                   "遇到選擇事件時，也可以只改那一次。")
+        if st.button("儲存付款帳戶", key=f"life_pay_go_{day}", disabled=picked == current_pay):
+            _act(pid, view, DayAction(kind="set_pay_from", pay_from=picked))
 
 
 def _trade_tab(pid: str, view: daily.TodayView) -> None:
@@ -547,11 +575,11 @@ def year_end_page(pid: str) -> None:
     ai = _ai_review(pid)
     if ai:
         tag = "（AI 暫時無法使用，以下為系統依燈號產生的評語）" if ai.get("source") == "template" else ""
-        st.markdown(f"**AI 評等：{ai['grade']}**{tag}　{ai['reason']}")
+        st.markdown(group_digits(f"**AI 評等：{ai['grade']}**{tag}　{ai['reason']}"))
         c1, c2 = st.columns(2)
-        c1.markdown("**做得好的地方**  \n" + "  \n".join(f"- {s['text']}" for s in ai["strengths"]))
-        c2.markdown("**行為建議**  \n" + "  \n".join(f"- {s['text']}" for s in ai["suggestions"]))
-        st.markdown(f"**下一輪可以試試**：{ai['next_round']}")
+        c1.markdown(group_digits("**做得好的地方**  \n" + "  \n".join(f"- {s['text']}" for s in ai["strengths"])))
+        c2.markdown(group_digits("**行為建議**  \n" + "  \n".join(f"- {s['text']}" for s in ai["suggestions"])))
+        st.markdown(group_digits(f"**下一輪可以試試**：{ai['next_round']}"))
         if st.button("重新評等", key="life_rerun_review"):
             _ai_review(pid, rerun=True)
             st.rerun()
@@ -568,7 +596,8 @@ def year_end_page(pid: str) -> None:
         {"項目": "投資市值", "年初": s.market_value, "年底": e.market_value},
         {"項目": "負債合計", "年初": s.debt_total, "年底": e.debt_total},
         {"項目": "淨資產", "年初": s.net_worth, "年底": e.net_worth}])
-    st.dataframe(sheet, hide_index=True, use_container_width=True)
+    st.dataframe(sheet, hide_index=True, use_container_width=True,
+                 column_config={c: st.column_config.NumberColumn(c, format="localized") for c in ("年初", "年底")})
     st.markdown(f"**揭曉**：這 12 個月的行情是 **{review.period_label}**")
     st.dataframe(pd.DataFrame([{"代稱": r.alias, "實際標的": f"{r.code} {r.name}", "類型": r.kind_label,
                                 "期間漲跌（不含股利）": f"{r.period_change * 100:+.1f}%"} for r in review.reveal]),

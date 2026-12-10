@@ -55,7 +55,7 @@ def test_live_plan_reply_numbers_are_checked() -> None:
 
 
 def test_live_grade_reason() -> None:
-    """真實模型：評分員 v2 回傳合法的分數（或 None，畫面改用規則評分）。"""
+    """真實模型：評分員 v3 回傳合法的分數（或 None，畫面改用規則評分）。"""
     pid = xiaochen_at(5)
     grade = plan_answer.plan_grade_reason(pid, REASON)
     print("\n--- grade ---\n", grade)
@@ -113,7 +113,7 @@ def _complete_like_user(pid: str) -> None:
 
 
 def test_live_steps_two_to_five() -> None:
-    """真實模型走完第 2–5 步：對話蒐集 → 確認寫入 → AI 報告 → 確認 → 兩個方案 → 評分員 v2。
+    """真實模型走完第 2–5 步：對話蒐集 → 確認寫入 → AI 報告 → 確認 → 兩個方案 → 評分員 v3。
 
     每一步都沒有錯誤；抽出的數字都是使用者說過的（程式驗證）；報告沒有建議用語（或降級成範本）。
     """
@@ -153,8 +153,26 @@ def test_live_steps_two_to_five() -> None:
     print("\n--- coach step 4 ---\n", coach.text, coach.audit, coach.checked, coach.numbers, coach.fallback)
     assert coach.error is None and coach.checked == coach.numbers
     months = calc.summarize(service.require_profile(pid), service.rules()).data["emergency_months"]
-    fields = {**REASON, "number": f"預備金只能撐 {months:.1f} 個月"}
+    fields = {**REASON, "scenario_why": f"預備金只能撐 {months:.1f} 個月，所以先處理卡債和預備金"}
     grade = plan_answer.plan_grade_reason(pid, fields)
     print("\n--- grade ---\n", fields, grade)
     state = flow.submit_reason(pid, fields, grade)
     assert 5 in state.completed and state.reason_struct["number_verified"] is True
+
+
+def test_live_alt_scenario_and_tradeoff_draft() -> None:
+    """真實模型（第 16.3、16.4 節）：AI 依資產與負債提出第二個方案、草擬取捨；都要通過程式檢查（不通過時退回程式的版本）。"""
+    pid = xiaochen_at(4)
+    flow.save_scenario(pid, flow.USER_SLOT, Allocation(debt_extra=4000, emergency=2400, goal=1600), "我的方案")
+    alt = plan_answer.plan_alt_scenario(pid)
+    items = flow.scenarios(pid)
+    print("\n--- alt ---\n", alt, "\n", items[1]["name"], items[1]["allocation"])
+    assert alt is not None and "error" not in alt and alt["by"] in ("llm", "rule")
+    surplus = service.summary(service.require_profile(pid)).data["surplus"]
+    assert items[1]["allocation"].total() == surplus and not items[1]["errors"]
+    assert not lexicon.find_advice(alt["note"])
+    flow.choose_scenario(pid, items[0]["id"])
+    draft = plan_answer.plan_tradeoff_draft(pid)
+    print("\n--- tradeoff ---\n", draft)
+    assert draft is not None and draft["by"] in ("llm", "rule") and draft["text"]
+    assert flow.check_tradeoff(draft["text"], flow.tradeoff_input(pid)) == []

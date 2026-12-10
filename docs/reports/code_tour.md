@@ -606,7 +606,35 @@ AI 只負責「聽」：它抽出的每個數字都要能在使用者自己的�
 
 選項效果的流程：`resolve_choice()` 扣一次性支出 → 加班費、每月支出、發票 → `_option_extras()`：收入、轉入目標儲蓄、買進代稱的標的（`market.code_of()`）、機率結果（`_rand(ctx, day, "chance:事件:選項")`，重玩相同）。
 
-## 每日人生試玩修正：時間節奏、事件、依金額下單（D-83 至 D-86，分支 fix-life-playtest）
+
+## Y5：第二輪試玩回饋（D-83 至 D-93）
+
+規格：docs/spec/architecture_daily.md 第 16 節（含理財規劃練習室第 3–5 步）。
+
+| 檔案 | 做什麼 |
+| --- | --- |
+| shared/plan/calc.py | `formula_result()`：計算式的結果（元、百分比、月數）；`allocation_for_ranking()`（`default_allocation()` 改用它）；`allocation_shares()`／`allocation_from_shares()`：比例與金額互換（100 元為單位）；`alt_allocation()`：程式配的第二個方案；`shares_note()` |
+| shared/numbers.py | `group_digits()`：AI 文字顯示前補千分位（小數、已有逗號、年份不改） |
+| ui/widgets.py（新） | `money_input()`：千分位的金額輸入框（`st.text_input`，`on_change` 重新排版）；`parse_money()` |
+| shared/plan/flow.py | `USER_SLOT`／`ALT_SLOT`；`StepState.alt_scenario`、`tradeoff_draft`；`alt_input()`、`unmet_needs()`、`check_alt()`、`save_alt_scenario()`、`alt_needed()`、`alt_reruns_left()`；理由三欄（`REASON_FIELDS`），`verify_number` 比對「為什麼」；`tradeoff_input()`、`_comparisons()`（正數差距＋方向文字）、`template_tradeoff()`、`check_tradeoff()`、`save_tradeoff_draft()`、`current_tradeoff_draft()` |
+| system2/agents/alt_planner.py（新） | 方案設計員：呼叫 LLM、解析 JSON |
+| system2/agents/tradeoff_writer.py（新） | 取捨草擬員：呼叫 LLM、解析 JSON |
+| system2/prompts/plan_alt_v1.md、plan_tradeoff_v1.md、plan_grader_v3.md（新） | 照規格第 16.7 節原文 |
+| system2/plan_answer.py | `plan_alt_scenario()`、`plan_tradeoff_draft()`（經斷路器，不丟例外）；評分員改比對「為什麼」 |
+| shared/entry.py | `plan_alt_scenario()`、`plan_tradeoff_draft()` |
+| system2/plan_prepare.py | 教練第 4、5 步的步驟說明 |
+| ui/plan_page.py | 第 2 步金額欄千分位；第 3 步計算式寫出結果、AI 文字補千分位；第 4 步只有「你的方案」編輯區＋「AI 的方案」區（`_user_editor()`、`_alt_section()`），移除動用存款；第 5 步三欄、「其他」才出現說明、取捨由 AI 草擬（`load_tradeoff_draft()`） |
+| shared/life/days.py | `PayFrom`、`PAY_FROM_LABELS`；`DayState.pay_from`；`_spend()` 依付款帳戶扣款；`ChoiceInput.pay_from`（只影響這一次）；`DayAction` 新增 `set_pay_from` |
+| shared/life/daily_service.py | `DailySetup` 欄位可為 None；`adjust_person()`：練習角色套上調整的城市、通勤與三節獎金 |
+| ui/life_page.py | 生活條件選單練習角色也顯示；「付款帳戶」分頁與選擇事件的付款帳戶；金額輸入千分位；年終 AI 文字與資產負債表千分位 |
+| config.yaml / shared/config.py | `plan.grader_prompt_file` 改 v3；`alt_prompt_file`、`tradeoff_prompt_file`、`alt_max_reruns: 3` |
+
+AI 的方案的流程：第 4 步按「存好我的方案」→ `flow.save_scenario(槽 1)` → 重新整理時 `_alt_section()` 發現 `flow.alt_needed()` → `entry.plan_alt_scenario()` → `system2.plan_answer.plan_alt_scenario()`：`flow.alt_input()`（不含金額）→ `alt_planner.propose()` → `flow.save_alt_scenario()`：`check_alt()` 通過就把比例換算成金額存進槽 2，否則 `calc.alt_allocation()` 程式配一個。
+
+取捨草稿的流程：進入第 5 步 → `load_tradeoff_draft()` → `entry.plan_tradeoff_draft()` → `flow.tradeoff_input()`（兩個方案的比較，差距由程式算好）→ `tradeoff_writer.draft()` → `flow.save_tradeoff_draft()`：`check_tradeoff()` 不通過就用 `template_tradeoff()`。送出時記下取捨是否和草稿相同（`research.reason.tradeoff_from_ai`）。
+
+付款帳戶的流程：「付款帳戶」分頁 → `DayAction(kind="set_pay_from")` → `DayState.pay_from`；之後每筆 `_spend()` 先從目標儲蓄付、不夠的從現金付，`acc.goal_in` 同步減少。選擇事件的 `ChoiceInput.pay_from` 在 `resolve_choice()` 裡暫時取代預設、結束時還原。
+## 每日人生試玩修正：時間節奏、事件、依金額下單（D-94 至 D-97，分支 fix-life-playtest）
 
 | 檔案 | 做什麼 |
 | --- | --- |

@@ -156,19 +156,69 @@ def test_free_text_choice_and_pause_adjust() -> None:
     radio.set_value("其他（自己寫）").run()
     day = int(radio.key.rsplit("_", 1)[1])
     app.text_input(key=f"life_free_text_{day}").input("找朋友一起分攤").run()
-    app.number_input(key=f"life_free_amount_{day}").set_value(150).run()
+    app.text_input(key=f"life_free_amount_{day}").set_value("150").run()
     _button(app, "確定").click().run()
     assert not app.exception
     log = daily.today(pid).log
     assert log.event.option_id == "free" and log.event.free_text == "找朋友一起分攤" and log.event.cash == -150
     _button(app, "⏸ 暫停並調整").click().run()
     assert any(t.label == "存錢與領錢" for t in app.tabs)
-    app.number_input(key=f"life_save_amount_{day}").set_value(1000).run()
+    app.text_input(key=f"life_save_amount_{day}").set_value("1,000").run()
     save_buttons = [b for b in app.button if b.key == f"life_save_go_{day}"]
     goal = daily.today(pid).goal
     save_buttons[0].click().run()
     assert not app.exception and daily.today(pid).goal == goal + 1000
     assert "▶ 自動前進" in [b.label for b in app.button]
+
+
+def test_persona_can_adjust_living_conditions() -> None:
+    """練習角色也有生活條件的選單（預設為角色的值，第 16.6 節）；改城市後角色介紹不顯示，開始後套用。"""
+    pid = ready_for_life()
+    flow.go_to(pid, LIFE_STEP)
+    app = _app(pid)
+    assert app.selectbox(key="life_city").value == "new_taipei"
+    assert app.selectbox(key="life_commute").value == "scooter"
+    assert app.text_input(key="life_festival_bonus").value == "2,000"
+    assert "你的角色" in _page_text(app)
+    app.selectbox(key="life_city").set_value("taipei").run()
+    app.text_input(key="life_festival_bonus").set_value("5,000").run()
+    assert not app.exception and "你的角色" not in _page_text(app) and "台北市" in _page_text(app)
+    _button(app, "開始模擬").click().run()
+    person = daily.today(pid).person
+    assert person.city == "taipei" and person.festival_bonus == 5000 and person.occupation.startswith("行政助理")
+
+
+def test_pay_from_goal_for_choice_and_default() -> None:
+    """付款帳戶（第 16.5 節）：選擇事件可以指定這一次從目標儲蓄付；「付款帳戶」分頁改預設帳戶。"""
+    pid = ready_for_life()
+    flow.go_to(pid, LIFE_STEP)
+    app = _app(pid)
+    _button(app, "開始模擬").click().run()
+    _button(app, "⏩ 快轉到下一個事件").click().run()
+    _choose_first(app)                     # 有待選擇的事件時不顯示調整，先選完（事件依 profile_id 隨機出現）
+    _button(app, "⏸ 暫停並調整").click().run()
+    day = daily.today(pid).state.day
+    app.text_input(key=f"life_save_amount_{day}").set_value("5,000").run()
+    next(b for b in app.button if b.key == f"life_save_go_{day}").click().run()
+    assert any(t.label == "付款帳戶" for t in app.tabs)
+    app.radio(key=f"life_pay_from_{day}").set_value("goal").run()
+    next(b for b in app.button if b.key == f"life_pay_go_{day}").click().run()
+    assert not app.exception and daily.today(pid).state.pay_from == "goal"
+    app.radio(key=f"life_pay_from_{day}").set_value("cash").run()
+    next(b for b in app.button if b.key == f"life_pay_go_{day}").click().run()
+    assert daily.today(pid).state.pay_from == "cash"
+    _button(app, "⏩ 快轉到下一個事件").click().run()
+    radio = next(r for r in app.radio if r.key and r.key.startswith("life_choice_"))
+    radio.set_value("其他（自己寫）").run()
+    day = int(radio.key.rsplit("_", 1)[1])
+    app.text_input(key=f"life_free_text_{day}").input("買個小禮物").run()
+    app.text_input(key=f"life_free_amount_{day}").set_value("300").run()
+    app.radio(key=f"life_pay_choice_{day}").set_value("goal").run()
+    goal = daily.today(pid).goal
+    _button(app, "確定").click().run()
+    view = daily.today(pid)
+    assert not app.exception and view.goal == goal - 300 and view.log.event.cash == 0
+    assert view.state.pay_from == "cash"
 
 
 def test_legacy_monthly_run_asks_to_restart() -> None:
@@ -189,7 +239,7 @@ def _charts(app: AppTest) -> int:
 
 def test_trade_button_reserve_and_fill(monkeypatch: pytest.MonkeyPatch) -> None:
     """「📈 下單買賣」暫停並打開買賣：休市日送出預約單（可以取消），下一個交易日以收盤價成交；
-    交易日直接成交；預設每 2 秒一步並跳過平淡的日子（D-83）；依金額或股數下單（D-86）；捲簾與走勢圖出現（Y4）。"""
+    交易日直接成交；預設每 2 秒一步並跳過平淡的日子（D-94）；依金額或股數下單（D-97）；捲簾與走勢圖出現（Y4）。"""
     from shared.life.models import OrderInput
 
     pid = ready_for_life("plan_amei")

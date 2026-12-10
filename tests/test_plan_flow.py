@@ -158,20 +158,19 @@ def test_default_allocation_follows_ranking() -> None:
 
 
 def test_structured_reason_validation_and_rule_grade() -> None:
-    """第 5 步：四欄都要填、數字欄要有數字；引用的數字不在報告中時 numbers 為 0。"""
+    """第 5 步：三欄都要填（Y5 刪掉「引用的數字」）；「為什麼」裡的數字不在報告中時 numbers 為 0。"""
     pid = service.create_profile("persona", "plan_xiaochen").profile_id
     _through_step(pid, 4)
     with pytest.raises(flow.StepError, match="取捨"):
         flow.submit_reason(pid, {**REASON, "tradeoff": ""})
-    with pytest.raises(flow.StepError, match="要有一個數字"):
-        flow.submit_reason(pid, {**REASON, "number": "預備金不太夠"})
-    state = flow.submit_reason(pid, {**REASON, "number": "預備金只能撐 9.9 個月", "tradeoff": "沒有"})
-    assert state.reason_struct["number_verified"] is False
+    state = flow.submit_reason(pid, {**REASON, "scenario_why": "預備金只能撐 9.9 個月，所以先補", "tradeoff": "沒有"})
+    assert state.reason_struct["number_verified"] is False and "number" not in state.reason_struct
     assert state.reason_grade["numbers"] == 0 and state.reason_grade["tradeoff"] == 0
     assert "報告" in state.reason_grade["feedback"]
-    state = flow.submit_reason(pid, {**REASON, "number": "負債比 680%"}, grade={"goal": 1, "numbers": 2, "tradeoff": 2,
-                                                                              "feedback": "很好", "by": "llm"})
+    state = flow.submit_reason(pid, {**REASON, "scenario_why": "負債比 680%，先還債"},
+                               grade={"goal": 1, "numbers": 2, "tradeoff": 2, "feedback": "很好", "by": "llm"})
     assert state.reason_struct["number_verified"] is True and state.reason_grade["by"] == "llm"
+    assert state.research["reason"]["tradeoff_from_ai"] is False
 
 
 def test_legacy_state_is_migrated() -> None:

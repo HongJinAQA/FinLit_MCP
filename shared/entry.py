@@ -97,6 +97,20 @@ def plan_grade_reason(profile_id: str, fields: dict) -> dict | None:
     return s2_grade(profile_id, fields)
 
 
+def plan_alt_scenario(profile_id: str) -> dict | None:
+    """第 4 步：AI 依資產與負債提出第二個方案（只有 System 2；AI 無法使用時由程式配）。"""
+    from system2.plan_answer import plan_alt_scenario as s2_alt
+
+    return s2_alt(profile_id)
+
+
+def plan_tradeoff_draft(profile_id: str) -> dict | None:
+    """第 5 步：AI 草擬「接受的取捨」（只有 System 2；AI 無法使用時由程式草擬）。"""
+    from system2.plan_answer import plan_tradeoff_draft as s2_tradeoff
+
+    return s2_tradeoff(profile_id)
+
+
 def life_review(profile_id: str, rerun: bool = False) -> dict | None:
     """模擬財務人生的年終 AI 評等（只有 System 2）；已有結果時直接回傳，rerun 為 True 時重新評等。"""
     from system2.plan_answer import life_review as s2_life_review

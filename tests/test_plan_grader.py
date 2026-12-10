@@ -36,8 +36,8 @@ def _grade(goal: int = 2, numbers: int = 2, tradeoff: int = 1, feedback: str = "
                       ensure_ascii=False)
 
 
-def test_grader_v2_parses_and_sends_structured_reason() -> None:
-    """v2 評分表：goal、numbers、tradeoff；輸入有四欄理由、選定方案與數字比對結果，沒有金額。"""
+def test_grader_v3_parses_and_sends_structured_reason() -> None:
+    """v3 評分表：goal、numbers、tradeoff；輸入有三欄理由、選定方案與數字比對結果，沒有金額。"""
     pid = xiaochen_at(5)
     llm = FakeLLM([_grade()])
     grade = plan_answer.plan_grade_reason(pid, REASON, llm=llm)
@@ -49,10 +49,10 @@ def test_grader_v2_parses_and_sends_structured_reason() -> None:
 
 
 def test_numbers_forced_to_zero_when_number_not_in_report() -> None:
-    """引用的數字不在報告中時，即使模型給 2 分，numbers 也強制為 0（決策 D-39）。"""
+    """「為什麼」裡的數字不在報告中時，即使模型給 2 分，numbers 也強制為 0（決策 D-39）。"""
     pid = xiaochen_at(5)
     llm = FakeLLM([_grade(numbers=2)])
-    grade = plan_answer.plan_grade_reason(pid, {**REASON, "number": "預備金只能撐 9.9 個月"}, llm=llm)
+    grade = plan_answer.plan_grade_reason(pid, {**REASON, "scenario_why": "預備金只能撐 9.9 個月，所以先補"}, llm=llm)
     assert grade["numbers"] == 0
     assert "<number_check>false</number_check>" in llm.calls[0]["messages"][1]["content"]
 
@@ -71,7 +71,7 @@ def test_submit_reason_with_llm_grade() -> None:
     pid = xiaochen_at(5)
     grade = plan_answer.plan_grade_reason(pid, REASON, llm=FakeLLM([_grade()]))
     state = flow.submit_reason(pid, REASON, grade)
-    assert state.reason_grade["by"] == "llm" and state.research["reason"] == {"number_verified": True, "by": "llm"}
+    assert state.reason_grade["by"] == "llm" and state.research["reason"] == {"number_verified": True, "by": "llm", "tradeoff_from_ai": False}
 
 
 def test_coach_uses_v2_prompt_and_scenario_tools() -> None:

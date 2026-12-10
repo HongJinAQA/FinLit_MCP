@@ -412,7 +412,42 @@ def test_market_events_follow_big_moves(mk, env) -> None:
     assert len(full.stats.events) >= 20
 
 
-# ---------------------------------------------------------------- fix-life-playtest：連鎖事件、平淡日子、依金額下單（D-83–D-86）
+# ---------------------------------------------------------------- 付款帳戶（Y5，第 16.5 節）
+
+
+def test_pay_from_goal_with_cash_fallback(mk, env) -> None:
+    """預設帳戶改成目標儲蓄：支出先從目標儲蓄付、不夠的部分從現金付；goal_in 同步減少；可以改回現金。"""
+    ctx, profile = _ctx(mk, env)
+    state, logs, _ = _play(ctx, profile, 1, chooser=_last_real)
+    log = logs[-1]
+    saved, slog = days.apply_action(state, log, days.DayAction(kind="save", amount=1000), ctx)
+    goal_pay, glog = days.apply_action(saved, slog, days.DayAction(kind="set_pay_from", pay_from="goal"), ctx)
+    assert goal_pay.pay_from == "goal" and glog.actions[-1].kind == "set_pay_from"
+    before = goal_pay.model_copy(deep=True)
+    days._spend(goal_pay, glog, 600, "測試支出", "event", "event")
+    assert goal_pay.life.goal == before.life.goal - 600 and goal_pay.life.cash == before.life.cash
+    assert goal_pay.acc.goal_in == before.acc.goal_in - 600 and "目標儲蓄支付 600 元" in glog.lines[-1].text
+    days._spend(goal_pay, glog, 1000, "不夠的支出", "event", "event")
+    assert goal_pay.life.goal == 0 and goal_pay.life.cash == before.life.cash - 600
+    back, _ = days.apply_action(goal_pay, glog, days.DayAction(kind="set_pay_from", pay_from="cash"), ctx)
+    assert back.pay_from == "cash"
+
+
+def test_choice_pay_from_only_this_time(mk, env) -> None:
+    """選擇事件指定這一次從目標儲蓄付：只影響這次選擇，預設帳戶不變。"""
+    ctx, profile = _ctx(mk, env)
+    state = days.start(profile, ctx, daily_env.calibrate_meals(env, ctx.person, ctx.budget.food))
+    while state.pending is None:
+        result = days.open_day(state, ctx)
+        state, log = result.state, result.log
+    state = state.model_copy(update={"life": state.life.model_copy(update={"goal": 5000})})
+    paid, plog = days.resolve_choice(state, log, days.ChoiceInput(option_id="free", free_text="買禮物", free_amount=300,
+                                                                  pay_from="goal"), ctx)
+    assert paid.life.goal == 4700 and paid.life.cash == state.life.cash and plog.event.cash == 0
+    assert paid.pay_from == "cash"
+
+
+# ---------------------------------------------------------------- fix-life-playtest：連鎖事件、平淡日子、依金額下單（D-94–D-97）
 
 
 def test_chain_events_are_scheduled_and_not_random(mk, env) -> None:

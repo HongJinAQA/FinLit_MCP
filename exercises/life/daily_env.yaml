@@ -514,7 +514,7 @@ random_events:
       - {id: invoice_check, label: 不買彩券，回家對發票}
       - {id: decline, label: 不買}
 
-  # ---- fix-life-playtest（D-84）：新增生活、工作與人際事件，每個 4 個以上的選項
+  # ---- fix-life-playtest（D-95）：新增生活、工作與人際事件，每個 4 個以上的選項
   - id: pet_adopt
     title: 領養貓咪
     text: 朋友家的貓生了一窩小貓，問你要不要領養一隻。
@@ -643,7 +643,7 @@ random_events:
       - {id: new, label: 還是買全新的比較安心, cost: 24000, invoice: true, fixed_price: true}
       - {id: skip, label: 舊的還能用，不買}
 
-  # ---- 連鎖事件的後續（chain: true，只由選項的 follow 排程出現，D-85）
+  # ---- 連鎖事件的後續（chain: true，只由選項的 follow 排程出現，D-96）
   - id: friend_repay
     title: 借出去的錢
     text: 一個月前借給朋友的 5,000 元，到現在還沒有消息。

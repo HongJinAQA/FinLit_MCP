@@ -6,7 +6,7 @@
 
 import re
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from shared import db
 from shared.db import VersionConflict
@@ -29,12 +29,15 @@ _AMOUNT = re.compile(r"[+-]?\d[\d,]*\s*元")
 
 
 class DailySetup(BaseModel):
-    """self 模式在開始頁選的生活條件（練習角色用 people.yaml，不需要）。"""
+    """開始頁選的生活條件（第 16.6 節）。
 
-    city: str = "new_taipei"
-    commute: str = "mrt"
-    occupation: str = "office_overtime"
-    festival_bonus: int = 0
+    self 模式沒有選的欄位用預設值；練習角色沒有選（None）的欄位沿用 people.yaml，職業一律沿用角色。
+    """
+
+    city: str | None = None
+    commute: str | None = None
+    occupation: str | None = None
+    festival_bonus: int | None = Field(default=None, ge=0, le=1_000_000)
 
 
 class SetupPreview(BaseModel):
@@ -104,17 +107,36 @@ def legacy_unfinished(profile_id: str) -> bool:
 def person_from_setup(profile: PlanProfile, setup: DailySetup, env: DailyEnv) -> Person:
     """self 模式的角色細節：職業類型、城市、通勤、三節獎金；用餐人數 = 1 + 0.5 × 扶養人數。"""
     occupation = next((o for o in env.occupations if o.id == setup.occupation), env.occupations[0])
-    env.city(setup.city)
-    return Person(occupation=occupation.label, overtime=occupation.overtime, city=setup.city, commute=setup.commute,
-                  payday=env.schedule.default_payday, festival_bonus=setup.festival_bonus,
-                  eaters=daily_env.default_eaters(profile))
+    city = setup.city or "new_taipei"
+    env.city(city)
+    return Person(occupation=occupation.label, overtime=occupation.overtime, city=city,
+                  commute=setup.commute or "mrt", payday=env.schedule.default_payday,
+                  festival_bonus=setup.festival_bonus or 0, eaters=daily_env.default_eaters(profile))
+
+
+def adjust_person(person: Person, setup: DailySetup | None, env: DailyEnv) -> Person:
+    """練習角色套上開始頁調整的城市、通勤與三節獎金（決策 D-91）；改了城市或通勤時不顯示角色介紹。"""
+    if setup is None:
+        return person
+    update: dict = {}
+    if setup.city and setup.city != person.city:
+        env.city(setup.city)
+        update["city"] = setup.city
+    if setup.commute and setup.commute != person.commute:
+        update["commute"] = setup.commute
+    if update:
+        update["intro"] = ""
+    if setup.festival_bonus is not None:
+        update["festival_bonus"] = setup.festival_bonus
+    return person.model_copy(update=update)
 
 
 def preview_setup(profile_id: str, setup: DailySetup | None = None) -> SetupPreview:
     """開始頁：依檔案與選擇算出預算拆分與預設三餐。"""
     env = _env()
     profile = plan_service.require_profile(profile_id)
-    person = daily_env.person_for(profile) or person_from_setup(profile, setup or DailySetup(), env)
+    persona = daily_env.person_for(profile)
+    person = adjust_person(persona, setup, env) if persona else person_from_setup(profile, setup or DailySetup(), env)
     budget = daily_env.split_budget(profile, env, person)
     habits = daily_env.calibrate_meals(env, person, budget.food)
     return SetupPreview(person=person, budget=budget, habits=habits,
@@ -303,7 +325,7 @@ def fast_forward(profile_id: str, expected_day: int, idem_key: str, max_days: in
 
 
 def advance(profile_id: str, expected_day: int, idem_key: str, skip_quiet: bool | None = None) -> int:
-    """自動前進的一步（D-83）：前進一天；skip_quiet 時連續帶過平淡的日子，停在有事的日子、
+    """自動前進的一步（D-94）：前進一天；skip_quiet 時連續帶過平淡的日子，停在有事的日子、
     出現選擇事件、過完全部天數或帶過 quiet_max_days 天；回傳前進的天數。"""
     settings = _settings()
     skip = settings.skip_quiet_days if skip_quiet is None else skip_quiet
@@ -347,7 +369,7 @@ def max_shares(profile_id: str, code: str) -> int:
 
 
 def shares_for_amount(profile_id: str, code: str, side: str, amount: int) -> int:
-    """依金額下單（D-86）：買進為 amount 元（含手續費）最多可以買的股數；
+    """依金額下單（D-97）：買進為 amount 元（含手續費）最多可以買的股數；
     賣出為拿到至少 amount 元（扣手續費與證交稅）需要賣的股數，不超過持股。以今天或最近交易日的收盤換算。"""
     ctx = context(profile_id)
     state, _, _ = _latest(profile_id)

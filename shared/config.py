@@ -205,7 +205,7 @@ class PlanSettings(BaseModel):
 
     prompt_version: str = "plan-v2"
     coach_prompt_file: str = "system2/prompts/plan_coach_v2.md"
-    grader_prompt_file: str = "system2/prompts/plan_grader_v2.md"
+    grader_prompt_file: str = "system2/prompts/plan_grader_v3.md"
     rules_file: str = "rules/plan_rules_2026.yaml"
     personas_dir: str = "exercises/plan"
     months: int = 12
@@ -227,6 +227,10 @@ class PlanSettings(BaseModel):
     intake_history_turns: int = 6
     report_max_reruns: int = 3
     scenario_horizon_months: int = 60
+    # 第二輪試玩回饋（docs/spec/architecture_daily.md 第 16.8 節）
+    alt_prompt_file: str = "system2/prompts/plan_alt_v1.md"
+    tradeoff_prompt_file: str = "system2/prompts/plan_tradeoff_v1.md"
+    alt_max_reruns: int = 3
 
 
 class LifeSettings(BaseModel):
@@ -245,7 +249,7 @@ class LifeSettings(BaseModel):
     day_seconds_options: list[float] = [0.5, 1, 2, 3, 5]
     daily_event_rate: float = 0.35
     fast_forward_max_days: int = 31
-    skip_quiet_days: bool = True          # 自動前進時一次帶過平淡的日子（D-83）
+    skip_quiet_days: bool = True          # 自動前進時一次帶過平淡的日子（D-94）
     quiet_max_days: int = 7               # 一次最多帶過幾天
     feed_days: int = 60
     chart_days: int = 120

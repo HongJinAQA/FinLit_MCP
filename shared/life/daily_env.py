@@ -94,7 +94,7 @@ class EventOption(BaseModel):
     buy＋buy_amount：以當天（或最近交易日）收盤買進代稱 buy 的標的，最多 buy_amount 元（含手續費、不超過現金）；
     chance：選了之後以種子決定的機率，發生時再支出 chance_cost 或收入 chance_income，並顯示 chance_text，沒發生顯示 miss_text。
     fixed_price：全國一致的價格（彩券、罰單、紅包、線上訂閱等），支出不乘城市係數。
-    連鎖事件（D-85）：follow：選了之後 follow_days 天出現後續事件（id，事件的 chain 為 true）；
+    連鎖事件（D-96）：follow：選了之後 follow_days 天出現後續事件（id，事件的 chain 為 true）；
     cancel_monthly：取消事件 cancel_monthly（id）之前加上的每月持續性支出（金額照當時記下的扣，不重新換算）。
     """
 
@@ -138,7 +138,7 @@ class EventWhen(BaseModel):
 class RandomEvent(BaseModel):
     """隨機的選擇事件；texts 有內容時，事件文字以種子從 text 與 texts 中選一個（Y4）。
 
-    chain 為 true 的事件是連鎖事件的後續（D-85）：不會被隨機抽到，只由選項的 follow 排程出現，也不看 when。
+    chain 為 true 的事件是連鎖事件的後續（D-96）：不會被隨機抽到，只由選項的 follow 排程出現，也不看 when。
     """
 
     id: str
