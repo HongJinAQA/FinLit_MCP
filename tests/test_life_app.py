@@ -185,7 +185,8 @@ def test_pay_from_goal_for_choice_and_default() -> None:
     flow.go_to(pid, LIFE_STEP)
     app = _app(pid)
     _button(app, "開始模擬").click().run()
-    _button(app, "下一天").click().run()
+    _button(app, "⏩ 快轉到下一個事件").click().run()
+    _choose_first(app)                     # 有待選擇的事件時不顯示調整，先選完（事件依 profile_id 隨機出現）
     _button(app, "⏸ 暫停並調整").click().run()
     day = daily.today(pid).state.day
     app.text_input(key=f"life_save_amount_{day}").set_value("5,000").run()
