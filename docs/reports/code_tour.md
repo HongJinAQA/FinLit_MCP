@@ -606,3 +606,19 @@ AI 只負責「聽」：它抽出的每個數字都要能在使用者自己的�
 
 選項效果的流程：`resolve_choice()` 扣一次性支出 → 加班費、每月支出、發票 → `_option_extras()`：收入、轉入目標儲蓄、買進代稱的標的（`market.code_of()`）、機率結果（`_rand(ctx, day, "chance:事件:選項")`，重玩相同）。
 
+## 每日人生試玩修正：時間節奏、事件、依金額下單（D-83 至 D-86，分支 fix-life-playtest）
+
+| 檔案 | 做什麼 |
+| --- | --- |
+| config.yaml / shared/config.py | `day_seconds: 2`、`day_seconds_options: [0.5, 1, 2, 3, 5]`（改成小數）、`daily_event_rate: 0.35`、`skip_quiet_days`、`quiet_max_days: 7` |
+| shared/life/daily_env.py | `EventOption.follow`／`follow_days`（連鎖事件）、`cancel_monthly`；`RandomEvent.chain`；`DailyEnv` 檢查 follow 與 cancel_monthly 指向的事件 |
+| exercises/life/daily_env.yaml | 隨機事件 33 → 56 個（含 10 個 chain 後續），多數 4–5 個選項；「什麼都不做」維持在最後 |
+| shared/life/days.py | `Followup`、`DayState.followups`／`recurring`；`_due_followup()`（卡片之後、日用品之前）；`_random_event()` 排除 chain；`resolve_choice()` 排定後續與取消每月支出；`is_notable()`；`shares_to_raise()` |
+| shared/life/daily_service.py | `advance()`：自動前進一步，帶過平淡的日子；`shares_for_amount()`：依金額換算股數 |
+| ui/life_page.py | 控制列「每 n 秒一步」與「跳過平淡的日子」開關；計時器改用 `advance()`；買賣分頁「依金額／依股數」 |
+| tests/test_daily_engine.py、tests/test_daily_service.py | 連鎖事件、取消每月支出、平淡日子與事件頻率、依金額賣出、follow 檢查、`advance()` |
+
+自動前進一步的流程：計時器觸發 → `_advance(skip_quiet=True)` → `daily_service.advance()` 連續呼叫 `next_day()`（冪等鍵加上序號）→ 每天用 `days.is_notable()` 判斷，遇到有事的日子、選擇事件、第 365 天或帶過 7 天就停 → 畫面顯示停下來的那一天，帶過的日子在捲簾裡。
+
+連鎖事件的流程：`resolve_choice()` 選了有 follow 的選項 → `DayState.followups` 加一筆（第幾天、哪個後續）→ 之後每天 `_events()` 在月度卡片之後呼叫 `_due_followup()`，到期且今天還沒有其他選擇時變成今天的選擇（`source="random"`，沿用原本的選項處理）。
+
