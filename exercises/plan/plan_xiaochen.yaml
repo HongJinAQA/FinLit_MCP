@@ -27,7 +27,7 @@ profile:
     - {name: 出國旅遊, amount: 60000, months: 12}
 event_rate: 0.35
 events:
-  - {id: scooter, type: expense_shock, amount: -30000, text: 機車大修，花了 30,000 元。}
-  - {id: wedding, type: expense_shock, amount: -6000, text: 朋友結婚包紅包與交通，多花 6,000 元。}
-  - {id: bonus, type: income_bonus, amount: 18000, text: 公司發了半個月的績效獎金 18,000 元。}
-  - {id: phone, type: expense_shock, amount: -12000, text: 手機摔壞，換新手機花了 12,000 元。}
+  - {id: scooter, type: expense_shock, amount: -30000, text: "機車大修，花了 30,000 元。"}
+  - {id: wedding, type: expense_shock, amount: -6000, text: "朋友結婚包紅包與交通，多花 6,000 元。"}
+  - {id: bonus, type: income_bonus, amount: 18000, text: "公司發了半個月的績效獎金 18,000 元。"}
+  - {id: phone, type: expense_shock, amount: -12000, text: "手機摔壞，換新手機花了 12,000 元。"}

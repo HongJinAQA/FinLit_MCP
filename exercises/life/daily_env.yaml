@@ -337,9 +337,9 @@ random_events:
     text: 收到朋友的喜帖，婚宴在下個月。
     weight: 1
     options:
-      - {id: big, label: 帶伴一起去，包 3,600 元, cost: 3600, fixed_price: true}
-      - {id: normal, label: 自己去，包 2,200 元, cost: 2200, fixed_price: true}
-      - {id: gift_only, label: 不出席，禮到人不到包 1,600 元, cost: 1600, fixed_price: true}
+      - {id: big, label: "帶伴一起去，包 3,600 元", cost: 3600, fixed_price: true}
+      - {id: normal, label: "自己去，包 2,200 元", cost: 2200, fixed_price: true}
+      - {id: gift_only, label: "不出席，禮到人不到包 1,600 元", cost: 1600, fixed_price: true}
       - {id: bless, label: 傳訊息祝福就好}
   - id: summer_power
     title: 夏天電費
@@ -414,8 +414,8 @@ random_events:
     text: 朋友說這個月手頭很緊，想跟你借錢。
     weight: 1
     options:
-      - {id: big, label: 借他 5,000 元, cost: 5000, fixed_price: true, follow: friend_repay, follow_days: 30}
-      - {id: small, label: 借他 1,000 元就好, cost: 1000, fixed_price: true}
+      - {id: big, label: "借他 5,000 元", cost: 5000, fixed_price: true, follow: friend_repay, follow_days: 30}
+      - {id: small, label: "借他 1,000 元就好", cost: 1000, fixed_price: true}
       - {id: meal, label: 不借錢，但請他吃一頓飯, cost: 300, invoice: true}
       - {id: help, label: 不借錢，陪他一起想辦法}
   - id: bank_promo
@@ -423,9 +423,9 @@ random_events:
     text: 銀行推出數位帳戶，存款前幾萬元有較高的活存利率。
     weight: 1
     options:
-      - {id: big, label: 開戶，轉 10,000 元到目標儲蓄, save: 10000}
-      - {id: small, label: 先轉 3,000 元試試, save: 3000}
-      - {id: invest, label: 不開戶，改把 3,000 元買 ETF A, buy: ETF A, buy_amount: 3000}
+      - {id: big, label: "開戶，轉 10,000 元到目標儲蓄", save: 10000}
+      - {id: small, label: "先轉 3,000 元試試", save: 3000}
+      - {id: invest, label: "不開戶，改把 3,000 元買 ETF A", buy: ETF A, buy_amount: 3000}
       - {id: none, label: 太麻煩，維持現狀}
   - id: insurance_pitch
     title: 保險業務
@@ -467,7 +467,7 @@ random_events:
       - {id: buy, label: 買一些 ETF B, buy: ETF B, buy_amount: 3000}
       - {id: research, label: 先查查看配息跟股價的關係}
       - {id: compare, label: 比較 ETF A 和 ETF B 後，買 ETF A, buy: ETF A, buy_amount: 3000}
-      - {id: small, label: 先買 1,000 元的 ETF B 試試, buy: ETF B, buy_amount: 1000}
+      - {id: small, label: "先買 1,000 元的 ETF B 試試", buy: ETF B, buy_amount: 1000}
       - {id: decline, label: 不買}
   - id: market_dip
     title: 股市大跌
@@ -478,7 +478,7 @@ random_events:
     when: {market: down}
     options:
       - {id: buy_more, label: 趁跌加碼 ETF A, buy: ETF A, buy_amount: 3000}
-      - {id: save, label: 不碰股票，存 2,000 元到目標儲蓄, save: 2000}
+      - {id: save, label: "不碰股票，存 2,000 元到目標儲蓄", save: 2000}
       - {id: bond, label: 買一點 ETF D（債券）分散風險, buy: ETF D, buy_amount: 3000}
       - {id: stock, label: 撿便宜，買股票 A, buy: 股票 A, buy_amount: 5000}
       - {id: hold, label: 照原本的計畫，什麼都不做}
@@ -492,7 +492,7 @@ random_events:
     options:
       - {id: chase, label: 追進股票 A, buy: 股票 A, buy_amount: 5000}
       - {id: etf, label: 小買一點 ETF A, buy: ETF A, buy_amount: 2000}
-      - {id: save, label: 不追高，存 2,000 元到目標儲蓄, save: 2000}
+      - {id: save, label: "不追高，存 2,000 元到目標儲蓄", save: 2000}
       - {id: hold, label: 照原本的計畫，什麼都不做}
   - id: check_portfolio
     title: 看一下帳戶
@@ -501,7 +501,7 @@ random_events:
     when: {holding: true}
     options:
       - {id: more, label: 再買一點 ETF A, buy: ETF A, buy_amount: 2000}
-      - {id: save, label: 不加碼，存 1,000 元到目標儲蓄, save: 1000}
+      - {id: save, label: "不加碼，存 1,000 元到目標儲蓄", save: 1000}
       - {id: diversify, label: 買一點 ETF D（債券）分散, buy: ETF D, buy_amount: 2000}
       - {id: close, label: 關掉 App，不要一直看}
   - id: lottery
@@ -564,7 +564,7 @@ random_events:
     weight: 1
     when: {months: [3, 6, 9]}
     options:
-      - {id: accept, label: 接受，每月多 1,500 元, monthly: 1500}
+      - {id: accept, label: "接受，每月多 1,500 元", monthly: 1500}
       - {id: negotiate, label: 跟房東談，承諾續約一年只漲 500 元, monthly: 500}
       - {id: move, label: 搬到便宜一點的地方（搬家費與押金差額）, cost: 9000}
       - {id: roommate, label: 找室友分租一間房（先花錢添家具）, cost: 2500, invoice: true}
@@ -611,8 +611,8 @@ random_events:
     text: 同事午餐時一直在聊虛擬貨幣，說他上個月賺了一倍。
     weight: 1
     options:
-      - {id: buy, label: 跟著買 5,000 元, cost: 5000, fixed_price: true, chance: 0.35, chance_income: 7000, chance_text: "價格漲了一波，你趁機賣掉拿回 {amount} 元。", miss_text: 買完就一路跌，你決定認賠，當作學費。}
-      - {id: small, label: 只買 1,000 元體驗看看, cost: 1000, fixed_price: true, chance: 0.35, chance_income: 1400, chance_text: "小賺一點，賣掉拿回 {amount} 元。", miss_text: 跌了不少，你決定不再碰。}
+      - {id: buy, label: "跟著買 5,000 元", cost: 5000, fixed_price: true, chance: 0.35, chance_income: 7000, chance_text: "價格漲了一波，你趁機賣掉拿回 {amount} 元。", miss_text: 買完就一路跌，你決定認賠，當作學費。}
+      - {id: small, label: "只買 1,000 元體驗看看", cost: 1000, fixed_price: true, chance: 0.35, chance_income: 1400, chance_text: "小賺一點，賣掉拿回 {amount} 元。", miss_text: 跌了不少，你決定不再碰。}
       - {id: etf, label: 不碰虛擬貨幣，買 ETF A, buy: ETF A, buy_amount: 3000}
       - {id: learn, label: 先搞懂波動有多大再說}
   - id: charity
@@ -631,7 +631,7 @@ random_events:
     options:
       - {id: all, label: 我出全部（約 1 萬元）, cost: 10000}
       - {id: half, label: 跟兄弟姊妹分攤，出一半, cost: 5000}
-      - {id: help, label: 幫忙比價找便宜的，出 2,000 元, cost: 2000}
+      - {id: help, label: "幫忙比價找便宜的，出 2,000 元", cost: 2000}
       - {id: cannot, label: 這個月真的沒辦法，先跟爸媽說抱歉}
   - id: secondhand_buy
     title: 二手好物
@@ -652,7 +652,7 @@ random_events:
     options:
       - {id: remind, label: 主動傳訊息提醒他, chance: 0.75, chance_income: 5000, chance_text: "朋友說不好意思忘了，馬上轉帳還你 {amount} 元。", miss_text: 朋友已讀不回，這筆錢可能要不回來了。}
       - {id: wait, label: 不好意思開口，等他自己還, chance: 0.35, chance_income: 5000, chance_text: "朋友主動還了 {amount} 元，還請你吃了一頓飯。", miss_text: 又過了好久，朋友都沒提這件事。}
-      - {id: installment, label: 跟他說可以分期還，先還 2,000 元, chance: 0.8, chance_income: 2000, chance_text: "朋友先還了 {amount} 元，剩下的說之後再還。", miss_text: 朋友說這個月真的擠不出來。}
+      - {id: installment, label: "跟他說可以分期還，先還 2,000 元", chance: 0.8, chance_income: 2000, chance_text: "朋友先還了 {amount} 元，剩下的說之後再還。", miss_text: 朋友說這個月真的擠不出來。}
       - {id: forgive, label: 算了，當作送他}
   - id: gym_check
     title: 健身房兩個月了

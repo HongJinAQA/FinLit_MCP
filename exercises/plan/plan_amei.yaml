@@ -28,7 +28,7 @@ profile:
     - {name: 進修課程, amount: 30000, months: 6}
 event_rate: 0.35
 events:
-  - {id: dentist, type: expense_shock, amount: -8000, text: 看牙醫自費 8,000 元。}
-  - {id: sale, type: expense_shock, amount: -5000, text: 換季特賣忍不住多買了 5,000 元。}
-  - {id: raise, type: raise, amount: 2000, text: 年度調薪，月薪增加 2,000 元。}
-  - {id: bonus, type: income_bonus, amount: 22500, text: 年終獎金半個月 22,500 元。}
+  - {id: dentist, type: expense_shock, amount: -8000, text: "看牙醫自費 8,000 元。"}
+  - {id: sale, type: expense_shock, amount: -5000, text: "換季特賣忍不住多買了 5,000 元。"}
+  - {id: raise, type: raise, amount: 2000, text: "年度調薪，月薪增加 2,000 元。"}
+  - {id: bonus, type: income_bonus, amount: 22500, text: "年終獎金半個月 22,500 元。"}
