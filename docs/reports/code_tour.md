@@ -673,3 +673,20 @@ AI 的方案的流程：第 4 步按「存好我的方案」→ `flow.save_scena
    - `counterfactual`：驗證參數，重跑原本與改選兩條路線，用 `review.indicators`、`review.reference_grade` 算年終指標，`diff` 一律是「如果當初 − 原本」。
 4. `shared/life/daily_service.py`：`replay_inputs` 讀資料庫、`counterfactual` 檢查已過完一年後呼叫 replay。
 5. `tests/test_replay.py`：模組共用一位跑完一年、做過各種操作的使用者；決定性測試逐天比對 `model_dump()`。
+
+## 平行人生 C2：工具、教練、畫面、展示（分支 life-c2-tool）
+
+讀程式的順序：
+
+1. `shared/life/daily_service.py`
+   - `counterfactual_view`：工具用的資料。差額放前面；`compare` 是換算好單位的對照（D-112）；沒有 R 時選項文字用 `plain_label` 去掉金額，`diff` 不含金額；`diverged_days` 是天數、`first_diverged_day` 是最小的一天（D-108）。
+   - `choice_days`、`other_options`：畫面的選單。`other_options` 用前一天的存檔重新開那一天，取得當時的選項。
+2. `servers/finlit_practice.py` 的 `replay_counterfactual`：authorize → 檢查過完一年 → `counterfactual_view` → log_access → ok；錯誤分成 FORBIDDEN、NOT_FOUND、BAD_ARGS。
+3. `system2/life_prepare.py`
+   - `allowed_tools`：年終後加上 replay_counterfactual（`life.counterfactual_tool: false` 時不加）。
+   - `prepare_life`：trigger counterfactual 時只預先呼叫客戶資料表與 replay_counterfactual（D-110）；每日人生年終後不呼叫 get_life_month（D-111）；`_counterfactual_note` 從工具結果取事件與選項文字。
+4. `system2/coordinator.py`：`TurnRequest.counterfactual`、Trigger 加 counterfactual；`plan_prepare.prepare_plan` 把它傳給 `prepare_life`。`system2/plan_answer.plan_reply` 多 `counterfactual`、`test_case_id`、`run_no`；`shared/entry.plan_reply` 轉傳 `counterfactual`。`shared/db.TurnRecord.trigger` 加 counterfactual。
+5. `system2/prompts/life_coach_v2.md`：照規格 17.6.1 的原文；`config.yaml` 的 `life.coach_prompt_file` 指向它。
+6. `ui/life_page.py` 的 `_what_if`：選一天 → 改選 → 「重跑這一年」→ `_what_if_result`（vega-lite 兩條曲線＋改選那天的垂直線、對照表、分歧與跳過的操作、教練解釋）。結果存在 session_state，重新整理不用重跑。
+7. `scripts/demo_counterfactual.py`：暫存資料庫；三組設定靠改寫暫存 config（提示詞、counterfactual_tool、prompt_version）；`tests/regression_life.csv` 是 CF01 的標準答案，`scripts/export_log.py`、`kpi_report.py` 一起查。
+8. 測試：`tests/test_counterfactual_tool.py`（工具、允許清單、預先呼叫、A3）、`tests/test_life_app.py` 的 `test_what_if_panel_shows_two_curves_table_and_coach`、`tests/test_life_live.py` 的 `test_live_counterfactual_passes_a3`。

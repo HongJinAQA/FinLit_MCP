@@ -863,3 +863,13 @@ tests/regression_life.csv                # Verification Log 的 CF01（新）
 - 服務多一個 `daily_service.replay_inputs(profile_id)`：讀出（引擎環境, 第 0 天, 第 1..n 天的紀錄, 存檔的最後狀態），測試與 `counterfactual` 共用。
 - 測試的使用者 profile_id 每次不同，事件也不同；需要特定情境的測試（操作失敗、預約單沒有成交）會依序找出符合條件的日子，而不是固定某一天。
 - 一年 365 天重跑一條路線約 0.2 秒；`counterfactual` 重跑兩條、再開一次第 N 天，在測試機上約 0.5 秒。
+
+### 17.13 實作紀錄（C2）
+
+- 和規格不同（以決策為準）：
+  - trigger counterfactual 只預先呼叫 get_fact_sheet 與 replay_counterfactual（D-110）；每日人生年終後不再預先呼叫 get_life_month（D-111，main 上原有的問題）。
+  - replay_counterfactual 的回傳多一個 `compare`（D-112），放在 `diff` 前面：`[{"item": "平均儲蓄率", "original": -55.0, "alternative": -53.9, "difference": 1.1, "unit": "%（差額為百分點）"}, …]`。
+  - `TurnRecord.trigger`（shared/db.py）也要加上 counterfactual，否則 turns 寫不進去。
+  - 「如果當初…」的教練解釋直接呼叫 `entry.plan_reply`（不串流），顯示在 expander 裡；右側教練面板不變。
+  - 展示腳本最多換 5 位使用者找「朋友借錢」（事件依 profile_id 的種子決定，不一定每年都出現）；三筆 Verification Log 寫到 `logs/verification_log_cf01.csv`（暫存資料庫的 turns 不會進正式的 verification_log_v1.csv），自動判定寫在 judgments 的 auto_flag，人工判定照舊另外填。
+- 連線結果（GLM-4.7-flash，2026-12-10）：B 組通過 A3；A′ 組不給數字；A 組（舊提示詞）也沒有給數字，所以 A3 無可擋——照實記錄（D-107），A3 擋下捏造數字的行為以單元測試（假 LLM）驗證。詳見 docs/reports/s2_counterfactual_report.md。
