@@ -650,3 +650,9 @@ AI 的方案的流程：第 4 步按「存好我的方案」→ `flow.save_scena
 
 連鎖事件的流程：`resolve_choice()` 選了有 follow 的選項 → `DayState.followups` 加一筆（第幾天、哪個後續）→ 之後每天 `_events()` 在月度卡片之後呼叫 `_due_followup()`，到期且今天還沒有其他選擇時變成今天的選擇（`source="random"`，沿用原本的選項處理）。
 
+
+## 修正：YAML 文字被千分位逗號切斷（分支 fix-yaml-labels）
+
+- 問題：YAML 的 flow mapping（`{id: big, label: 借他 5,000 元}`）裡，逗號是欄位分隔符號，沒加引號的「5,000」會把文字切成 label「借他 5」與一個多出來的鍵「000 元」。pydantic 模型忽略多出來的鍵，載入不會報錯，只有畫面文字被切斷。
+- 修正：`exercises/life/daily_env.yaml` 17 個選項文字（喜帖、朋友借錢、數位帳戶、高股息 ETF、股市大跌／大漲、看一下帳戶、房東漲房租、虛擬貨幣、家裡要用錢、借出去的錢）與 `exercises/plan/plan_*.yaml` 12 個事件文字加上引號。
+- 防止再發生：`tests/test_yaml_files.py` 讀取 `exercises/` 底下所有 YAML，找值為 None、以數字開頭的鍵；修正前這個測試會失敗。

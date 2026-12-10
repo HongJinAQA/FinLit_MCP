@@ -28,7 +28,7 @@ profile:
     - {name: 小孩教育金, amount: 200000, months: 36}
 event_rate: 0.35
 events:
-  - {id: kid_sick, type: expense_shock, amount: -15000, text: 小孩住院自費 15,000 元。}
-  - {id: car, type: expense_shock, amount: -20000, text: 汽車保養與換輪胎 20,000 元。}
-  - {id: bonus, type: income_bonus, amount: 45000, text: 兩人的年終獎金合計 45,000 元。}
-  - {id: raise, type: raise, amount: 3000, text: 志明調薪，月收入增加 3,000 元。}
+  - {id: kid_sick, type: expense_shock, amount: -15000, text: "小孩住院自費 15,000 元。"}
+  - {id: car, type: expense_shock, amount: -20000, text: "汽車保養與換輪胎 20,000 元。"}
+  - {id: bonus, type: income_bonus, amount: 45000, text: "兩人的年終獎金合計 45,000 元。"}
+  - {id: raise, type: raise, amount: 3000, text: "志明調薪，月收入增加 3,000 元。"}
