@@ -30,7 +30,7 @@ from system2.guardrails import GuardFlags, GuardParams, config_section
 from system2.mcp_client import ToolCaller, call_record
 
 Mode = Literal["qa", "coach", "plan"]
-Trigger = Literal["chat", "pre_trade", "round_review", "step_opening", "step_feedback"]
+Trigger = Literal["chat", "pre_trade", "round_review", "step_opening", "step_feedback", "counterfactual"]
 
 SYSTEM_ERROR_TEXT = "系統暫時無法回答，請稍後再試。"
 FALLBACK_TEMPLATE = "我無法確認這個答案（原因：{reason}），建議查詢官方資料。"
@@ -63,6 +63,7 @@ class TurnRequest(BaseModel):
     trigger: Trigger | None = None
     pending_orders: list[Order] | None = None
     plan_step: int | None = None           # plan 模式：使用者目前在第幾步（user_id 即 profile_id）
+    counterfactual: dict | None = None     # trigger 為 counterfactual 時的 {"day", "option_id"}（平行人生，D-104）
 
 
 class AnswerSheet(BaseModel):
@@ -116,7 +117,7 @@ class TurnSettings(BaseModel):
     coach_prompt_file: str = "system2/prompts/coach_v1.md"
     judge_prompt_file: str = "system2/prompts/judge_a9_v1.md"
     plan_prompt_file: str = "system2/prompts/plan_coach_v2.md"
-    life_prompt_file: str = "system2/prompts/life_coach_v1.md"   # plan 模式的模擬財務人生（flow.LIFE_STEP）
+    life_prompt_file: str = "system2/prompts/life_coach_v2.md"   # plan 模式的模擬財務人生（flow.LIFE_STEP）
     plan_audit_rules: list[str] = ["A1", "A2", "A3", "A5", "A6", "A10"]
     plan_max_llm_calls: int = 4
     plan_max_retries: int = 2
@@ -390,7 +391,7 @@ def prepare_plan(run: _Run, req: TurnRequest, message: str) -> AnswerSheet:
     run.cap = capability.issue(req.user_id, levels, step, run.settings.plan_cap_ttl_s)
     ctx = plan_prepare.prepare_plan(run.caller, req.user_id, step, message, req.trigger, run.cap, levels,
                                     run.next_ref, run.settings.plan_tool_timeout_s,
-                                    run.settings.plan_search_timeout_s, run.settings.top_k)
+                                    run.settings.plan_search_timeout_s, run.settings.top_k, req.counterfactual)
     run.next_ref += len(ctx.records)
     for rec in ctx.records + ctx.aux_records:
         run.tool_event(rec)

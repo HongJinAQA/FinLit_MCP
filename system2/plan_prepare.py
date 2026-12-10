@@ -128,13 +128,14 @@ def run_specs(caller: ToolCaller, specs: list[tuple], bound: dict, ctx: PlanCont
 
 def prepare_plan(caller: ToolCaller, profile_id: str, step: int, message: str, trigger: str | None,
                  cap: str, levels: list[str], next_ref: int, tool_timeout_s: float, search_timeout_s: float,
-                 top_k: int = 3) -> PlanContext:
-    """plan 模式的 PREPARE：並行預先呼叫，依固定順序編號。模擬財務人生交給 system2/life_prepare.py。"""
+                 top_k: int = 3, counterfactual: dict | None = None) -> PlanContext:
+    """plan 模式的 PREPARE：並行預先呼叫，依固定順序編號。模擬財務人生交給 system2/life_prepare.py
+    （counterfactual 為平行人生的 {"day", "option_id"}，只有模擬財務人生使用）。"""
     if step >= LIFE_STEP:
         from system2 import life_prepare
 
         return life_prepare.prepare_life(caller, profile_id, message, trigger, cap, levels, next_ref,
-                                         tool_timeout_s, search_timeout_s, top_k)
+                                         tool_timeout_s, search_timeout_s, top_k, counterfactual)
     _, state = flow.load_state(profile_id)
     wants_search = (trigger or "chat") == "chat" and len(message.strip()) >= 4
     specs = _specs(step, state, profile_id, message, wants_search)

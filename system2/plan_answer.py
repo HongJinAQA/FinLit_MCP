@@ -23,7 +23,7 @@ from system2.answer import _base_record, _describe, _log
 from system2.coordinator import TurnOutcome, TurnRequest, run_turn
 from system2.mcp_client import ToolCaller, get_caller
 
-PlanTrigger = Literal["chat", "step_opening", "step_feedback"]
+PlanTrigger = Literal["chat", "step_opening", "step_feedback", "counterfactual"]
 ERROR_TEXT = "教練暫時無法回覆，請稍後再試。"
 RATE_LIMIT_TEXT = "訊息有點多，先休息一下，一分鐘後再問我。"
 QUOTA_TEXT = "今日免費額度已用完，請於台灣時間早上 8 點後再試。"
@@ -174,7 +174,8 @@ def admit(profile_id: str, message: str) -> Admission:
 
 
 def finish(profile_id: str, session_id: str, trigger: str, outcome: TurnOutcome | None, error: str | None,
-           start: float, token: int, masked_question: str) -> PlanReply:
+           start: float, token: int, masked_question: str, test_case_id: str | None = None,
+           run_no: int | None = None) -> PlanReply:
     """記錄斷路器、寫入 turns 與 audit_events，組成 PlanReply（plan_reply 與串流共用）。"""
     g = guards()
     if error and any(name in error for name in _LLM_ERRORS):
@@ -191,7 +192,7 @@ def finish(profile_id: str, session_id: str, trigger: str, outcome: TurnOutcome 
     question = (outcome.masked_message if outcome and outcome.masked_message else masked_question)         or plan_prepare.DEFAULT_MESSAGES.get(trigger, "")
     record = _base_record(outcome, question, text, profile_id, session_id,
                           outcome.llm.model if outcome and outcome.llm.model else _model(), _prompt_version(),
-                          latency_ms, error, None, None, "plan")
+                          latency_ms, error, test_case_id, run_no, "plan")
     record["trigger"] = trigger
     turn_id, error = _log(record, outcome, error)
     audit = outcome.audit if outcome else None
@@ -209,8 +210,14 @@ def finish(profile_id: str, session_id: str, trigger: str, outcome: TurnOutcome 
 
 
 def plan_reply(profile_id: str, session_id: str, step: int, trigger: PlanTrigger, message: str,
-               history: list[Turn], caller: ToolCaller | None = None, llm: LLMFn | None = None) -> PlanReply:
-    """理財規劃教練（不串流）；永遠不丟例外。caller、llm 省略時用正式的 MCP Client 與 Cloudflare。"""
+               history: list[Turn], caller: ToolCaller | None = None, llm: LLMFn | None = None,
+               counterfactual: dict | None = None, test_case_id: str | None = None,
+               run_no: int | None = None) -> PlanReply:
+    """理財規劃教練（不串流）；永遠不丟例外。caller、llm 省略時用正式的 MCP Client 與 Cloudflare。
+
+    counterfactual 為平行人生的 {"day", "option_id"}（trigger 為 counterfactual 時預先呼叫工具）；
+    test_case_id、run_no 寫進 turns（展示腳本與 Verification Log 用，docs/spec/architecture_daily.md 第 17.9 節）。
+    """
     start = time.perf_counter()
     gate = admit(profile_id, message)
     if gate.reply is not None:
@@ -219,12 +226,13 @@ def plan_reply(profile_id: str, session_id: str, step: int, trigger: PlanTrigger
     error: str | None = None
     try:
         req = TurnRequest(mode="plan", user_id=profile_id, session_id=session_id, message=message, history=history,
-                          trigger=trigger, plan_step=step)
+                          trigger=trigger, plan_step=step, counterfactual=counterfactual)
         outcome = run_turn(req, caller or get_caller(), llm or chat_with_tools)
         error = outcome.error
     except Exception as exc:  # noqa: BLE001 — 例如 MCP Server 無法啟動
         error = _describe(exc)
-    return finish(profile_id, session_id, trigger, outcome, error, start, gate.token, gate.masked_question)
+    return finish(profile_id, session_id, trigger, outcome, error, start, gate.token, gate.masked_question,
+                  test_case_id, run_no)
 
 
 def _grader_prompt() -> str | None:

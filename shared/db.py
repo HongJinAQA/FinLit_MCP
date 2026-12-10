@@ -298,7 +298,8 @@ class TurnRecord(BaseModel):
     mode: Literal["qa", "coach", "plan"] | None = "qa"   # 舊版資料庫的列為 None
     account_id: int | None = None
     round_no: int | None = None
-    trigger: Literal["chat", "pre_trade", "round_review", "step_opening", "step_feedback", "intake"] | None = None
+    trigger: Literal["chat", "pre_trade", "round_review", "step_opening", "step_feedback", "intake",
+                     "counterfactual"] | None = None
     eval_target: str | None = None
     # 以下為 System 2 欄位（架構書 v3 第 5.13 節）；S1 的呼叫不需提供
     audit_summary: AuditSummary | None = None

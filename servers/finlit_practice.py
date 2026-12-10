@@ -5,6 +5,7 @@ docs/spec/architecture_life.md 第 12 節）。
   不是 MCP 工具，LLM 無從呼叫。
 - cap 與 caller 為綁定參數；沒有原始金額權限（R）時，只給比例、月數與燈號等衍生數值，不給金額。
 - 模擬財務人生是盲測：工具結果只用代稱與「第 n 個月」，不含真實代號、名稱、年份與卡片效果。
+- replay_counterfactual（平行人生，docs/spec/architecture_daily.md 第 17.5 節）每次都從資料庫重跑，不保存狀態。
 
 啟動：.venv\\Scripts\\python.exe -m servers.finlit_practice
 """
@@ -155,7 +156,36 @@ def get_life_review(cap: str = "", caller: Caller = "agent") -> ToolResult:
     return ok("get_life_review", SOURCE, data)
 
 
-TOOLS = [get_plan_step, get_life_month, get_life_day, get_behaviors, get_life_review]
+@tool_function(SOURCE)
+def replay_counterfactual(day: int, option_id: str, cap: str = "", caller: Caller = "agent") -> ToolResult:
+    """每日人生過完一年後，重跑「如果第 day 天改選 option_id」的一年，回傳兩條路線的年終指標與差額。
+    標的只用代稱；沒有原始金額權限時不含金額。
+
+    Args:
+        day: 改選的那一天（1 起算，必須是有選擇事件的日子）
+        option_id: 改選的選項 id（不能是原本的選項，也不能是「其他（自己寫）」）
+        cap: 能力憑證（由系統綁定）
+        caller: 呼叫者（由系統綁定）
+    """
+    from shared.life import daily_service as daily
+
+    tool = "replay_counterfactual"
+    try:
+        capability = authorize(cap, "D")
+    except CapabilityError as exc:
+        return _forbidden(tool, exc)
+    if not daily.is_daily(capability.pid) or not life.finished(capability.pid):
+        return failed(tool, SOURCE, "NOT_FOUND: 還沒過完一年，不能比較")
+    raw = has_raw(capability)
+    try:
+        data = daily.counterfactual_view(capability.pid, day, option_id, raw)
+    except life.LifeError as exc:
+        return failed(tool, SOURCE, f"BAD_ARGS: {exc}")
+    log_access(capability, tool, "R" if raw else "D", ["life_counterfactual"], None, caller)
+    return ok(tool, SOURCE, data)
+
+
+TOOLS = [get_plan_step, get_life_month, get_life_day, get_behaviors, get_life_review, replay_counterfactual]
 
 
 def build_server() -> FastMCP:
