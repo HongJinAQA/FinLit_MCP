@@ -262,9 +262,9 @@ def scenario_brief(chosen: dict | None, surplus: int, risk_note_required: bool =
 
 
 def plan_grade_reason(profile_id: str, fields: dict, llm: LLMFn | None = None) -> dict | None:
-    """第 5 步的結構化理由評分（評分員 v2）；LLM 無法使用或輸出無法解析時回傳 None（畫面改用規則評分）。
+    """第 5 步的結構化理由評分（評分員 v3：三欄，決策 D-87）；LLM 無法使用或輸出無法解析時回傳 None（畫面改用規則評分）。
 
-    輸入只有衍生數值（不含金額）、遮蔽個資後的四欄理由與程式的數字比對結果；numbers 由程式強制（決策 D-39）。
+    輸入只有衍生數值（不含金額）、遮蔽個資後的理由與程式的數字比對結果；numbers 由程式強制（決策 D-39）。
     """
     from shared.plan import flow
     from shared.plan import report as plan_report_mod
@@ -275,7 +275,7 @@ def plan_grade_reason(profile_id: str, fields: dict, llm: LLMFn | None = None) -
         return None
     try:
         profile = service.require_profile(profile_id)
-        verified = flow.verify_number(str(fields.get("number") or ""), profile)
+        verified = flow.verify_number(str(fields.get("scenario_why") or ""), profile)
         surplus = service.summary(profile).data["surplus"]
         summary = {"metrics": plan_report_mod.report_input(profile, service.rules(), raw=False)["metrics"],
                    "chosen_scenario": scenario_brief(flow.chosen_scenario(profile_id), surplus,
@@ -566,5 +566,66 @@ def plan_report(profile_id: str, rerun: bool = False, llm: LLMFn | None = None) 
         if data is None:
             data = {**plan_report_mod.template_report(profile, rules), "failed_checks": failed}
         return flow.save_report(profile_id, data)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+# ---------------------------------------------------------------- 第 4、5 步：AI 的方案與取捨草稿（docs/spec/architecture_daily.md 第 16.3、16.4 節）
+
+
+def _prompt_file(attr: str) -> str | None:
+    """config 的 plan 區塊指定的提示詞檔；讀不到時回傳 None（由 agent 用預設檔）。"""
+    try:
+        from shared.config import PROJECT_ROOT
+
+        return (PROJECT_ROOT / getattr(load_config().plan, attr)).read_text(encoding="utf-8")
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _guarded(call):  # noqa: ANN001, ANN202 — 呼叫 LLM 的函式
+    """經過斷路器呼叫 LLM；回傳（結果或 None, 失敗原因）。LLM 出錯時記一次失敗，不丟例外。"""
+    g = guards()
+    if not g.breaker.allow():
+        return None, ["斷路器打開"]
+    try:
+        value, failed, _usage = call()
+    except Exception as exc:  # noqa: BLE001
+        if any(name in type(exc).__name__ for name in _LLM_ERRORS):
+            g.breaker.failure()
+        return None, [type(exc).__name__]
+    g.breaker.success()
+    return value, failed
+
+
+def plan_alt_scenario(profile_id: str, llm: LLMFn | None = None) -> dict | None:
+    """請方案設計員提出第二個方案並存進方案槽 2；AI 無法使用或輸出不通過時用程式配的方案。
+
+    回傳 state.alt_scenario；連程式都配不出有差異的方案時回傳 {"error": 訊息}。永遠不丟例外（其他錯誤回傳 None）。
+    """
+    from shared.plan import flow
+    from system2.agents import alt_planner
+
+    try:
+        inp = flow.alt_input(profile_id)
+        proposal, failed = _guarded(lambda: alt_planner.propose(inp, llm or chat_with_tools,
+                                                                _prompt_file("alt_prompt_file")))
+        return flow.save_alt_scenario(profile_id, proposal, failed)
+    except flow.StepError as exc:
+        return {"error": str(exc)}
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def plan_tradeoff_draft(profile_id: str, llm: LLMFn | None = None) -> dict | None:
+    """請取捨草擬員草擬「接受的取捨」並存起來；AI 無法使用或沒通過檢查時用程式的草稿。永遠不丟例外。"""
+    from shared.plan import flow
+    from system2.agents import tradeoff_writer
+
+    try:
+        inp = flow.tradeoff_input(profile_id)
+        text, failed = _guarded(lambda: tradeoff_writer.draft(inp, llm or chat_with_tools,
+                                                              _prompt_file("tradeoff_prompt_file")))
+        return flow.save_tradeoff_draft(profile_id, text, "llm", failed)
     except Exception:  # noqa: BLE001
         return None

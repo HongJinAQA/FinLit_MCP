@@ -58,8 +58,9 @@ def two_scenarios(pid: str) -> int:
     return first["id"]
 
 
-REASON = {"goal": "出國旅遊，12 個月內存到 60,000 元", "number": "預備金只能撐 1.8 個月",
-          "scenario_why": "先降低卡債的利息，同時慢慢補預備金", "tradeoff": "出國要延後，萬一有突發支出預備金還是不太夠"}
+REASON = {"goal": "出國旅遊，12 個月內存到 60,000 元",
+          "scenario_why": "預備金只能撐 1.8 個月，所以先降低卡債的利息，同時慢慢補預備金",
+          "tradeoff": "出國要延後，萬一有突發支出預備金還是不太夠"}
 
 
 def ready_for_life(persona_id: str = "plan_xiaochen") -> str:

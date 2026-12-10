@@ -13,6 +13,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from typing import Literal
 
 from shared.plan.models import (
+    ALLOCATION_LABELS,
     PRIORITY_LABELS,
     PRIORITY_SLOTS,
     Allocation,
@@ -61,6 +62,19 @@ def fmt(value: float) -> str:
 def pct(value: float) -> str:
     """比率的顯示字串，例如 0.2222 → 22.2%。"""
     return f"{value * 100:.1f}%"
+
+
+RATIO_FORMULAS = {"儲蓄率", "每月還款負擔", "負債比"}   # 結果是比率的計算式
+MONTH_FORMULAS = {"預備金月數"}                       # 結果是月數的計算式
+
+
+def formula_result(step: FormulaStep) -> str:
+    """計算式的結果文字（第 16.1 節）：比率為百分比、預備金月數為「x.x 個月」，其他為「n,nnn 元」。"""
+    if step.name in MONTH_FORMULAS:
+        return "無法計算" if step.substituted.rstrip().endswith("÷ 0") else f"{step.value:.1f} 個月"
+    if step.name in RATIO_FORMULAS:
+        return "無法計算" if step.substituted.rstrip().endswith("÷ 0") else pct(step.value)
+    return f"{fmt(step.value)} 元"
 
 
 def calc_id(kind: str, payload: object) -> str:
@@ -659,12 +673,17 @@ def default_allocation(profile: PlanProfile, rules: PlanRules) -> Allocation:
 
     沒有排序或結餘 ≤ 0 時全部為 0。這是「依你的排序試算」的起點，不是推薦。
     """
+    return allocation_for_ranking(profile, rules, profile.priority_ranking)
+
+
+def allocation_for_ranking(profile: PlanProfile, rules: PlanRules, ranking: list[str]) -> Allocation:
+    """依某個排序（排序項目的 key），把每月結餘依 default_weights 分給前幾個適用的用途。"""
     surplus = summarize(profile, rules).data["surplus"]
     values = {k: 0 for k in Allocation.model_fields}
-    if surplus <= 0 or not profile.priority_ranking:
+    if surplus <= 0 or not ranking:
         return Allocation(**values)
     usable = applicable_slots(profile)
-    slots = [PRIORITY_SLOTS[k] for k in profile.priority_ranking if PRIORITY_SLOTS[k] in usable]
+    slots = [PRIORITY_SLOTS[k] for k in ranking if PRIORITY_SLOTS[k] in usable]
     weights = rules.default_weights[:len(slots)]
     total_w = sum(weights)
     amounts = [money(surplus * w / total_w) for w in weights]
@@ -672,6 +691,62 @@ def default_allocation(profile: PlanProfile, rules: PlanRules) -> Allocation:
     for slot, amount in zip(slots, amounts):
         values[slot] = amount
     return Allocation(**values)
+
+
+def allocation_shares(allocation: Allocation, surplus: int) -> dict[str, int]:
+    """各用途佔每月結餘的百分比（四捨五入到整數；結餘 ≤ 0 時全部為 0）。"""
+    if surplus <= 0:
+        return {k: 0 for k in Allocation.model_fields}
+    return {k: money(v * 100 / surplus) for k, v in allocation.model_dump().items()}
+
+
+def allocation_from_shares(shares: dict[str, int], surplus: int) -> Allocation:
+    """百分比 → 金額：結餘 × 比例，以 100 元為單位四捨五入，差額加到比例最大的用途（第 16.3 節）。"""
+    top = max(Allocation.model_fields, key=lambda k: shares.get(k, 0))
+    for unit in (100, 1):   # 結餘太小、以 100 元為單位會讓差額變負數時，改以元為單位
+        values = {k: money(surplus * shares.get(k, 0) / 100 / unit) * unit for k in Allocation.model_fields}
+        values[top] += surplus - sum(values.values())
+        if values[top] >= 0:
+            break
+    return Allocation(**values)
+
+
+def shares_note(alt: Allocation, user: Allocation, surplus: int) -> str:
+    """程式寫的方案說明：和使用者的方案相比，比例差最多的多放與少放各一個用途。"""
+    a, u = allocation_shares(alt, surplus), allocation_shares(user, surplus)
+    diff = {k: a[k] - u[k] for k in a}
+    more = max(diff, key=lambda k: diff[k])
+    less = min(diff, key=lambda k: diff[k])
+    parts = []
+    if diff[more] > 0:
+        parts.append(f"多放 {diff[more]}% 到{ALLOCATION_LABELS[more]}")
+    if diff[less] < 0:
+        parts.append(f"少放 {-diff[less]}% 到{ALLOCATION_LABELS[less]}")
+    return "和你的方案相比，每月" + "、".join(parts) + "。" if parts else "這個方案和你的方案比例相近。"
+
+
+def alt_allocation(profile: PlanProfile, rules: PlanRules, user: Allocation) -> tuple[str, Allocation] | None:
+    """程式配的第二個方案（決策 D-84）：依序試「一般順序」「反過來的排序」「使用者配最少的用途優先」。
+
+    回傳第一個可行且和使用者方案有差異的（名稱, 分配）；都不行時回傳 None。
+    """
+    surplus = summarize(profile, rules).data["surplus"]
+    if surplus <= 0:
+        return None
+    usable = [s for s in Allocation.model_fields if s in applicable_slots(profile)]
+    reverse = list(reversed(profile.priority_ranking)) if profile.priority_ranking else []
+    candidates: list[tuple[str, Allocation]] = [
+        ("一般順序", allocation_for_ranking(profile, rules, list(rules.priority_order))),
+        ("反過來的排序", allocation_for_ranking(profile, rules, reverse)),
+    ]
+    least = min(usable, key=lambda k: (getattr(user, k), usable.index(k)))
+    candidates.append((f"{ALLOCATION_LABELS[least]}優先", Allocation(**{k: (surplus if k == least else 0)
+                                                                         for k in Allocation.model_fields})))
+    for name, allocation in candidates:
+        feasible = allocation.total() == surplus and not validate_allocation(profile, allocation, rules)
+        if feasible and scenario_distinct(allocation, user, surplus, rules):
+            return name, allocation
+    return None
 
 
 def liquid_total(profile: PlanProfile) -> int:

@@ -1,7 +1,7 @@
-"""規劃書評分員 v2：依評分表評估第 5 步的結構化理由（docs/spec/architecture_flow.md 第 10.3 節）。
+"""規劃書評分員 v3：依評分表評估第 5 步的結構化理由（docs/spec/architecture_flow.md 第 10.3 節；Y5 改為三欄，architecture_daily.md 第 16.4 節）。
 
-- 評分表：goal（目標是否具體）、numbers（引用的數字是否和選擇有關）、tradeoff（是否說出取捨），各 0–2 分。
-- 「引用的數字是不是真的」由程式判斷（flow.verify_number）：number_check 為 false 時 numbers 強制為 0（決策 D-39）。
+- 評分表：goal（目標是否具體）、numbers（「為什麼選這個方案」引用的數字是否和選擇有關）、tradeoff（是否說出取捨），各 0–2 分。
+- 「理由中的數字是不是真的」由程式判斷（flow.verify_number）：number_check 為 false 時 numbers 強制為 0（決策 D-39）。
 - feedback 不得有投資建議用語；命中時改用規則評分的 feedback。
 - 輸出不是合法 JSON 或分數超出範圍時回傳 None，由畫面改用規則評分（shared/plan/flow.rule_grade_reason）。
 """
@@ -16,7 +16,7 @@ from shared.llm_client import LLMFn, LLMUsage
 from system2.agents.judge import _json_object
 from system2.context import wrap_data
 
-PROMPT_FILE = "system2/prompts/plan_grader_v2.md"
+PROMPT_FILE = "system2/prompts/plan_grader_v3.md"
 REASON_LABELS = {"goal": "目標", "number": "引用的數字", "scenario": "選擇的方案", "scenario_why": "為什麼選這個方案",
                  "tradeoff": "接受的取捨"}
 

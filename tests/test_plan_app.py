@@ -24,6 +24,9 @@ def temp_db(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
     service.clear_cache()
     # 第 3 步的報告不呼叫 LLM：直接用程式的範本報告（AI 報告另見 tests/test_plan_report.py）
     monkeypatch.setattr(entry, "plan_report", lambda pid, rerun=False: flow.ensure_report(pid))
+    # 第 4 步的 AI 方案與第 5 步的取捨草稿也不呼叫 LLM：直接用程式的版本（AI 版本見 tests/test_plan_alt.py）
+    monkeypatch.setattr(entry, "plan_alt_scenario", lambda pid: flow.save_alt_scenario(pid, None, ["測試"]))
+    monkeypatch.setattr(entry, "plan_tradeoff_draft", lambda pid: flow.save_tradeoff_draft(pid, None))
     yield
     load_config.cache_clear()
 
@@ -95,36 +98,41 @@ def test_step_buttons_advance_and_set_nav(monkeypatch: pytest.MonkeyPatch) -> No
 
 
 def test_steps_render_for_persona_without_llm() -> None:
-    """第 4 步存兩個方案、選定，第 5 步送出四欄理由；每一頁都能畫出來（不需要 LLM）。"""
+    """第 4 步存「我的方案」後出現 AI 的方案、選定；第 5 步三欄理由（取捨已草擬）；每一頁都能畫出來（不需要 LLM）。"""
     pid = xiaochen_at(4)
     app = _plan_app(pid)
     assert not app.exception
     assert any("方案試算與比較" in h.value for h in app.header)
-    _button(app, "存成方案 1").click().run()
+    assert not [r for r in app.radio if r.key == "plan_s4_slot"]          # 只有一個編輯區
+    assert app.text_input(key="plan_s4_1_debt_extra").value == "4,000"     # 千分位
+    _button(app, "存好我的方案").click().run()
     assert not app.exception
-    app.radio(key="plan_s4_slot").set_value("2").run()
-    app.number_input(key="plan_s4_2_debt_extra").set_value(0)
-    app.number_input(key="plan_s4_2_goal").set_value(0)
-    app.number_input(key="plan_s4_2_emergency").set_value(8000).run()
-    _button(app, "存成方案 2").click().run()
-    assert not app.exception
-    assert len(flow.scenarios(pid)) == 2
+    items = flow.scenarios(pid)
+    assert [s["slot"] for s in items] == ["1", "2"] and items[1]["source"] == "rule"
+    assert any(h.value.startswith("AI 的方案") for h in app.subheader)
     assert any("達到你的目標（3 個月）" in str(df.value.index.tolist()) for df in app.dataframe)
-    _button(app, "選定方案 1").click().run()
+    assert not any("動用存款" in str(df.value.index.tolist()) for df in app.dataframe)
+    _button(app, "選定我的方案").click().run()
     assert not app.exception
     assert 4 in flow.load_state(pid)[1].completed
     for page in ["3. 初步分析報告", "4. 方案試算與比較", "學習角落", "資料與隱私", "5. 我的規劃書"]:
         app.sidebar.radio(key="plan_page_radio").set_value(page).run()
         assert not app.exception, page
     assert any("我的規劃書" in h.value for h in app.header)
-    app.text_input(key="plan_s5_number").set_value("預備金只能撐 1.8 個月")
-    app.text_area(key="plan_s5_why").set_value("先降低卡債的利息")
-    app.text_area(key="plan_s5_tradeoff").set_value("出國要延後")
+    assert not [w for w in app.text_input if w.key == "plan_s5_number"]   # 「引用的數字」已刪除
+    assert not [w for w in app.text_input if w.key == "plan_s5_goal"]     # 選既有目標時沒有說明欄
+    tradeoff = next(a for a in app.text_area if str(a.key).startswith("plan_s5_tradeoff"))
+    assert tradeoff.value == flow.current_tradeoff_draft(pid)["text"]
+    app.text_area(key="plan_s5_why").set_value("預備金只能撐 1.8 個月，先降低卡債的利息")
     _button(app, "送出理由").click().run()
     assert not app.exception
     state = flow.load_state(pid)[1]
     assert 5 in state.completed and state.reason_struct["number_verified"] is True
+    assert state.reason_struct["goal"] == "出國旅遊：60,000 元，12 個月內"
+    assert state.research["reason"]["tradeoff_from_ai"] is True
     assert any("已在報告中找到" in c.value for c in app.caption)
+    app.selectbox(key="plan_s5_goal_pick").set_value("其他（自己寫）").run()
+    assert app.text_input(key="plan_s5_goal") is not None
 
 
 def test_coach_panel_shows_checked_numbers(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -185,25 +193,23 @@ def test_chat_box_is_fixed_height_with_messages_inside(monkeypatch: pytest.Monke
     assert any("stChatMessageAvatarUser" in h.proto.body for h in app.get("html"))
 
 
-def test_step4_withdrawal_target_and_neutral_hints() -> None:
-    """第 4 步：自訂預備金目標、輸入動用存款；低於目標只用 info 提示、可以存（動用金額欄的上限就是流動存款）。"""
-    from shared.plan.models import Withdrawal
-
+def test_step4_target_hints_and_money_input() -> None:
+    """第 4 步：自訂預備金目標；低於目標只用 info 提示、可以存；金額輸入接受千分位，不合法時顯示錯誤；沒有動用存款的欄位。"""
     pid = xiaochen_at(4)
     app = _plan_app(pid)
-    app.number_input(key="plan_s4_target").set_value(2.0).run()
+    assert not [n for n in app.number_input if str(n.key).startswith("plan_s4_1_w_")]
+    app.number_input(key="plan_s4_target").set_value(5.0).run()
     assert not app.exception
-    assert flow.target_months(flow.load_state(pid)[1]) == 2.0
-    app.number_input(key="plan_s4_1_w_amount").set_value(30000).run()
-    assert not app.exception
-    assert any("動用後預備金可撐 0.7 個月，低於你設定的 2 個月" in i.value for i in app.info)
-    assert not any("動用後預備金" in w.value for w in app.warning)
-    _button(app, "存成方案 1").click().run()
-    assert not app.exception
-    assert flow.scenarios(pid)[0]["withdrawal"] == Withdrawal(amount=30000)
-    index = " ".join(str(df.value.index.tolist()) for df in app.dataframe)
-    assert all(row in index for row in ("動用存款", "動用後覆蓋月數", "覆蓋月數最低點", "回補到動用前"))
-    app.selectbox(key="plan_s4_1_w_use").set_value("goal")
-    app.number_input(key="plan_s4_1_w_amount").set_value(50000).run()
-    assert not app.exception
-    assert _button(app, "存成方案 1").disabled is False
+    assert flow.target_months(flow.load_state(pid)[1]) == 5.0
+    assert any("目前預備金可撐 1.8 個月，低於你設定的 5 個月" in i.value for i in app.info)
+    app.text_input(key="plan_s4_1_debt_extra").set_value("3000").run()
+    assert app.text_input(key="plan_s4_1_debt_extra").value == "3,000"
+    assert any("還差 1,000 元" in str(pr.proto.text) for pr in app.get("progress"))
+    app.text_input(key="plan_s4_1_emergency").set_value("3,400 元").run()
+    assert not app.exception and app.text_input(key="plan_s4_1_emergency").value == "3,400"
+    _button(app, "存好我的方案").click().run()
+    assert flow.user_scenario(pid)["allocation"].emergency == 3400
+    app.text_input(key="plan_s4_1_goal").set_value("一千").run()
+    assert any("請輸入整數金額" in e.value for e in app.error)
+
+
