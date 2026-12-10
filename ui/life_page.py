@@ -399,8 +399,16 @@ def _market(pid: str, view: daily.TodayView) -> None:
     table = pd.DataFrame([{"標的": r.alias, "類型": r.kind_label, "收盤": r.close, "今日漲跌": f"{r.change * 100:+.2f}%",
                            "近 30 個交易日": r.trend, "持股（股）": f"{r.shares:,}", "市值": money(r.value)}
                           for r in view.market])
+    # 「標的」固定在最左邊：畫面窄（右側有教練面板）時表格會橫向捲動，捲動後仍看得出每一列是哪一檔
     st.dataframe(table, hide_index=True, width="stretch",
-                 column_config={"近 30 個交易日": st.column_config.LineChartColumn("近 30 個交易日")})
+                 column_config={"標的": st.column_config.TextColumn("標的", pinned=True, width="small"),
+                                "類型": st.column_config.TextColumn("類型", width="medium"),
+                                "收盤": st.column_config.NumberColumn("收盤", width="small"),
+                                "今日漲跌": st.column_config.TextColumn("今日漲跌", width="small"),
+                                "近 30 個交易日": st.column_config.LineChartColumn("近 30 個交易日", width="medium"),
+                                "持股（股）": st.column_config.TextColumn("持股（股）", width="small"),
+                                "市值": st.column_config.TextColumn("市值", width="small")})
+    st.caption("這張表只顯示行情與持股；要買賣請按上方的「📈 下單買賣」。")
 
 
 # ---------------------------------------------------------------- 調整
