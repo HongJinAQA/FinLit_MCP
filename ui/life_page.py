@@ -494,8 +494,8 @@ def _trade_tab(pid: str, view: daily.TodayView) -> None:
     row = rows[alias]
     held = next((h for h in view.state.life.holdings if h.code == row.code), None)
     if by == "amount":
-        label = "要投入多少錢（元，含手續費）" if side == "buy" else "想拿回多少錢（元，扣掉手續費與證交稅）"
-        amount = int(st.number_input(label, 0, 10_000_000, 0, step=1000, key=f"life_trade_amount_{day}"))
+        label = "要投入多少錢（含手續費）" if side == "buy" else "想拿回多少錢（扣掉手續費與證交稅）"
+        amount = money_input(label, 0, f"life_trade_amount_{day}", max_value=10_000_000)
         shares = daily.shares_for_amount(pid, row.code, side, amount)
         if amount > 0:
             st.caption(f"→ 換算成 **{shares:,} 股**（零股，以收盤價換算）" if shares else

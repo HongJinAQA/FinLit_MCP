@@ -254,7 +254,7 @@ def test_trade_button_reserve_and_fill(monkeypatch: pytest.MonkeyPatch) -> None:
     assert "▶ 自動前進" in [b.label for b in app.button] and any("預約單" in i.value for i in app.info)
     assert _charts(app) == 2                        # 買賣分頁的走勢圖＋行情的走勢圖
     assert app.radio(key="life_trade_by_1").value == "amount"     # 預設依金額
-    app.number_input(key="life_trade_amount_1").set_value(1000).run()
+    app.text_input(key="life_trade_amount_1").set_value("1,000").run()
     assert any("換算成" in c.value for c in app.caption)
     app.radio(key="life_trade_by_1").set_value("shares").run()
     app.number_input(key="life_trade_shares_1").set_value(5).run()
@@ -271,7 +271,7 @@ def test_trade_button_reserve_and_fill(monkeypatch: pytest.MonkeyPatch) -> None:
     assert view.log.trading and view.state.life.shares("0050") == 5 and view.state.orders == []
     assert any("預約單成交" in m.value for m in app.markdown)
     expected = daily.shares_for_amount(pid, "0050", "buy", 2000)
-    app.number_input(key="life_trade_amount_3").set_value(2000).run()
+    app.text_input(key="life_trade_amount_3").set_value("2,000").run()
     _button(app, "送出").click().run()
     assert not app.exception and expected > 0 and daily.today(pid).state.life.shares("0050") == 5 + expected
     assert any("過去的日子" in m.value for m in app.markdown)
