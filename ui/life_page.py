@@ -383,7 +383,8 @@ def _market(pid: str, view: daily.TodayView) -> None:
     st.caption(f"{alias}（{rows[alias].kind_label}）最近 {daily._settings().chart_days} 個交易日的收盤，"
                "含模擬開始前約半年的行情。")
     table = pd.DataFrame([{"標的": r.alias, "類型": r.kind_label, "收盤": r.close, "今日漲跌": f"{r.change * 100:+.2f}%",
-                           "近 30 個交易日": r.trend, "持股（股）": r.shares, "市值": r.value} for r in view.market])
+                           "近 30 個交易日": r.trend, "持股（股）": f"{r.shares:,}", "市值": money(r.value)}
+                          for r in view.market])
     st.dataframe(table, hide_index=True, width="stretch",
                  column_config={"近 30 個交易日": st.column_config.LineChartColumn("近 30 個交易日")})
 
