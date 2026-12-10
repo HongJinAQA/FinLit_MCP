@@ -171,3 +171,45 @@ def test_legacy_monthly_run_asks_to_restart() -> None:
     assert any("舊版「每月」模擬" in i.value for i in app.info)
     _button(app, "重新開始（每日版）").click().run()
     assert not life.started(pid)
+
+
+def _charts(app: AppTest) -> int:
+    """畫面上的走勢圖個數。"""
+    return len(app.get("vega_lite_chart"))
+
+
+def test_trade_button_reserve_and_fill(monkeypatch: pytest.MonkeyPatch) -> None:
+    """「📈 下單買賣」暫停並打開買賣：休市日送出預約單（可以取消），下一個交易日以收盤價成交；
+    交易日直接成交；預設每天 3 秒；捲簾與走勢圖出現（Y4，architecture_daily.md 第 15 節）。"""
+    from shared.life.models import OrderInput
+
+    pid = ready_for_life("plan_amei")
+    flow.go_to(pid, LIFE_STEP)
+    app = _app(pid)
+    _button(app, "開始模擬").click().run()
+    assert "每 3 秒換下一天" in _page_text(app)
+    _button(app, "下一天").click().run()          # 第 1 天：元旦，休市
+    _choose_first(app)
+    assert not daily.today(pid).log.trading
+    _button(app, "📈 下單買賣").click().run()
+    assert "▶ 自動前進" in [b.label for b in app.button] and any("預約單" in i.value for i in app.info)
+    assert _charts(app) == 2                        # 買賣分頁的走勢圖＋行情的走勢圖
+    app.number_input(key="life_trade_shares_1").set_value(5).run()
+    _button(app, "送出預約單").click().run()
+    assert not app.exception and daily.today(pid).state.orders == [OrderInput(code="0050", side="buy", shares=5)]
+    _button(app, "取消全部預約單").click().run()
+    assert daily.today(pid).state.orders == []
+    app.number_input(key="life_trade_shares_1").set_value(5).run()
+    _button(app, "送出預約單").click().run()
+    while daily.today(pid).state.day < 3:
+        _button(app, "下一天").click().run()
+        _choose_first(app)
+    view = daily.today(pid)
+    assert view.log.trading and view.state.life.shares("0050") == 5 and view.state.orders == []
+    assert any("預約單成交" in m.value for m in app.markdown)
+    app.number_input(key="life_trade_shares_3").set_value(2).run()
+    _button(app, "送出").click().run()
+    assert not app.exception and daily.today(pid).state.life.shares("0050") == 7
+    assert any("過去的日子" in m.value for m in app.markdown)
+    _button(app, "▶ 自動前進").click().run()
+    assert _charts(app) == 1 and not any(t.label == "買賣" for t in app.tabs)
