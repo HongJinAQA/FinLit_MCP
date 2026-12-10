@@ -94,3 +94,22 @@ def test_coach_prefetches_today_in_daily_mode() -> None:
     day = daily.today(pid).state.day
     assert any(f"第 {day} 天" in m["content"] for m in messages if m["role"] == "system")
     assert "get_life_day" in {t["function"]["name"] for t in llm.calls[0]["tools"]}
+
+
+def test_year_end_chat_fits_answer_sheet() -> None:
+    """每日人生過完一年後，聊天（會檢索知識庫）的答案卷不超過預算：不預先呼叫舊的本月狀況（D-111）。"""
+    pid = ready_for_life()
+    daily.start_daily(pid, "0050")
+    while not life.finished(pid):
+        view = daily.today(pid)
+        if view.state.pending is not None:
+            daily.choose(pid, view.state.day, view.version, ChoiceInput(option_id=view.state.pending.options[0]["id"]))
+        elif view.state.day >= view.days:
+            daily.finish(pid)
+        else:
+            daily.fast_forward(pid, view.state.day, f"ff-{view.state.day}")
+    llm = FakeLLM(["這一年你遇到不少選擇，你最想先檢討哪一個？"])
+    reply = plan_answer.plan_reply(pid, "s1", LIFE_STEP, "chat", "我這一年的儲蓄率怎麼樣？", [], caller=caller(), llm=llm)
+    assert llm.calls and not reply.fallback, reply.text
+    zone = llm.calls[0]["messages"][1]["content"]
+    assert "get_life_review" in zone and "get_life_month" not in zone

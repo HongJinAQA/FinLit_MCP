@@ -42,7 +42,8 @@ def prepare_life(caller: ToolCaller, profile_id: str, message: str, trigger: str
     is_daily = started and daily.is_daily(profile_id)
     if is_daily and not finished:
         specs.append(("get_life_day", {}, True))
-    elif started:
+    elif started and not is_daily:
+        # 每日人生過完一年後不再預先呼叫本月狀況：月份是舊的每月模擬用的，和年終盤點一起放會超過答案卷的預算（D-111）
         specs.append(("get_life_month", {}, True))
     if finished:
         specs.append(("get_life_review", {}, True))
