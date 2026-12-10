@@ -585,3 +585,24 @@ AI 只負責「聽」：它抽出的每個數字都要能在使用者自己的�
 | system2/life_prepare.py | 每日人生進行中改為預先呼叫 get_life_day，說明寫「第 d 天」 |
 
 一天的流程：畫面計時器觸發 → `daily_service.next_day()` → `days.open_day()` → `db.insert_life_day()`（月底時一起寫 life_months）→ 有選擇事件時計時器停止 → 使用者選擇 → `daily_service.choose()` → 計時器恢復。第 365 天之後 `daily_service.finish()` 月結最後一個月並產生年終盤點。
+
+## 每日人生 Y4：試玩回饋修正（D-79 至 D-82）
+
+規格：docs/spec/architecture_daily.md 第 15 節。
+
+| 檔案 | 做什麼 |
+| --- | --- |
+| scripts/fetch_history.py | `LEAD_START_DATE = "2021-07-01"`：日收盤多下載第 1 天以前約半年（走勢圖用）；除息日與月底比對仍從 2021-12 開始 |
+| data/history/daily_prices.csv | 多 848 列前導行情（8 檔 × 106 個交易日）；2021-12 之後不變 |
+| shared/life/market.py | `price_history()` 回傳（距今第幾個交易日, 收盤），含前導行情、不含日期；`recent_closes()` 改用它 |
+| shared/life/daily_env.py | `EventOption` 新增 income、save、buy／buy_amount、chance 系列、fixed_price；`EventWhen` 新增 market、holding；`RandomEvent.texts`；`option_scaled()` |
+| exercises/life/daily_env.yaml | 隨機事件 11 → 33 個，多數 3 個以上選項；`market_event_move`、`market_event_rate` |
+| shared/life/days.py | `DayState.orders`（預約單）、`_reserve()`、`_run_orders()`（交易日在定期定額之後成交）、`cancel_orders`；`_option_extras()` 處理新的選項效果；`event_text()`；`_random_event()` 在大漲大跌的交易日先抽股市事件 |
+| shared/life/daily_service.py | `price_history()`、`max_shares()` |
+| ui/life_page.py | 控制列「📈 下單買賣」；`_trade_tab()`（持股、最多可買、走勢圖、預約單與取消）；`_feed()` 捲簾＋`feed_entry()`；`_market()` 選一檔看走勢（`st.vega_lite_chart`）＋表格 |
+| config.yaml / shared/config.py | `day_seconds: 3`、`day_seconds_options: [1, 2, 3, 5, 10]`、`feed_days: 60`、`chart_days: 120` |
+
+預約單的流程：休市日按「送出預約單」→ `daily_service.act()` → `days.apply_action()` → `_reserve()` 存進 `DayState.orders` → 下一個交易日 `open_day()` 在 `_dca()` 之後呼叫 `_run_orders()`，以當天收盤價成交（照常判斷預備金與恐慌賣出）。
+
+選項效果的流程：`resolve_choice()` 扣一次性支出 → 加班費、每月支出、發票 → `_option_extras()`：收入、轉入目標儲蓄、買進代稱的標的（`market.code_of()`）、機率結果（`_rand(ctx, day, "chance:事件:選項")`，重玩相同）。
+
