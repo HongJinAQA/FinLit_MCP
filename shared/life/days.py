@@ -46,6 +46,8 @@ from shared.sim import costs
 WEEKDAYS = "一二三四五六日"
 LineKind = Literal["summary", "meal", "bill", "income", "event", "invest", "debt", "market", "info", "action"]
 FreeKind = Literal["expense", "income", "none"]
+PayFrom = Literal["cash", "goal"]
+PAY_FROM_LABELS: dict[str, str] = {"cash": "現金（含預備金）", "goal": "目標儲蓄"}
 FREE_OPTION = "free"
 FREE_LABEL = "其他（自己寫）"
 FREE_TEXT_MAX = 50
@@ -201,6 +203,7 @@ class DayState(BaseModel):
     pending: PendingChoice | None = None
     stats: Stats = Stats()
     orders: list[OrderInput] = []     # 休市日送出的預約單：下一個交易日以收盤價成交（Y4）
+    pay_from: PayFrom = "cash"        # 付款帳戶（Y5，第 16.5 節）：cash 現金（含預備金）或 goal 目標儲蓄
 
 
 class DayResult(BaseModel):
@@ -214,24 +217,30 @@ class DayResult(BaseModel):
 
 
 class ChoiceInput(BaseModel):
-    """使用者對選擇事件的回答；option_id 為 FREE_OPTION 時用 free_text、free_kind、free_amount。"""
+    """使用者對選擇事件的回答；option_id 為 FREE_OPTION 時用 free_text、free_kind、free_amount。
+
+    pay_from 為這一次的付款帳戶（None 用 DayState.pay_from；第 16.5 節）。
+    """
 
     option_id: str
     free_text: str = Field(default="", max_length=FREE_TEXT_MAX)
     free_kind: FreeKind = "expense"
     free_amount: int = Field(default=0, ge=0)
+    pay_from: PayFrom | None = None
 
 
 class DayAction(BaseModel):
     """暫停時的調整（第 8.5 節）。"""
 
-    kind: Literal["trade", "save", "withdraw", "repay", "set_allocation", "set_meals", "cancel_orders"]
+    kind: Literal["trade", "save", "withdraw", "repay", "set_allocation", "set_meals", "cancel_orders",
+                  "set_pay_from"]
     order: OrderInput | None = None
     amount: int = Field(default=0, ge=0)
     debt_name: str | None = None
     allocation: Allocation | None = None
     meals: dict[str, str] = {}
     keep_meals: bool = False
+    pay_from: PayFrom = "cash"
 
 
 # ---------------------------------------------------------------- 工具函式
@@ -402,9 +411,18 @@ def _trade(state: DayState, log: DayLog, order: OrderInput, ctx: DayContext,
 
 
 def _spend(state: DayState, log: DayLog, amount: int, text: str, kind: LineKind, bucket: str) -> None:
-    """扣一筆支出並記帳：bucket 為 living（生活支出）或 event（事件支出）。"""
+    """扣一筆支出並記帳：bucket 為 living（生活支出）或 event（事件支出）。
+
+    付款帳戶是目標儲蓄時先從目標儲蓄付，不夠的部分從現金付；本月 goal_in 減少同樣金額（決策 D-86）。
+    """
     if amount <= 0:
         return
+    if state.pay_from == "goal" and state.life.goal > 0:
+        take = min(amount, state.life.goal)
+        state.life.goal -= take
+        state.life.cash += take
+        state.acc.goal_in -= take
+        text += f"（目標儲蓄支付 {_money(take)}）"
     state.life.cash -= amount
     log.spending += amount
     if bucket == "living":
@@ -844,6 +862,9 @@ def resolve_choice(state: DayState, log: DayLog, choice: ChoiceInput, ctx: DayCo
     if label is None:
         raise DayError("請選擇一個選項")
     before = state.life.cash
+    default_pay = state.pay_from
+    if choice.pay_from is not None:
+        state.pay_from = choice.pay_from
     free = choice.option_id == FREE_OPTION
     log.lines.append(DayLine(text=f"【{pending.title}】{pending.text}", kind="event"))
     if free:
@@ -888,6 +909,7 @@ def resolve_choice(state: DayState, log: DayLog, choice: ChoiceInput, ctx: DayCo
     state.stats.free_choices += 1 if free else 0
     state.stats.events[pending.id] = state.stats.events.get(pending.id, 0) + 1
     state.pending = None
+    state.pay_from = default_pay
     _settle_negative(state, log, ctx)
     log.headline = headline(log, ctx)
     return state, log
@@ -979,6 +1001,9 @@ def apply_action(state: DayState, log: DayLog, action: DayAction, ctx: DayContex
         if debt.high_interest:
             state.acc.high_repaid = True
         record = ActionRecord(kind="repay", text=f"額外還款給「{debt.name}」{_money(paid)}", amount=-paid)
+    elif action.kind == "set_pay_from":
+        state.pay_from = action.pay_from
+        record = ActionRecord(kind="set_pay_from", text=f"之後的支出從「{PAY_FROM_LABELS[action.pay_from]}」付款")
     elif action.kind == "set_allocation":
         if action.allocation is None:
             raise DayError("請輸入新的分配")
