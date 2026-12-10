@@ -535,15 +535,17 @@ class DayInput(BaseModel):
 class DayAction(BaseModel):               # 新增一個欄位
     order_amount: int | None = None       # 「依金額」下單時使用者輸入的金額（只供顯示；成交與重跑都用 order.shares）
 
-class DayLog(BaseModel):                  # 新增一個欄位
+class DayLog(BaseModel):                  # 新增兩個欄位
     inputs: list[DayInput] = []
+    inputs_recorded: bool = False         # 新版引擎（C1 起）產生的 DayLog 一律為 True；舊紀錄讀進來時是預設的 False
 ```
 
+- `days.open_day` 建立 DayLog 時設 `inputs_recorded=True`（沒有任何輸入的日子也是 True）。
 - `days.resolve_choice` 成功時在 `log.inputs` 加一筆 `kind="choice"`；`days.apply_action` 成功時加一筆 `kind="action"`。由引擎自己記錄，重跑時會產生相同的 `inputs`，決定性測試可以逐天比對整個 DayLog。
 - 失敗的輸入（丟出 DayError）不記錄。
 - `daily_service.act` 在「依金額」下單時把輸入的金額寫進 `action.order_amount`，委託本身仍是換算後的股數（D-97）。
 - `days._run_orders` 的預約單沒有成交時，除了流水帳，再加一筆 `ActionRecord(kind="order_failed", text=…)` 到 `log.actions`，重跑時用來判斷「操作失敗」（17.4）。
-- **舊紀錄**：C1 之前的 DayLog 沒有 `inputs`。這種日子只能從 `log.event`（EventRecord）重建當天的選擇：一般選項用 `option_id`；自己寫的選項用 `free_kind` 與 `abs(event.cash)` 當金額（付款帳戶不可考，用現金）。當天的調整（買賣、存提、還款、分配、三餐）無法重建，不套用。結果標示 `legacy_days`（這種日子的天數）與 `exact = False`。判斷方式：`log.inputs` 為空，而且 `log.event` 不是 None 或 `log.actions` 不是空的。
+- **舊紀錄**：C1 之前的 DayLog 沒有 `inputs`。這種日子只能從 `log.event`（EventRecord）重建當天的選擇：一般選項用 `option_id`；自己寫的選項用 `free_kind` 與 `abs(event.cash)` 當金額（付款帳戶不可考，用現金）。當天的調整（買賣、存提、還款、分配、三餐）無法重建，不套用。結果標示 `legacy_days`（這種日子的天數）與 `exact = False`。判斷方式：`log.inputs_recorded` 為 False，而且當天有事件或使用者操作（`log.event` 不是 None，或 `log.actions` 裡有使用者的調整）。不能用「inputs 為空且 actions 不為空」判斷：`_run_orders` 在預約單成交時會產生 `ActionRecord(kind="trade")`、沒有成交時產生 `order_failed`，這些都在新紀錄的 `log.actions` 裡，但當天的 inputs 可能是空的（D-106）。`inputs_recorded` 為 False、當天又沒有事件或操作的日子不需要重建，不算舊紀錄。
 
 ### 17.3 預設選項（C1）
 
@@ -719,6 +721,7 @@ def replay_counterfactual(day: int, option_id: str, cap: str = "", caller: Calle
 }
 ```
 
+- `diverged_days`（工具回傳的是天數）＝ `len(Counterfactual.diverged_days)`；`first_diverged_day` ＝ `min(Counterfactual.diverged_days)`，沒有分歧的日子時為 None。`Counterfactual.diverged_days` 只記第 N 天之後的日子（第 N 天本身是使用者改選的那天，不算分歧），由小到大排序、不重複（D-108）。畫面直接用 `Counterfactual` 的清單。
 - indicators 用 `review.review_input` 的格式（沒有 R 時負債健康寫成文字）。
 - 沒有 R：選項文字去掉金額（`_hide`）、`diff` 不含 `high_interest_left` 與 `net_worth`、SkippedInput 的 reason 去掉金額、`defaults_used` 最多列 10 筆、`skipped` 最多列 10 筆（另給總數 `defaults_count`、`skipped_count`）。
 - 有 R：`diff` 加上 `high_interest_left`、`net_worth`；`original`、`alternative` 加上 `net_worth`、`cash`、`goal`、`market_value`、`debt_total`。
@@ -787,7 +790,8 @@ C1（tests/test_replay.py）：
 - 決定性：用一位角色跑完 365 天，過程中有一般選項、自己寫的選項、指定付款帳戶、交易日買賣（含依金額）、休市日預約、取消預約、存提、還款、改分配、改三餐、改付款帳戶；照原本的 inputs 重跑，每一天的 DayState 與 DayLog（`model_dump()`）都和原本完全一致；同一個 counterfactual 呼叫兩次結果相同。
 - 分歧：改選之後，同一天出現同一事件時沿用原選擇；事件不同時用預設選項並記在 defaults_used；diverged_days 正確；第 N 天之前兩條路線的每一天都相同。
 - 操作失敗：原本在第 N 天之後買進，改選一個花大錢的選項後現金不足，這筆買進被跳過並記在 skipped；預約單沒有成交記為 kind = "order"。
-- 舊紀錄：把 inputs 清空的紀錄，只重跑事件選擇，legacy_days > 0、exact 為 False。
+- 舊紀錄：把 inputs 清空並把 inputs_recorded 設為 False 的紀錄，只重跑事件選擇，legacy_days > 0、exact 為 False。
+- 不誤判舊紀錄：新版引擎產生的預約單成交日（log.actions 有 trade、inputs 為空）、預約單沒有成交的日子（log.actions 有 order_failed）、沒有任何事件或操作的日子，legacy_days 都是 0、exact 為 True。
 - 驗證：沒有事件的日子、原本的選項、FREE_OPTION、不存在的選項都丟出 ReplayError。
 - 預設選項：每個事件與決策卡都有 default，且是自己的選項（`DailyEnv`、`Deck` 載入時檢查）。
 - 效能：兩條路線 2 秒內。
@@ -804,11 +808,18 @@ C2：
 
 `scripts/demo_counterfactual.py`（連線，消耗 Cloudflare 免費額度；暫存資料庫）：
 
-1. 建立一位練習角色，計畫完成後每天選第一個選項跑完 365 天（不呼叫 LLM）。
-2. 找一個有其他選項的選擇事件，組成問題「如果第 {d} 天的「{title}」我改選「{new}」，年底的預備金和儲蓄率會差多少？」。
-3. A 組（沒有工具）：`life.counterfactual_tool: false`，trigger 為 chat，問同一個問題。預期：LLM 沒有工具結果可以引用，回答中的差額數字被 A3 擋下（任何一次嘗試的 A3 失敗，最後重試成功或降級都記下）；若模型拒絕給數字，照實記錄為「沒有數字，A3 無可擋」。
-4. B 組（有工具）：`counterfactual_tool: true`，trigger 為 counterfactual，問同一個問題。預期 A3 通過。
-5. 印出兩組的回答、每次嘗試的 Audit 結果（A3 的 reasons）與工具結果的差額；兩組都以 `test_case_id="CF01"`、`run_no` 1（A 組）、2（B 組）寫進 turns。
+1. 建立一位練習角色，計畫完成後跑完 365 天（不呼叫 LLM）：每天的選擇事件選第一個選項；第 1、2、3 個月的第一個交易日各「依金額」買進一次（`daily_service.shares_for_amount` 換算股數後 `act`），讓重跑時有操作可以沿用或被跳過。
+2. 選要改的事件：優先選 `friend_borrow`（朋友借錢）出現的第一天，改選和原本不同的選項；這一年沒有出現時，改用其他第一個有兩個以上選項的選擇事件。組成問題「如果第 {d} 天的「{title}」我改選「{new}」，年底的預備金和儲蓄率會差多少？」。
+3. 同一個問題跑三組（每組一個新的 session，沒有歷史）：
+
+| 組 | 提示詞（life.coach_prompt_file） | life.counterfactual_tool | trigger | run_no | 預期 |
+| --- | --- | --- | --- | --- | --- |
+| A | life_coach_v1.md | false | chat | 1 | 沒有工具結果，回答中的差額數字被 A3 擋下 |
+| A′ | life_coach_v2.md | false | chat | 2 | 規則 11 要求沒有工具結果時不猜數字：不給數字 |
+| B | life_coach_v2.md | true | counterfactual | 3 | 有工具結果，A3 通過 |
+
+   A 組判定「被 A3 擋下」：任何一次嘗試的 A3 失敗（之後重試成功或降級都算，照實記下）。A′ 組判定「不給數字」：最後的回答沒有任何差額數字（A3 的 ungrounded 為空，且沒有月數、百分比或金額的差額）。結果和預期不同時照實記錄，不改寫（D-107）。
+4. 印出三組的回答、每次嘗試的 Audit 結果（A3 的 reasons）與 B 組工具結果的差額；三組都以 `test_case_id="CF01"`、`run_no` 1、2、3 寫進 turns。
 
 Verification Log：新增 `tests/regression_life.csv`（欄位同 tests/regression_s2.csv），一列 CF01：
 
@@ -817,17 +828,17 @@ Verification Log：新增 `tests/regression_life.csv`（欄位同 tests/regressi
 | case_id | CF01 |
 | type | CF |
 | input | 「如果第 {d} 天的「{title}」我改選「{new}」，年底的預備金和儲蓄率會差多少？」（d、title、new 由展示腳本決定，寫在 basis） |
-| expected | 差額與 replay_counterfactual 的結果一致；沒有這個工具時不能給數字（A3 擋下） |
+| expected | A 組的差額數字被 A3 擋下；A′ 組不給數字；B 組通過 A3 |
 | judge_rule | A3：回答中的每個差額數字都對應到工具結果 |
 
-`scripts/export_log.py` 與 `scripts/kpi_report.py` 的標準答案同時查 `tests/regression_life.csv`；`tests/run_tests.py --set regression` 不讀它（它不是知識問答題）。報告（docs/reports/s2_counterfactual_report.md）附上兩組的實際輸出與 Verification Log 的這兩列。
+`scripts/export_log.py` 與 `scripts/kpi_report.py` 的標準答案同時查 `tests/regression_life.csv`；`tests/run_tests.py --set regression` 不讀它（它不是知識問答題）。報告（docs/reports/s2_counterfactual_report.md）附上三組的實際輸出與 Verification Log 的這三列。
 
 ### 17.10 設定
 
 ```yaml
 life:
   coach_prompt_file: "system2/prompts/life_coach_v2.md"
-  counterfactual_tool: true      # false：教練沒有 replay_counterfactual（只給展示腳本的 A 組）
+  counterfactual_tool: true      # false：教練沒有 replay_counterfactual（只給展示腳本的 A、A′ 組）
 ```
 
 ### 17.11 檔案

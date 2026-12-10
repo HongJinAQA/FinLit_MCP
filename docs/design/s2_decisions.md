@@ -109,3 +109,7 @@
 | D-103 | 2026-12-10 | replay_counterfactual 沒有 R 時只給月數、比例、燈號、等第與淨值的相對差；有 R 才給金額；資產曲線只給畫面 | 沿用 finlit-practice 的權限分級（D 不含原始金額）；365 個淨值數字對教練沒有用，還會占答案卷的預算 | 第 17.5 節 |
 | D-104 | 2026-12-10 | 年終畫面的「如果當初…」用新觸發方式 counterfactual，由 Coordinator 預先呼叫工具放進答案卷；聊天中自己問時由 LLM 呼叫 | 畫面已知 day 與 option_id，預先呼叫不必讓 LLM 猜參數，也保證 A3 有工具結果可以比對；聊天時使用者的說法不固定，交給 LLM 選參數 | TurnRequest.counterfactual；PlanTrigger 加 counterfactual |
 | D-105 | 2026-12-10 | 展示腳本用設定 life.counterfactual_tool: false 拿掉工具，同一個問題比較有無工具；結果以 test_case_id CF01 寫進 turns，標準答案放在新的 tests/regression_life.csv | 用設定切換，不必為了展示改程式；regression_s2.csv 是知識問答的回歸題（run_tests 會照 qa 模式執行），平行人生的案例另放一個檔，export_log 與 kpi_report 一起查 | 模型若拒絕給數字，照實記錄，不改寫結果 |
+| D-106 | 2026-12-10 | 舊紀錄改用明確標記判斷：DayLog 新增 inputs_recorded（新版引擎每天設為 True），舊紀錄＝inputs_recorded 為 False 且當天有事件或使用者操作 | C0 審閱指出：_run_orders 在預約單成交時產生 ActionRecord(kind="trade")，新的 order_failed 也在 log.actions，用「inputs 為空且 actions 不為空」會把新紀錄誤判成舊紀錄 | 第 17.2 節；17.8 加驗收：預約單成交日、預約失敗日、沒有操作的日子都不算舊紀錄 |
+| D-107 | 2026-12-10 | 展示腳本改成三組：A（提示詞 v1、沒有工具）、A′（v2、沒有工具）、B（v2、有工具），run_no 1、2、3 | 只比 A 與 B 時，差異同時來自提示詞與工具，分不出是哪一個的作用；多一組 A′ 可以分開看「v2 的規則 11 讓模型不猜數字」與「有工具後 A3 通過」 | 第 17.9 節；CF01 的 expected 改為三組各自的預期 |
+| D-108 | 2026-12-10 | 工具的 diverged_days 是 Counterfactual.diverged_days 的天數、first_diverged_day 是其中最小的一天（沒有時為 None）；清單只記第 N 天之後、排序且不重複 | C0 的範例只寫了兩個數字，沒有說怎麼從清單產生；改選的第 N 天是使用者的變更，不算「因此不同」的日子 | 第 17.5 節 |
+| D-109 | 2026-12-10 | 展示腳本在前 3 個月的第一個交易日各買進一次，並優先改「朋友借錢」 | 只選第一個選項、不做任何操作的一年，重跑時沒有操作可以沿用或跳過，展示不出分歧規則；朋友借錢的選項差 5,000 元並有連鎖事件（朋友還錢），兩條路線的差額明顯 | 第 17.9 節 |
