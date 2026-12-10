@@ -90,6 +90,15 @@ Commit 訊息的里程碑代號為 [W0] 至 [W2]，例如 feat(plan): [W1] add o
 | Y5 | 第二輪試玩回饋：計算式結果、千分位、AI 的第二個方案、三欄理由與 AI 草擬取捨、付款帳戶、角色的生活條件（使用者 2026-12-10 提出；architecture_daily.md 第 16 節） | life-y5-feedback |
 Commit 訊息的里程碑代號為 [Y0] 至 [Y4]，例如 feat(life): [Y1] add daily engine。
 
+## 平行人生連續開發（使用者於 2026-12-10 授權）
+適用於「如果當初…」的里程碑 C0 至 C2（docs/spec/architecture_daily.md 第 17 節）。C0 完成後停下來給使用者看；C1–C2 依「S2 改版連續開發」第 1–5 條連續開發；決策接續寫在 docs/design/s2_decisions.md（D-98 起）。
+| 代號 | 內容 | 分支 |
+| --- | --- | --- |
+| C0 | 施工規格、決策、提示詞原文 | life-c0-spec |
+| C1 | 資料結構與重跑函式、單元測試 | life-c1-replay |
+| C2 | MCP 工具、教練與允許清單、畫面、連線測試、README、程式導覽、報告 | life-c2-tool |
+Commit 訊息的里程碑代號為 [C0] 至 [C2]，例如 feat(life): [C1] add counterfactual replay。
+
 ## Git 與 GitHub
 1. 遠端儲存庫在 GitHub（私有）；main 分支必須隨時可以執行。
 2. 每個里程碑開一個短分支（名稱見「S2 改版連續開發」；臨時修正用 fix-簡述）。開始前先執行 git switch main 與 git pull，再用 git switch -c 建立分支；合併後刪除該分支（本機與遠端）。
