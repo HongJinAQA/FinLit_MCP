@@ -221,11 +221,20 @@ class LifeMarket:
         return self._require_daily().dividends.get((self.date_of(day).isoformat(), code), 0.0)
 
     def recent_closes(self, code: str, day: int, n: int = 30) -> list[float]:
-        """第 day 天以前（含）最近 n 個交易日的收盤（不含第 1 天以前的資料）。"""
+        """第 day 天以前（含）最近 n 個交易日的收盤；含第 1 天以前的前導行情（architecture_daily.md 第 15 節）。"""
+        return [close for _, close in self.price_history(code, day, n)]
+
+    def price_history(self, code: str, day: int, n: int = 120) -> list[tuple[int, float]]:
+        """第 day 天以前（含）最近 n 個交易日的（距今第幾個交易日, 收盤）；今天（或最近交易日）為 0，之前為負數。
+
+        含第 1 天以前的前導行情，所以第 1 天就有完整的走勢；只回傳相對序號，不回傳日期（盲測）。
+        """
         daily = self._require_daily()
-        i = self._index(code, self.date_of(day).isoformat())
-        first = bisect.bisect_left(daily.dates[code], self.start_date.isoformat())
-        return daily.closes[code][max(first, i - n + 1): i + 1]
+        i = self._index(code, self.date_of(max(day, 1)).isoformat())
+        if i < 0:
+            return [(0, self.price(code, 0))]
+        start = max(0, i - n + 1)
+        return [(k - i, daily.closes[code][k]) for k in range(start, i + 1)]
 
     def blind_terms(self) -> tuple[list[str], dict[str, str]]:
         """盲測不得出現的詞與替換表：代號與名稱換成代稱，年份換成「某一年」。"""
