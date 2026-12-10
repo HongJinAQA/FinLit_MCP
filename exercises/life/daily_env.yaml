@@ -98,6 +98,8 @@ invoice:
   tip: 統一發票單數月 25 日開獎；六獎是末 3 碼和頭獎相同，一張大約只有千分之三的機會。
 
 market_move: 0.02   # 大盤當日漲跌超過這個幅度時，流水帳多一行
+market_event_move: 0.015   # 大盤當日漲跌超過這個幅度時，可能出現「股市大漲／大跌」的選擇事件（Y4）
+market_event_rate: 0.2     # 這種交易日出現股市事件的機率（一年約 60 天，約 12 次）
 
 plain_texts:
   workday:
@@ -168,29 +170,44 @@ fixed_events:
       - {id: home, label: 在家看轉播, cost: 100}
 
 random_events:
+  # Y4（architecture_daily.md 第 15.3 節）：事件由 11 個增加到 33 個，多數有 3 個以上的選項；
+  # 選項除了支出，也有收入（income）、存起來（save）、買進（buy＋buy_amount，用代稱）與機率結果（chance）。
+  # 金額為 2022 年前後台灣常見的示意價格；文字只用代稱，不寫真實代號、名稱或年份（盲測）。
   - id: team_tea
     title: 下午茶團購
     text: 同事在揪團購下午茶，大家都在等你回覆。
+    texts:
+      - 下午三點，群組裡有人喊「團購雞排，要的 +1」。
+      - 同事訂了一家很紅的甜點，問你要不要一起湊免運。
     weight: 3
     when: {weekday: true}
     options:
       - {id: join, label: 跟一份, cost: 120, invoice: true}
+      - {id: tea_bag, label: 自己泡茶包配餅乾, cost: 15}
       - {id: skip, label: 這次不跟}
   - id: bubble_tea
     title: 手搖飲
     text: 經過手搖飲店，第二杯半價的看板好吸引人。
-    weight: 4
+    texts:
+      - 天氣好熱，好想來一杯冰涼的手搖飲。
+      - 手搖飲店推出新口味，門口排了一小段隊伍。
+    weight: 3
     options:
       - {id: buy, label: 買一杯大杯珍奶, cost: 65, invoice: true}
+      - {id: two, label: 買兩杯（第二杯半價，帶一杯給同事）, cost: 100, invoice: true}
+      - {id: tea, label: 改買無糖綠茶, cost: 30, invoice: true}
       - {id: skip, label: 喝白開水就好}
   - id: friends_dinner
     title: 朋友聚餐
     text: 好久不見的朋友約晚餐。
+    texts:
+      - 大學同學難得都在台灣，約這週末聚一聚。
     weight: 3
     when: {weekday: false}
     options:
       - {id: bbq, label: 吃燒肉吃到飽, cost: 800, invoice: true}
       - {id: cheap, label: 改吃平價餐廳, cost: 300, invoice: true}
+      - {id: home, label: 約在家裡，大家各帶一道菜, cost: 200, invoice: true}
       - {id: decline, label: 婉拒，下次再約}
   - id: rainy_delivery
     title: 下大雨
@@ -198,6 +215,7 @@ random_events:
     weight: 2
     options:
       - {id: delivery, label: 叫外送（多付外送費與加價）, cost: 80}
+      - {id: noodle, label: 家裡還有泡麵，煮一碗就好, cost: 30}
       - {id: go, label: 撐傘照常出門}
   - id: cold_clinic
     title: 感冒了
@@ -206,7 +224,7 @@ random_events:
     options:
       - {id: clinic, label: 去診所看病（掛號費與部分負擔）, cost: 250}
       - {id: pharmacy, label: 去藥局買成藥, cost: 180, invoice: true}
-      - {id: rest, label: 多喝水、早點睡}
+      - {id: rest, label: 多喝水、早點睡, chance: 0.3, chance_cost: 400, chance_text: "拖了三天還是沒好，最後去看醫生加買藥，花了 {amount} 元。", miss_text: 睡了一覺，隔天好多了。}
   - id: vehicle_service
     title: 交通工具保養
     text: 里程數到了，該做定期保養了。
@@ -214,7 +232,8 @@ random_events:
     when: {commute: [scooter, car]}
     options:
       - {id: service, label: 去做定期保養, cost: 900, car_cost: 3500, invoice: true}
-      - {id: later, label: 先不保養}
+      - {id: basic, label: 只換機油, cost: 300, car_cost: 1500, invoice: true}
+      - {id: later, label: 先不保養, chance: 0.2, chance_cost: 3000, chance_text: "拖太久，路上出了狀況，修理花了 {amount} 元。", miss_text: 目前還騎（開）得動，先這樣。}
   - id: season_clothes
     title: 換季
     text: 換季了，衣櫃裡好像沒有適合的衣服。
@@ -223,14 +242,18 @@ random_events:
     options:
       - {id: all, label: 網購特價一次買齊, cost: 1200, invoice: true}
       - {id: needed, label: 只買需要的一兩件, cost: 500, invoice: true}
+      - {id: secondhand, label: 去二手衣店挑挑看, cost: 250}
       - {id: none, label: 穿舊的就好}
   - id: overtime
     title: 加班
     text: 主管問你今天能不能留下來加班兩小時。
+    texts:
+      - 專案趕進度，主管問誰今晚可以留下來支援。
     weight: 2
     when: {weekday: true, overtime: true}
     options:
       - {id: stay, label: 留下來加班, overtime_hours: 2}
+      - {id: stay_dinner, label: 留下來加班，順便叫外送當晚餐, overtime_hours: 2, cost: 150}
       - {id: leave, label: 準時下班}
   - id: gym_offer
     title: 健身房推銷
@@ -239,7 +262,7 @@ random_events:
     options:
       - {id: contract, label: 簽年約（之後每月扣款）, monthly: 1200}
       - {id: once, label: 只買一次單次入場, cost: 150, invoice: true}
-      - {id: decline, label: 不用了，謝謝}
+      - {id: park, label: 不用了，去公園跑步就好}
   - id: family_birthday
     title: 家人生日
     text: 家人下週生日。
@@ -247,6 +270,7 @@ random_events:
     options:
       - {id: gift, label: 買一份像樣的禮物, cost: 1500, invoice: true}
       - {id: small, label: 買小禮物, cost: 600, invoice: true}
+      - {id: cake, label: 買一個蛋糕一起慶祝, cost: 450, invoice: true}
       - {id: card, label: 寫一張卡片}
   - id: typhoon
     title: 颱風要來了
@@ -255,4 +279,204 @@ random_events:
     when: {months: [7, 8, 9]}
     options:
       - {id: stock, label: 跟著去囤糧, cost: 500, invoice: true}
+      - {id: little, label: 只買泡麵和水, cost: 200, invoice: true}
       - {id: normal, label: 家裡還有吃的，照常生活}
+
+  # ---- Y4 新增：生活
+  - id: secondhand_sale
+    title: 整理房間
+    text: 整理房間時翻出一堆用不到的東西：舊耳機、沒拆封的小家電、看完的書。
+    weight: 2
+    when: {weekday: false}
+    options:
+      - {id: sell, label: 上二手平台拍賣（不一定賣得掉）, chance: 0.6, chance_income: 900, chance_text: "有人下標了！賣掉幾樣東西，收入 {amount} 元。", miss_text: 掛了幾天都沒人問，先收起來。}
+      - {id: shop, label: 一次賣給二手店（比較便宜但馬上拿到錢）, income: 400}
+      - {id: give, label: 送給需要的朋友}
+      - {id: keep, label: 先放著，說不定以後會用到}
+  - id: phone_broken
+    title: 手機摔到了
+    text: 手機從桌上摔下來，螢幕裂了一條線。
+    weight: 1
+    options:
+      - {id: repair, label: 送原廠換螢幕, cost: 3500, invoice: true, fixed_price: true}
+      - {id: new, label: 乾脆換一支新手機, cost: 15000, invoice: true, fixed_price: true}
+      - {id: shop, label: 去路邊手機行換副廠螢幕, cost: 1500, fixed_price: true}
+      - {id: tape, label: 貼保護貼繼續用}
+  - id: streaming
+    title: 影音串流
+    text: 朋友在揪合租影音串流帳號，一個帳號四個人分。
+    weight: 1
+    options:
+      - {id: share, label: 跟朋友合租, monthly: 100, fixed_price: true}
+      - {id: own, label: 自己訂一個方案, monthly: 330, fixed_price: true}
+      - {id: none, label: 不用了，看免費的就好}
+  - id: weekend_gig
+    title: 週末打工
+    text: 朋友的店週末缺人手，問你能不能來幫忙一天。
+    texts:
+      - 有人在社群上找週末的活動工作人員，一天現領。
+    weight: 2
+    when: {weekday: false}
+    options:
+      - {id: full, label: 去幫忙一整天, income: 1600}
+      - {id: half, label: 只能去半天, income: 800}
+      - {id: rest, label: 週末想好好休息}
+  - id: wedding
+    title: 喜帖
+    text: 收到朋友的喜帖，婚宴在下個月。
+    weight: 1
+    options:
+      - {id: big, label: 帶伴一起去，包 3,600 元, cost: 3600, fixed_price: true}
+      - {id: normal, label: 自己去，包 2,200 元, cost: 2200, fixed_price: true}
+      - {id: gift_only, label: 不出席，禮到人不到包 1,600 元, cost: 1600, fixed_price: true}
+      - {id: bless, label: 傳訊息祝福就好}
+  - id: summer_power
+    title: 夏天電費
+    text: 天氣越來越熱，冷氣要開多久呢？
+    weight: 2
+    when: {months: [6, 7, 8]}
+    options:
+      - {id: all_day, label: 冷氣開整天，舒服最重要, cost: 1500}
+      - {id: smart, label: 冷氣設 26 度配電風扇, cost: 600}
+      - {id: fan, label: 只吹電風扇, cost: 150}
+  - id: haircut
+    title: 頭髮太長了
+    text: 頭髮長到遮住眼睛，該剪了。
+    weight: 2
+    options:
+      - {id: quick, label: 去快剪店, cost: 150}
+      - {id: salon, label: 去髮廊剪＋洗, cost: 500}
+      - {id: perm, label: 順便燙染換個造型, cost: 2500}
+  - id: concert
+    title: 演唱會開賣
+    text: 喜歡的歌手要開演唱會，今天中午開賣。
+    weight: 1
+    options:
+      - {id: vip, label: 搶搖滾區, cost: 3800, chance: 0.4, chance_income: 3800, chance_text: "沒搶到票，錢全部退回來了（{amount} 元）。", miss_text: 搶到了！, fixed_price: true}
+      - {id: cheap, label: 買看台區, cost: 1800, fixed_price: true}
+      - {id: online, label: 等線上直播, cost: 300, fixed_price: true}
+      - {id: none, label: 這次不去}
+  - id: traffic_ticket
+    title: 收到罰單
+    text: 收到一張違規停車的罰單。
+    weight: 1
+    when: {commute: [scooter, car]}
+    options:
+      - {id: pay, label: 馬上去超商繳, cost: 600, fixed_price: true}
+      - {id: appeal, label: 拍照申訴看看, chance: 0.7, chance_cost: 600, chance_text: "申訴沒過，還是要繳 {amount} 元。", miss_text: 申訴成功，不用繳。, fixed_price: true}
+  - id: appliance
+    title: 家電故障
+    text: 洗衣機突然不會脫水了。
+    weight: 1
+    options:
+      - {id: new, label: 直接買一台新的, cost: 12000, invoice: true}
+      - {id: repair, label: 請師傅來修, cost: 1500}
+      - {id: laundromat, label: 先去自助洗衣店, cost: 200}
+  - id: coffee
+    title: 咖啡寄杯
+    text: 便利商店的咖啡寄杯在打折，買 10 杯送 2 杯。
+    weight: 2
+    when: {weekday: true}
+    options:
+      - {id: bulk, label: 買 12 杯寄著慢慢喝, cost: 450, invoice: true}
+      - {id: one, label: 今天買一杯就好, cost: 55, invoice: true}
+      - {id: home, label: 在家自己泡, cost: 10}
+  - id: temple
+    title: 新年拜拜
+    text: 新年到了，家人問你要不要一起去廟裡安太歲、點光明燈。
+    weight: 3
+    when: {months: [1, 2]}
+    options:
+      - {id: full, label: 安太歲加點光明燈, cost: 1200}
+      - {id: one, label: 只點一盞光明燈, cost: 600}
+      - {id: pray, label: 一起去拜拜，添點香油錢, cost: 100}
+  - id: friend_borrow
+    title: 朋友借錢
+    text: 朋友說這個月手頭很緊，想跟你借錢。
+    weight: 1
+    options:
+      - {id: big, label: 借他 5,000 元, cost: 5000, chance: 0.5, chance_income: 5000, chance_text: "朋友月底就還錢了（{amount} 元），還請你喝了一杯飲料。", miss_text: 朋友說之後再還，不知道要等多久。, fixed_price: true}
+      - {id: small, label: 借他 1,000 元就好, cost: 1000, fixed_price: true}
+      - {id: help, label: 不借錢，陪他一起想辦法}
+  - id: bank_promo
+    title: 數位帳戶優惠
+    text: 銀行推出數位帳戶，存款前幾萬元有較高的活存利率。
+    weight: 1
+    options:
+      - {id: big, label: 開戶，轉 10,000 元到目標儲蓄, save: 10000}
+      - {id: small, label: 先轉 3,000 元試試, save: 3000}
+      - {id: none, label: 太麻煩，維持現狀}
+  - id: insurance_pitch
+    title: 保險業務
+    text: 認識的業務員推薦一張儲蓄險，說「每個月存一點，十年後領回」。
+    weight: 1
+    options:
+      - {id: sign, label: 當場簽約（之後每月扣款）, monthly: 3000, fixed_price: true}
+      - {id: think, label: 先拿資料回家研究}
+      - {id: decline, label: 婉拒}
+  - id: finance_course
+    title: 理財課程
+    text: 網路上有一門理財線上課在打折，宣傳說「學會就能財務自由」。
+    weight: 1
+    options:
+      - {id: buy, label: 買下線上課, cost: 2000, fixed_price: true}
+      - {id: library, label: 去圖書館借幾本理財書}
+      - {id: free, label: 看免費的公開資訊就好}
+
+  # ---- Y4 新增：投資（用代稱；買進以當天或最近交易日的收盤價成交）
+  - id: stock_tip
+    title: 同事報明牌
+    text: 同事神秘地說：「股票 B 最近很強，再不買就來不及了！」
+    weight: 2
+    when: {weekday: true}
+    options:
+      - {id: follow, label: 跟著買股票 B, buy: 股票 B, buy_amount: 5000}
+      - {id: etf, label: 不買個股，改買 ETF A, buy: ETF A, buy_amount: 3000}
+      - {id: ignore, label: 聽聽就好，不跟}
+  - id: dividend_etf
+    title: 高股息 ETF
+    text: 朋友說 ETF B 每季都配息，「就像每三個月多領一次薪水」。
+    weight: 1
+    options:
+      - {id: buy, label: 買一些 ETF B, buy: ETF B, buy_amount: 3000}
+      - {id: research, label: 先查查看配息跟股價的關係}
+      - {id: decline, label: 不買}
+  - id: market_dip
+    title: 股市大跌
+    text: 新聞頭條：「台股重挫」，網路上一片哀號。
+    texts:
+      - 今天股市一片綠油油，群組裡有人說「要不要先跑」。
+    weight: 6
+    when: {market: down}
+    options:
+      - {id: buy_more, label: 趁跌加碼 ETF A, buy: ETF A, buy_amount: 3000}
+      - {id: save, label: 不碰股票，存 2,000 元到目標儲蓄, save: 2000}
+      - {id: hold, label: 照原本的計畫，什麼都不做}
+  - id: market_rally
+    title: 股市大漲
+    text: 股市大漲，朋友在群組炫耀這個月賺了多少。
+    texts:
+      - 新聞說台股今天強彈，好像大家都賺錢了。
+    weight: 6
+    when: {market: up}
+    options:
+      - {id: chase, label: 追進股票 A, buy: 股票 A, buy_amount: 5000}
+      - {id: etf, label: 小買一點 ETF A, buy: ETF A, buy_amount: 2000}
+      - {id: hold, label: 照原本的計畫，什麼都不做}
+  - id: check_portfolio
+    title: 看一下帳戶
+    text: 午休滑手機，順手打開證券 App 看了一下自己的持股。
+    weight: 2
+    when: {holding: true}
+    options:
+      - {id: more, label: 再買一點 ETF A, buy: ETF A, buy_amount: 2000}
+      - {id: save, label: 不加碼，存 1,000 元到目標儲蓄, save: 1000}
+      - {id: close, label: 關掉 App，不要一直看}
+  - id: lottery
+    title: 彩券行
+    text: 經過彩券行，看板寫著「頭獎上看 3 億」。
+    weight: 1
+    options:
+      - {id: one, label: 買一注大樂透, cost: 50, chance: 0.0177, chance_income: 400, chance_text: "對了 3 個號碼，中普獎 {amount} 元！", miss_text: 沒中。小知識：大樂透中普獎（3 個號碼）的機率約 1.8%。, fixed_price: true}
+      - {id: scratch, label: 買一張 200 元刮刮樂, cost: 200, chance: 0.25, chance_income: 200, chance_text: "刮中 {amount} 元，剛好回本。", miss_text: 沒中。, fixed_price: true}
+      - {id: decline, label: 不買}

@@ -90,6 +90,10 @@ class EventOption(BaseModel):
 
     cost：一次性支出（乘城市係數）；car_cost：開車通勤時改用的支出；income_factor：支出 = 月收入 × 係數（百元）；
     overtime_hours：加班收入 = 月薪 ÷ 240 × 1.34 × 時數；monthly：之後每月的持續性支出（乘城市係數）。
+    Y4（architecture_daily.md 第 15.3 節）：income：一次性收入（不乘係數）；save：從現金轉入目標儲蓄；
+    buy＋buy_amount：以當天（或最近交易日）收盤買進代稱 buy 的標的，最多 buy_amount 元（含手續費、不超過現金）；
+    chance：選了之後以種子決定的機率，發生時再支出 chance_cost 或收入 chance_income，並顯示 chance_text，沒發生顯示 miss_text。
+    fixed_price：全國一致的價格（彩券、罰單、紅包、線上訂閱等），支出不乘城市係數。
     """
 
     id: str
@@ -100,23 +104,39 @@ class EventOption(BaseModel):
     overtime_hours: float = Field(default=0, ge=0)
     monthly: int = Field(default=0, ge=0)
     invoice: bool = False
+    income: int = Field(default=0, ge=0)
+    save: int = Field(default=0, ge=0)
+    buy: str | None = None
+    buy_amount: int = Field(default=0, ge=0)
+    chance: float = Field(default=0, ge=0, le=1)
+    chance_cost: int = Field(default=0, ge=0)
+    chance_income: int = Field(default=0, ge=0)
+    chance_text: str = ""
+    miss_text: str = ""
+    fixed_price: bool = False
 
 
 class EventWhen(BaseModel):
-    """隨機事件的條件；None 或空白代表不限。"""
+    """隨機事件的條件；None 或空白代表不限。
+
+    market：當天是交易日，且大盤漲跌達 market_event_move（up 為漲、down 為跌）；holding：是否持有任何標的。
+    """
 
     weekday: bool | None = None
     months: list[int] = []
     commute: list[str] = []
     overtime: bool | None = None
+    market: Literal["up", "down"] | None = None
+    holding: bool | None = None
 
 
 class RandomEvent(BaseModel):
-    """隨機的選擇事件。"""
+    """隨機的選擇事件；texts 有內容時，事件文字以種子從 text 與 texts 中選一個（Y4）。"""
 
     id: str
     title: str
     text: str
+    texts: list[str] = []
     weight: int = Field(gt=0)
     when: EventWhen = EventWhen()
     options: list[EventOption]
@@ -180,6 +200,8 @@ class DailyEnv(BaseModel):
     festival_bonus: list[str]
     invoice: Invoice
     market_move: float
+    market_event_move: float = 0.015
+    market_event_rate: float = Field(default=0.2, ge=0, le=1)
     plain_texts: dict[str, list[str]]
     fixed_events: list[FixedEvent]
     random_events: list[RandomEvent]
@@ -290,7 +312,12 @@ def option_cost(env: DailyEnv, option: EventOption, person: Person, monthly_inco
     if option.income_factor:
         return calc.money(monthly_income * option.income_factor / 100) * 100
     base = option.car_cost if person.commute == "car" and option.car_cost is not None else option.cost
-    return scaled(base, env.city(person.city).factor)
+    return option_scaled(env, option, base, person)
+
+
+def option_scaled(env: DailyEnv, option: EventOption, base: int, person: Person) -> int:
+    """選項的金額（一次性支出、每月支出或機率支出）換算成實際金額：fixed_price 時不乘城市係數。"""
+    return base if option.fixed_price else scaled(base, env.city(person.city).factor)
 
 
 def overtime_income(option: EventOption, monthly_salary: int) -> int:
