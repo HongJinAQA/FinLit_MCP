@@ -856,3 +856,10 @@ scripts/demo_counterfactual.py           # 展示腳本（新）
 tests/test_replay.py                     # （新）
 tests/regression_life.csv                # Verification Log 的 CF01（新）
 ```
+
+### 17.12 實作紀錄（C1）
+
+- `replay.replay` 回傳 `Route`（states、logs、months、notes），比 17.4 的 tuple 多了 MonthLog 清單，年終指標直接用它算。
+- 服務多一個 `daily_service.replay_inputs(profile_id)`：讀出（引擎環境, 第 0 天, 第 1..n 天的紀錄, 存檔的最後狀態），測試與 `counterfactual` 共用。
+- 測試的使用者 profile_id 每次不同，事件也不同；需要特定情境的測試（操作失敗、預約單沒有成交）會依序找出符合條件的日子，而不是固定某一天。
+- 一年 365 天重跑一條路線約 0.2 秒；`counterfactual` 重跑兩條、再開一次第 N 天，在測試機上約 0.5 秒。

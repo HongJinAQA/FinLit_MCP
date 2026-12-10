@@ -656,3 +656,20 @@ AI 的方案的流程：第 4 步按「存好我的方案」→ `flow.save_scena
 - 問題：YAML 的 flow mapping（`{id: big, label: 借他 5,000 元}`）裡，逗號是欄位分隔符號，沒加引號的「5,000」會把文字切成 label「借他 5」與一個多出來的鍵「000 元」。pydantic 模型忽略多出來的鍵，載入不會報錯，只有畫面文字被切斷。
 - 修正：`exercises/life/daily_env.yaml` 17 個選項文字（喜帖、朋友借錢、數位帳戶、高股息 ETF、股市大跌／大漲、看一下帳戶、房東漲房租、虛擬貨幣、家裡要用錢、借出去的錢）與 `exercises/plan/plan_*.yaml` 12 個事件文字加上引號。
 - 防止再發生：`tests/test_yaml_files.py` 讀取 `exercises/` 底下所有 YAML，找值為 None、以數字開頭的鍵；修正前這個測試會失敗。
+
+## 平行人生 C1：每天記下輸入、預設選項、重跑（分支 life-c1-replay）
+
+讀程式的順序：
+
+1. `shared/life/days.py`
+   - `DayInput`：使用者在某一天的一個輸入（完整的 `ChoiceInput` 或 `DayAction`）。
+   - `DayLog.inputs`、`DayLog.inputs_recorded`：`open_day` 一律設 `inputs_recorded=True`；`resolve_choice`、`apply_action` 成功時由引擎自己把輸入加進 `inputs`，所以照原本輸入重跑時連 `inputs` 都會一樣。
+   - `DayAction.order_amount`：「依金額」下單時輸入的金額，只供顯示，成交與重跑都用股數（D-102）。
+   - `_run_orders`：預約單沒有成交時多記一筆 `ActionRecord(kind="order_failed")`。
+2. `exercises/life/daily_env.yaml`、`cards.yaml` 的 `default`；`DailyEnv._check_follow` 與 `cards.load_deck` 在載入時檢查 default 是自己的選項（第 17.3 節的表）。
+3. `shared/life/replay.py`（純函式）
+   - `replay(ctx, day0, logs, change)`：從第 0 天逐天 `open_day` → 選擇（`_choose` 依分歧規則：第 N 天換選項、同一事件沿用、不同事件用 `default_option`）→ 照順序套用原本的調整（失敗就跳過）→ 比對新出現的 `order_failed`；最後照 `daily_service.finish` 月結。
+   - `is_legacy`、`recorded_inputs`：舊紀錄只能從 EventRecord 重建選擇（D-106）。
+   - `counterfactual`：驗證參數，重跑原本與改選兩條路線，用 `review.indicators`、`review.reference_grade` 算年終指標，`diff` 一律是「如果當初 − 原本」。
+4. `shared/life/daily_service.py`：`replay_inputs` 讀資料庫、`counterfactual` 檢查已過完一年後呼叫 replay。
+5. `tests/test_replay.py`：模組共用一位跑完一年、做過各種操作的使用者；決定性測試逐天比對 `model_dump()`。
