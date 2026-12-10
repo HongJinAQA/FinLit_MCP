@@ -87,6 +87,7 @@ Commit 訊息的里程碑代號為 [W0] 至 [W2]，例如 feat(plan): [W1] add o
 | Y2 | 資料表、服務、每日畫面、年終一年回顧 | life-y2-daily-ui |
 | Y3 | MCP 工具與教練銜接、連線測試、README、程式導覽、總報告 | life-y3-polish |
 | Y4 | 試玩回饋修正：下單入口與預約單、每天 3 秒與捲簾、事件多樣化、含前導行情的走勢圖（使用者 2026-12-10 試玩後提出） | life-y4-feedback |
+| Y5 | 第二輪試玩回饋：計算式結果、千分位、AI 的第二個方案、三欄理由與 AI 草擬取捨、付款帳戶、角色的生活條件（使用者 2026-12-10 提出；architecture_daily.md 第 16 節） | life-y5-feedback |
 Commit 訊息的里程碑代號為 [Y0] 至 [Y4]，例如 feat(life): [Y1] add daily engine。
 
 ## Git 與 GitHub

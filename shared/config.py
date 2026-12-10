@@ -205,7 +205,7 @@ class PlanSettings(BaseModel):
 
     prompt_version: str = "plan-v2"
     coach_prompt_file: str = "system2/prompts/plan_coach_v2.md"
-    grader_prompt_file: str = "system2/prompts/plan_grader_v2.md"
+    grader_prompt_file: str = "system2/prompts/plan_grader_v3.md"
     rules_file: str = "rules/plan_rules_2026.yaml"
     personas_dir: str = "exercises/plan"
     months: int = 12
@@ -227,6 +227,10 @@ class PlanSettings(BaseModel):
     intake_history_turns: int = 6
     report_max_reruns: int = 3
     scenario_horizon_months: int = 60
+    # 第二輪試玩回饋（docs/spec/architecture_daily.md 第 16.8 節）
+    alt_prompt_file: str = "system2/prompts/plan_alt_v1.md"
+    tradeoff_prompt_file: str = "system2/prompts/plan_tradeoff_v1.md"
+    alt_max_reruns: int = 3
 
 
 class LifeSettings(BaseModel):

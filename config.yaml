@@ -108,7 +108,7 @@ ui:
 plan:
   prompt_version: "plan-v2"
   coach_prompt_file: "system2/prompts/plan_coach_v2.md"
-  grader_prompt_file: "system2/prompts/plan_grader_v2.md"
+  grader_prompt_file: "system2/prompts/plan_grader_v3.md"   # Y5：理由改成三欄
   rules_file: "rules/plan_rules_2026.yaml"
   personas_dir: "exercises/plan"
   months: 12                  # 方案試算與練習的月數
@@ -130,6 +130,10 @@ plan:
   intake_history_turns: 6       # 送給資料蒐集員的最近對話輪數
   report_max_reruns: 3          # 報告「重新產生」每個檔案版本最多幾次
   scenario_horizon_months: 60   # 方案比較的試算月數（找出達成月份用）
+  # 第二輪試玩回饋（docs/spec/architecture_daily.md 第 16.8 節）
+  alt_prompt_file: "system2/prompts/plan_alt_v1.md"            # 方案設計員：AI 提出第二個方案
+  tradeoff_prompt_file: "system2/prompts/plan_tradeoff_v1.md"  # 取捨草擬員
+  alt_max_reruns: 3              # 每個「你的方案」最多請 AI 重新提出幾次
 # ---------- 模擬財務人生（docs/spec/architecture_life.md） ----------
 life:
   history_dir: "data/history"           # 2022 年真實行情（scripts/fetch_history.py 下載），直接讀 CSV、不匯入資料庫

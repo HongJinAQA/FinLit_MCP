@@ -142,3 +142,18 @@ def test_quote_uses_today_close() -> None:
     daily.fast_forward(pid, 0, "ff", max_days=3)
     q = daily.quote(pid, OrderInput(code="0050", side="buy", shares=10))
     assert q.price == life.load_market().close("0050", daily.today(pid).state.day)
+
+
+def test_persona_setup_can_be_adjusted() -> None:
+    """練習角色的生活條件可以調整（第 16.6 節）：沒有選的沿用角色；改城市或通勤時不顯示角色介紹；職業不變。"""
+    pid = ready_for_life()
+    base = daily.preview_setup(pid).person
+    assert base.city == "new_taipei" and base.intro
+    same = daily.preview_setup(pid, daily.DailySetup(city="new_taipei", commute="scooter", festival_bonus=2000)).person
+    assert same == base
+    moved = daily.preview_setup(pid, daily.DailySetup(city="taipei", commute="mrt", occupation="freelance",
+                                                      festival_bonus=0)).person
+    assert moved.city == "taipei" and moved.commute == "mrt" and moved.festival_bonus == 0
+    assert moved.intro == "" and moved.occupation == base.occupation and moved.payday == base.payday
+    daily.start_daily(pid, None, daily.DailySetup(city="taipei"))
+    assert daily.today(pid).person.city == "taipei"

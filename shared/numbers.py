@@ -285,3 +285,22 @@ def matches(m: NumberMention, v: float, rel_tol: float = 0.001, money_abs: float
         candidates.append(v / 100)
     target = abs(m.value)
     return any(abs(target - abs(c)) <= tolerance(m, c, rel_tol, money_abs) for c in candidates)
+
+
+_BARE_INT = re.compile(r"(?<![\d,.])(\d{4,})(?![\d,]|\.\d)")
+
+
+def group_digits(text: str) -> str:
+    """畫面顯示用：4 位以上、沒有千分位的整數加上逗號（第 16.2 節）。
+
+    小數、已有逗號的數字與「19xx／20xx 年」不改；查核仍以原文進行。
+    """
+    def repl(m: re.Match) -> str:
+        """一個整數加上千分位。"""
+        digits = m.group(1)
+        rest = text[m.end():m.end() + 2].lstrip()
+        if len(digits) == 4 and digits[:2] in ("19", "20") and rest.startswith("年"):
+            return digits
+        return f"{int(digits):,}"
+
+    return _BARE_INT.sub(repl, text)
