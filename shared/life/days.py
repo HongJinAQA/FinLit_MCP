@@ -127,6 +127,42 @@ class ActionRecord(BaseModel):
     amount: int = 0
 
 
+class ChoiceInput(BaseModel):
+    """使用者對選擇事件的回答；option_id 為 FREE_OPTION 時用 free_text、free_kind、free_amount。
+
+    pay_from 為這一次的付款帳戶（None 用 DayState.pay_from；第 16.5 節）。
+    """
+
+    option_id: str
+    free_text: str = Field(default="", max_length=FREE_TEXT_MAX)
+    free_kind: FreeKind = "expense"
+    free_amount: int = Field(default=0, ge=0)
+    pay_from: PayFrom | None = None
+
+
+class DayAction(BaseModel):
+    """暫停時的調整（第 8.5 節）。"""
+
+    kind: Literal["trade", "save", "withdraw", "repay", "set_allocation", "set_meals", "cancel_orders",
+                  "set_pay_from"]
+    order: OrderInput | None = None
+    amount: int = Field(default=0, ge=0)
+    debt_name: str | None = None
+    allocation: Allocation | None = None
+    meals: dict[str, str] = {}
+    keep_meals: bool = False
+    pay_from: PayFrom = "cash"
+    order_amount: int | None = None   # 「依金額」下單時輸入的金額（只供顯示；成交與重跑都用 order.shares，D-102）
+
+
+class DayInput(BaseModel):
+    """使用者在某一天的一個輸入（依發生順序）；平行人生重跑時照順序重新套用（第 17.2 節）。"""
+
+    kind: Literal["choice", "action"]
+    choice: ChoiceInput | None = None
+    action: DayAction | None = None
+
+
 class DayLog(BaseModel):
     """一天的明細。"""
 
@@ -144,6 +180,8 @@ class DayLog(BaseModel):
     event: EventRecord | None = None
     actions: list[ActionRecord] = []
     market_moves: list[dict] = []
+    inputs: list[DayInput] = []        # 使用者當天的每個輸入，依發生順序（第 17.2 節）
+    inputs_recorded: bool = False      # 新版引擎產生的紀錄為 True；舊紀錄為 False（D-106）
 
     @property
     def date_label(self) -> str:
@@ -224,33 +262,6 @@ class DayResult(BaseModel):
     month_log: MonthLog | None = None
     month_card: dict | None = None
     month_state: LifeState | None = None      # 月底的帳面（life_months 的 state）
-
-
-class ChoiceInput(BaseModel):
-    """使用者對選擇事件的回答；option_id 為 FREE_OPTION 時用 free_text、free_kind、free_amount。
-
-    pay_from 為這一次的付款帳戶（None 用 DayState.pay_from；第 16.5 節）。
-    """
-
-    option_id: str
-    free_text: str = Field(default="", max_length=FREE_TEXT_MAX)
-    free_kind: FreeKind = "expense"
-    free_amount: int = Field(default=0, ge=0)
-    pay_from: PayFrom | None = None
-
-
-class DayAction(BaseModel):
-    """暫停時的調整（第 8.5 節）。"""
-
-    kind: Literal["trade", "save", "withdraw", "repay", "set_allocation", "set_meals", "cancel_orders",
-                  "set_pay_from"]
-    order: OrderInput | None = None
-    amount: int = Field(default=0, ge=0)
-    debt_name: str | None = None
-    allocation: Allocation | None = None
-    meals: dict[str, str] = {}
-    keep_meals: bool = False
-    pay_from: PayFrom = "cash"
 
 
 # ---------------------------------------------------------------- 工具函式
@@ -779,7 +790,7 @@ def open_day(state: DayState, ctx: DayContext) -> DayResult:
         month_state = state.life.model_copy(deep=True)
     month, mday, weekday = ctx.market.month_day(day)
     log = DayLog(day=day, month=month, mday=mday, weekday=weekday, trading=ctx.market.is_trading(day),
-                 holiday=holiday_of(ctx, day))
+                 holiday=holiday_of(ctx, day), inputs_recorded=True)
     state.day = day
     sched = ctx.env.schedule
     if mday == sched.bills_day:
@@ -965,6 +976,7 @@ def resolve_choice(state: DayState, log: DayLog, choice: ChoiceInput, ctx: DayCo
     state.stats.events[pending.id] = state.stats.events.get(pending.id, 0) + 1
     state.pending = None
     state.pay_from = default_pay
+    log.inputs.append(DayInput(kind="choice", choice=choice.model_copy(deep=True)))
     _settle_negative(state, log, ctx)
     log.headline = headline(log, ctx)
     return state, log
@@ -1005,7 +1017,9 @@ def _run_orders(state: DayState, log: DayLog, ctx: DayContext) -> None:
             log.actions.append(ActionRecord(kind="trade", text=log.lines[-1].text, amount=trade.cash_change))
         else:
             state.acc.trades.pop()
-            log.lines.append(DayLine(text=f"預約單沒有成交（{trade.reason}）：{_order_text(order, ctx)}", kind="invest"))
+            text = f"預約單沒有成交（{trade.reason}）：{_order_text(order, ctx)}"
+            log.lines.append(DayLine(text=text, kind="invest"))
+            log.actions.append(ActionRecord(kind="order_failed", text=text))
 
 
 def apply_action(state: DayState, log: DayLog, action: DayAction, ctx: DayContext) -> tuple[DayState, DayLog]:
@@ -1067,6 +1081,7 @@ def apply_action(state: DayState, log: DayLog, action: DayAction, ctx: DayContex
     else:
         record = _set_meals(state, log, action, ctx)
     log.actions.append(record)
+    log.inputs.append(DayInput(kind="action", action=action.model_copy(deep=True)))
     log.lines.append(DayLine(text=f"調整：{record.text}", amount=record.amount, kind="action"))
     _settle_negative(state, log, ctx)
     log.headline = headline(log, ctx)

@@ -523,7 +523,7 @@ def _trade_tab(pid: str, view: daily.TodayView) -> None:
         st.caption(f"以{when} {q.price:g} 元試算 {shares:,} 股：成交金額 {money(q.amount)}、手續費 {money(q.fee)}、"
                    f"證交稅 {money(q.tax)}，現金變化 {q.cash_change:+,} 元")
         if st.button("送出" if trading else "送出預約單", key=f"life_trade_go_{day}", type="primary"):
-            _act(pid, view, DayAction(kind="trade", order=order))
+            _act(pid, view, DayAction(kind="trade", order=order, order_amount=amount if by == "amount" else None))
     if view.state.orders:
         market = life.load_market()
         st.markdown("**預約單**（下一個交易日以收盤價成交）  \n" + "  \n".join(

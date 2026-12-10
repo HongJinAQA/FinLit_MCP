@@ -6,6 +6,7 @@ schedule: {1: yearend, 2: budget, 3: market, 4: credit, 5: tax, 6: market, 7: li
 cards:
   # ---------------- 年終（M1）
   - id: bonus_split
+    default: save_all
     category: yearend
     afp: M1
     title: 年終獎金怎麼用？
@@ -27,6 +28,7 @@ cards:
 
   # ---------------- 預算與消費（M1）
   - id: phone_broken
+    default: repair
     category: budget
     afp: M1
     title: 手機摔壞了
@@ -46,6 +48,7 @@ cards:
     kind: event
     effects: {cash: "-amount"}
   - id: subscriptions
+    default: keep
     category: budget
     afp: M1
     title: 訂閱越來越多
@@ -57,6 +60,7 @@ cards:
       - {id: trim, label: 只留常用的一半, effects: {living_delta: "+amount*0.5"}}
       - {id: cancel, label: 全部取消, effects: {}}
   - id: year_end_trip
+    default: dinner
     category: budget
     afp: M1
     title: 年底聚餐與跨年旅行
@@ -69,6 +73,7 @@ cards:
 
   # ---------------- 投資與市場（M4）：依真實行情出現
   - id: hot_stock
+    default: skip
     category: market
     afp: M4
     title: 同事推薦熱門股
@@ -93,6 +98,7 @@ cards:
 
   # ---------------- 信用與負債（M1）
   - id: zero_interest
+    default: skip
     category: credit
     afp: M1
     title: 週年慶 0 利率分期
@@ -103,6 +109,7 @@ cards:
       - {id: buy_installment, label: 分 10 期買, effects: {debt: {name: 家電分期, principal: "+amount", annual_rate: 0.0, months: 10}}, over_plan: true}
       - {id: skip, label: 不買，舊的還能用, effects: {}}
   - id: min_payment
+    default: pay_full
     category: credit
     afp: M1
     title: 卡費只繳最低應繳？
@@ -142,6 +149,7 @@ cards:
     effects: {cash: "-amount"}
     if_insured: {cash: "-amount*0.1"}
   - id: family_support
+    default: help_half
     category: life
     afp: M1
     title: 家人需要支援
@@ -163,6 +171,7 @@ cards:
 
   # ---------------- 詐騙（跨模組）
   - id: fake_invest_group
+    default: verify
     category: fraud
     afp: M4
     title: 投資群組的「老師」
@@ -173,6 +182,7 @@ cards:
       - {id: transfer, label: 先匯一點試試看, effects: {cash: "-amount", fraud: victim}}
       - {id: verify, label: 不匯款，打 165 查證, effects: {fraud: avoided}}
   - id: fake_service
+    default: hang_up
     category: fraud
     afp: M1
     title: 自稱客服的電話
