@@ -79,14 +79,15 @@ Commit 訊息的里程碑代號為 [F0] 至 [F5]，例如 feat(plan): [F1] add s
 Commit 訊息的里程碑代號為 [W0] 至 [W2]，例如 feat(plan): [W1] add one-time savings withdrawal。
 
 ## 每日人生改版連續開發（使用者於 2026-12-04 授權：「自行評估與開發，等我早上睡醒的測試後再修改」）
-適用於模擬財務人生改為 365 天的里程碑 Y0 至 Y3（docs/spec/architecture_daily.md 第 0.3 節）。規則同「S2 改版連續開發」第 1–5 條；決策接續寫在 docs/design/s2_decisions.md（D-70 起）。
+適用於模擬財務人生改為 365 天的里程碑 Y0 至 Y4（docs/spec/architecture_daily.md 第 0.3 節；Y4 為第 15 節）。規則同「S2 改版連續開發」第 1–5 條；決策接續寫在 docs/design/s2_decisions.md（D-70 起）。
 | 代號 | 內容 | 分支 |
 | --- | --- | --- |
 | Y0 | 施工規格、決策 | life-y0-spec |
 | Y1 | 每日行情、台灣生活環境與角色細節、每日引擎、事件 | life-y1-engine |
 | Y2 | 資料表、服務、每日畫面、年終一年回顧 | life-y2-daily-ui |
 | Y3 | MCP 工具與教練銜接、連線測試、README、程式導覽、總報告 | life-y3-polish |
-Commit 訊息的里程碑代號為 [Y0] 至 [Y3]，例如 feat(life): [Y1] add daily engine。
+| Y4 | 試玩回饋修正：下單入口與預約單、每天 3 秒與捲簾、事件多樣化、含前導行情的走勢圖（使用者 2026-12-10 試玩後提出） | life-y4-feedback |
+Commit 訊息的里程碑代號為 [Y0] 至 [Y4]，例如 feat(life): [Y1] add daily engine。
 
 ## Git 與 GitHub
 1. 遠端儲存庫在 GitHub（私有）；main 分支必須隨時可以執行。

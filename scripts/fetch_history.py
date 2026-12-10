@@ -31,6 +31,7 @@ from shared.config import PROJECT_ROOT  # noqa: E402
 
 API_URL = "https://api.finmindtrade.com/api/v4/data"
 START_DATE = "2021-12-01"   # 取 2021-12 的收盤作為起始價
+LEAD_START_DATE = "2021-07-01"   # 每日人生的走勢圖：第 1 天以前約半年的日收盤（architecture_daily.md 第 15 節）
 END_DATE = "2022-12-31"
 REQUEST_GAP_S = 1.0         # 每次請求間隔，避免超過免費額度
 SOURCE = "FinMind TaiwanStockPrice（證交所日成交，月底收盤）"
@@ -195,7 +196,10 @@ def cash_ex_dates(rows: list[dict], start: str, end: str) -> list[tuple[str, flo
 
 
 def fetch_daily(client: httpx.Client, codes: list[str], out_dir: Path) -> list[str]:
-    """下載日收盤與除息日，寫入 daily_prices.csv 與 daily_dividends.csv；月底收盤必須和 prices.csv 相同。"""
+    """下載日收盤與除息日，寫入 daily_prices.csv 與 daily_dividends.csv；月底收盤必須和 prices.csv 相同。
+
+    日收盤從 LEAD_START_DATE 開始（走勢圖用的前導行情）；除息日與月底收盤的比對仍從 START_DATE 開始。
+    """
     monthly: dict[tuple[str, str], float] = {}
     with (out_dir / "prices.csv").open(encoding="utf-8") as handle:
         for row in csv.DictReader(handle):
@@ -204,9 +208,9 @@ def fetch_daily(client: httpx.Client, codes: list[str], out_dir: Path) -> list[s
     prices, dividends = [], []
     for code in codes:
         bars = parse_daily(fetch_dataset(client, "TaiwanStockPrice",
-                                         {"data_id": code, "start_date": START_DATE, "end_date": END_DATE}))
+                                         {"data_id": code, "start_date": LEAD_START_DATE, "end_date": END_DATE}))
         for month, close in monthly_closes(bars).items():
-            if monthly.get((code, month)) != close:
+            if month >= START_DATE[:7] and monthly.get((code, month)) != close:
                 problems.append(f"{code}：{month} 月底收盤 {close} 和 prices.csv 的 {monthly.get((code, month))} 不同")
         prices += [{"date": b.date, "code": code, "close": b.close} for b in bars]
         divs = cash_ex_dates(fetch_dataset(client, "TaiwanStockDividend", {"data_id": code, "start_date": "2021-01-01"}),

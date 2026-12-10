@@ -23,6 +23,7 @@ from shared.life.daily_env import (
     daily_other,
     meal_price,
     option_cost,
+    option_scaled,
     overtime_income,
     scaled,
 )
@@ -199,6 +200,7 @@ class DayState(BaseModel):
     last_event: str | None = None
     pending: PendingChoice | None = None
     stats: Stats = Stats()
+    orders: list[OrderInput] = []     # 休市日送出的預約單：下一個交易日以收盤價成交（Y4）
 
 
 class DayResult(BaseModel):
@@ -223,7 +225,7 @@ class ChoiceInput(BaseModel):
 class DayAction(BaseModel):
     """暫停時的調整（第 8.5 節）。"""
 
-    kind: Literal["trade", "save", "withdraw", "repay", "set_allocation", "set_meals"]
+    kind: Literal["trade", "save", "withdraw", "repay", "set_allocation", "set_meals", "cancel_orders"]
     order: OrderInput | None = None
     amount: int = Field(default=0, ge=0)
     debt_name: str | None = None
@@ -540,9 +542,15 @@ def _pending_from_options(source: str, eid: str, title: str, text: str, options:
         if option.overtime_hours:
             label += f"（加班費約 {_money(overtime_income(option, ctx.salary))}）"
         elif option.monthly:
-            label += f"（每月 {_money(scaled(option.monthly, ctx.env.city(ctx.person.city).factor))}）"
+            label += f"（每月 {_money(option_scaled(ctx.env, option, option.monthly, ctx.person))}）"
         elif cost:
             label += f"（{_money(cost)}）"
+        elif option.income:
+            label += f"（收入 {_money(option.income)}）"
+        elif option.save:
+            label += f"（存 {_money(option.save)}）"
+        elif option.buy_amount:
+            label += f"（約 {_money(option.buy_amount)}）"
         shown.append({"id": option.id, "label": label})
     shown.append({"id": FREE_OPTION, "label": FREE_LABEL})
     return PendingChoice(source=source, id=eid, title=title, text=text, options=shown, amount=amount,
@@ -555,7 +563,7 @@ def _fixed_event(ctx: DayContext, day: int) -> FixedEvent | None:
     return next((e for e in ctx.env.fixed_events if e.date == date), None)
 
 
-def _eligible(event: RandomEvent, ctx: DayContext, day: int) -> bool:
+def _eligible(event: RandomEvent, state: DayState, ctx: DayContext, day: int) -> bool:
     """隨機事件的條件是否符合。"""
     w = event.when
     month = ctx.market.month_day(day)[0]
@@ -565,14 +573,34 @@ def _eligible(event: RandomEvent, ctx: DayContext, day: int) -> bool:
         return False
     if w.commute and ctx.person.commute not in w.commute:
         return False
+    if w.market is not None:
+        if not ctx.market.is_trading(day):
+            return False
+        change = ctx.market.day_change(ctx.market.spec.benchmark, day)
+        if (change if w.market == "up" else -change) < ctx.env.market_event_move:
+            return False
+    if w.holding is not None and w.holding != any(h.shares > 0 for h in state.life.holdings):
+        return False
     return not (w.overtime and not ctx.person.overtime)
 
 
+def event_text(event: RandomEvent, ctx: DayContext, day: int) -> str:
+    """隨機事件的文字：有 texts 時以種子從 text 與 texts 中選一個（Y4）。"""
+    pool = [event.text, *event.texts]
+    return pool[int(_rand(ctx, day, f"text:{event.id}") * len(pool)) % len(pool)]
+
+
 def _random_event(state: DayState, ctx: DayContext, day: int) -> RandomEvent | None:
-    """依機率與權重抽出當天的隨機選擇事件（不和上一個隨機事件相同）。"""
+    """依機率與權重抽出當天的隨機選擇事件（不和上一個隨機事件相同）。
+
+    大盤大漲大跌的交易日，先以 market_event_rate 的機率抽「股市大漲／大跌」事件（Y4）。
+    """
+    market = [e for e in ctx.env.random_events if e.when.market is not None and _eligible(e, state, ctx, day)]
+    if market and _rand(ctx, day, "market_event") < ctx.env.market_event_rate:
+        return market[int(_rand(ctx, day, "market_pick") * len(market)) % len(market)]
     if _rand(ctx, day, "event") >= ctx.event_rate:
         return None
-    pool = [e for e in ctx.env.random_events if _eligible(e, ctx, day) and e.id != state.last_event]
+    pool = [e for e in ctx.env.random_events if _eligible(e, state, ctx, day) and e.id != state.last_event]
     if not pool:
         return None
     total = sum(e.weight for e in pool)
@@ -629,7 +657,8 @@ def _events(state: DayState, log: DayLog, ctx: DayContext) -> None:
     if state.pending is None and not (fixed is not None or cday == day):
         event = _random_event(state, ctx, day)
         if event is not None:
-            state.pending = _pending_from_options("random", event.id, event.title, event.text, event.options, ctx)
+            state.pending = _pending_from_options("random", event.id, event.title, event_text(event, ctx, day),
+                                                  event.options, ctx)
             state.last_event = event.id
 
 
@@ -698,6 +727,7 @@ def open_day(state: DayState, ctx: DayContext) -> DayResult:
         _debt_day(state, log, ctx)
     _dividends(state, log, ctx)
     _dca(state, log, ctx)
+    _run_orders(state, log, ctx)
     _meals(state, log, ctx)
     other = daily_other(ctx.budget)
     _spend(state, log, other, "交通與其他日常花費", "bill", "living")
@@ -771,6 +801,39 @@ def _event_option(ctx: DayContext, pending: PendingChoice, option_id: str) -> Ev
     return option
 
 
+def _option_extras(state: DayState, log: DayLog, ctx: DayContext, pending: PendingChoice,
+                   option: EventOption) -> None:
+    """選項的其他效果（Y4）：一次性收入、轉入目標儲蓄、買進標的、機率結果。"""
+    if option.income:
+        _earn(state, log, option.income, f"收入 {_money(option.income)}")
+    if option.save:
+        amount = min(option.save, max(state.life.cash, 0))
+        if amount > 0:
+            state.life.cash -= amount
+            state.life.goal += amount
+            state.acc.goal_in += amount
+            log.lines.append(DayLine(text=f"轉入目標儲蓄 {_money(amount)}", amount=-amount, kind="action"))
+    if option.buy and option.buy_amount:
+        code = ctx.market.code_of(option.buy)
+        shares = shares_for_budget(code, min(option.buy_amount, max(state.life.cash, 0)), log.day, ctx)
+        if shares > 0:
+            _trade(state, log, OrderInput(code=code, side="buy", shares=shares), ctx, "card")
+        else:
+            log.lines.append(DayLine(text=f"現金不夠，沒有買進 {option.buy}", kind="invest"))
+    if option.chance:
+        if _rand(ctx, log.day, f"chance:{pending.id}:{option.id}") < option.chance:
+            if option.chance_cost:
+                cost = option_scaled(ctx.env, option, option.chance_cost, ctx.person)
+                _spend(state, log, cost, option.chance_text.replace("{amount}", f"{cost:,}"), "event", "event")
+            elif option.chance_income:
+                _earn(state, log, option.chance_income,
+                      option.chance_text.replace("{amount}", f"{option.chance_income:,}"))
+            else:
+                log.lines.append(DayLine(text=option.chance_text, kind="event"))
+        elif option.miss_text:
+            log.lines.append(DayLine(text=option.miss_text, kind="event"))
+
+
 def resolve_choice(state: DayState, log: DayLog, choice: ChoiceInput, ctx: DayContext) -> tuple[DayState, DayLog]:
     """回答今天的選擇事件；效果立即生效，之後可以繼續前進。"""
     pending = state.pending
@@ -811,12 +874,13 @@ def resolve_choice(state: DayState, log: DayLog, choice: ChoiceInput, ctx: DayCo
         if option.overtime_hours:
             _earn(state, log, overtime_income(option, ctx.salary), f"加班費 {_money(overtime_income(option, ctx.salary))}")
         if option.monthly:
-            monthly = scaled(option.monthly, ctx.env.city(ctx.person.city).factor)
+            monthly = option_scaled(ctx.env, option, option.monthly, ctx.person)
             state.life.living_delta += monthly
             _spend(state, log, monthly, f"之後每月多 {_money(monthly)}（本月先扣一次）", "bill", "living")
         if option.invoice:
             state.invoices += 1
             state.stats.invoices += 1
+        _option_extras(state, log, ctx, pending, option)
     log.event = EventRecord(source=pending.source, id=pending.id, title=pending.title, option_id=choice.option_id,
                             option_label=label, free_text=choice.free_text.strip() if free else None,
                             free_kind=choice.free_kind if free else None, cash=state.life.cash - before)
@@ -832,15 +896,55 @@ def resolve_choice(state: DayState, log: DayLog, choice: ChoiceInput, ctx: DayCo
 # ---------------------------------------------------------------- 調整
 
 
+def _order_text(order: OrderInput, ctx: DayContext) -> str:
+    """一張委託的文字（只用代稱）。"""
+    verb = "買進" if order.side == "buy" else "賣出"
+    return f"{verb} {ctx.market.alias(order.code)} {order.shares:,} 股"
+
+
+def _reserve(state: DayState, order: OrderInput | None, ctx: DayContext) -> ActionRecord:
+    """休市日的委託改成預約單，下一個交易日以收盤價成交（Y4）；賣出不能超過持股扣掉已預約賣出的股數。"""
+    if order is None:
+        raise DayError("請輸入要買賣的標的與股數")
+    if order.code not in ctx.market.codes():
+        raise DayError("不是可交易的標的")
+    if order.side == "sell":
+        queued = sum(o.shares for o in state.orders if o.code == order.code and o.side == "sell")
+        if order.shares + queued > state.life.shares(order.code):
+            raise DayError("持股不足（已扣掉預約賣出的股數）")
+    state.orders.append(order)
+    return ActionRecord(kind="reserve", text=f"預約下一個交易日以收盤價{_order_text(order, ctx)}")
+
+
+def _run_orders(state: DayState, log: DayLog, ctx: DayContext) -> None:
+    """交易日：依序執行預約單（現金或持股不足時不成交，記在流水帳）。"""
+    if not (log.trading and state.orders):
+        return
+    orders, state.orders = state.orders, []
+    for order in orders:
+        trade = _trade(state, log, order, ctx, "user")
+        if trade.ok:
+            log.lines[-1] = log.lines[-1].model_copy(update={"text": "預約單成交：" + log.lines[-1].text})
+            log.actions.append(ActionRecord(kind="trade", text=log.lines[-1].text, amount=trade.cash_change))
+        else:
+            state.acc.trades.pop()
+            log.lines.append(DayLine(text=f"預約單沒有成交（{trade.reason}）：{_order_text(order, ctx)}", kind="invest"))
+
+
 def apply_action(state: DayState, log: DayLog, action: DayAction, ctx: DayContext) -> tuple[DayState, DayLog]:
     """暫停時的調整（第 8.5 節）；不合法時丟出 DayError。"""
     state, log = state.model_copy(deep=True), log.model_copy(deep=True)
     life = state.life
-    if action.kind == "trade":
+    if action.kind == "trade" and not log.trading:
+        record = _reserve(state, action.order, ctx)
+    elif action.kind == "cancel_orders":
+        if not state.orders:
+            raise DayError("目前沒有預約單")
+        state.orders = []
+        record = ActionRecord(kind="cancel_orders", text="取消全部預約單")
+    elif action.kind == "trade":
         if action.order is None:
             raise DayError("請輸入要買賣的標的與股數")
-        if not log.trading:
-            raise DayError("今天休市，請在交易日再下單")
         trade = _trade(state, log, action.order, ctx, "user")
         if not trade.ok:
             state.acc.trades.pop()

@@ -310,6 +310,21 @@ def feed(profile_id: str, n: int | None = None) -> list[DayLog]:
     return [DayLog(**r["log"]) for r in reversed(rows) if r["log"]]
 
 
+def price_history(profile_id: str, code: str, n: int | None = None) -> list[tuple[int, float]]:
+    """走勢圖：今天以前（含）最近 n 個交易日的（距今第幾個交易日, 收盤），含第 1 天以前的前導行情（Y4）。"""
+    count = n if n is not None else _settings().chart_days
+    ctx = context(profile_id)
+    state, _, _ = _latest(profile_id)
+    return ctx.market.price_history(code, max(state.day, 1), count)
+
+
+def max_shares(profile_id: str, code: str) -> int:
+    """目前現金（含手續費）最多可以買幾股（以今天或最近交易日的收盤試算）。"""
+    ctx = context(profile_id)
+    state, _, _ = _latest(profile_id)
+    return days.shares_for_budget(code, max(state.life.cash, 0), max(state.day, 1), ctx)
+
+
 def quote(profile_id: str, order: OrderInput) -> TradeResult:
     """下單試算（今天的收盤價，不改變帳面）。"""
     ctx = context(profile_id)

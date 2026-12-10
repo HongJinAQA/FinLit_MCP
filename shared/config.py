@@ -241,11 +241,12 @@ class LifeSettings(BaseModel):
     review_max_reruns: int = 3
     daily_env_file: str = "exercises/life/daily_env.yaml"
     people_file: str = "exercises/life/people.yaml"
-    day_seconds: int = 15
-    day_seconds_options: list[int] = [5, 10, 15, 30]
+    day_seconds: int = 3
+    day_seconds_options: list[int] = [1, 2, 3, 5, 10]
     daily_event_rate: float = 0.25
     fast_forward_max_days: int = 31
-    feed_days: int = 30
+    feed_days: int = 60
+    chart_days: int = 120
 
 
 class Config(BaseModel):

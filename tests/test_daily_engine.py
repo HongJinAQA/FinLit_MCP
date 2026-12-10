@@ -237,12 +237,17 @@ def test_fraud_card_free_text(mk, env) -> None:
 
 
 def test_actions_trade_save_repay_meals_allocation(mk, env) -> None:
-    """調整：休市不能下單、存錢與領錢、額外還款、改三餐並保留習慣、改分配下個發薪日生效。"""
+    """調整：休市下單改成預約單（可以取消）、存錢與領錢、額外還款、改三餐並保留習慣、改分配下個發薪日生效。"""
     ctx, profile = _ctx(mk, env, plan=LifePlan(allocation=Allocation(debt_extra=6000, emergency=2000)))
     state, logs, _ = _play(ctx, profile, 1, chooser=_last_real)
     log = logs[-1]
-    with pytest.raises(days.DayError, match="休市"):
-        days.apply_action(state, log, days.DayAction(kind="trade", order=OrderInput(code="0050", side="buy", shares=1)), ctx)
+    buy = days.DayAction(kind="trade", order=OrderInput(code="0050", side="buy", shares=1))
+    reserved, rlog = days.apply_action(state, log, buy, ctx)
+    assert reserved.orders == [buy.order] and reserved.life.cash == state.life.cash and rlog.actions[-1].kind == "reserve"
+    with pytest.raises(days.DayError, match="持股不足"):
+        days.apply_action(state, log, days.DayAction(kind="trade", order=OrderInput(code="0050", side="sell", shares=1)), ctx)
+    cancelled, _ = days.apply_action(reserved, rlog, days.DayAction(kind="cancel_orders"), ctx)
+    assert cancelled.orders == []
     s, log = days.apply_action(state, log, days.DayAction(kind="save", amount=5000), ctx)
     assert s.life.goal == 5000 and s.life.cash == state.life.cash - 5000
     with pytest.raises(days.DayError, match="目標儲蓄只有"):
@@ -304,3 +309,99 @@ def test_invoice_festival_bonus_and_card_days(mk, env) -> None:
         log = logs[cday - 1]
         assert (log.event and log.event.id == card.id) or any(card.title in line.text for line in log.lines), month
     assert days.month_card(ctx, 1)[2] == 20 and days.month_card(ctx, 5)[2] == 120 + 25
+
+
+# ---------------------------------------------------------------- Y4：試玩回饋（architecture_daily.md 第 15 節）
+
+
+def _with_pending(state: days.DayState, ctx: days.DayContext, event_id: str) -> days.DayState:
+    """把今天的選擇事件換成指定的隨機事件（測試選項效果用）。"""
+    event = next(e for e in ctx.env.random_events if e.id == event_id)
+    pending = days._pending_from_options("random", event.id, event.title, event.text, event.options, ctx)
+    return state.model_copy(update={"pending": pending})
+
+
+def test_price_history_has_lead_in(mk: LifeMarket) -> None:
+    """第 1 天就有第 1 天以前約半年的日收盤：走勢不是一條直線；序號以今天為 0、之前為負數，不含日期。"""
+    for code in mk.codes():
+        history = mk.price_history(code, 1, 120)
+        assert len(history) >= 100 and history[-1] == (0, mk.close(code, 1))
+        assert [k for k, _ in history] == list(range(-len(history) + 1, 1))
+        assert len({c for _, c in history}) > 5
+    assert len(mk.recent_closes("0050", 1, 30)) == 30
+    assert mk.price_history("0050", 3, 120)[-1] == (0, mk.close("0050", 3))
+
+
+def test_reserved_order_fills_on_next_trading_day(mk, env) -> None:
+    """休市日的預約單在下一個交易日以收盤價成交；現金不足的預約單不成交並記在流水帳。"""
+    ctx, profile = _ctx(mk, env, "plan_amei", plan=LifePlan(allocation=Allocation(debt_extra=6000)))
+    orders = {1: [days.DayAction(kind="trade", order=OrderInput(code="0050", side="buy", shares=10)),
+                  days.DayAction(kind="trade", order=OrderInput(code="2330", side="buy", shares=100_000))]}
+    state, logs, _ = _play(ctx, profile, 3, chooser=_last_real, actions=orders)
+    assert state.orders == [] and state.life.shares("0050") == 10 and state.life.shares("2330") == 0
+    texts = [line.text for line in logs[2].lines]
+    assert any(t.startswith("預約單成交：買進 ETF A 10 股") for t in texts)
+    assert any(t.startswith("預約單沒有成交（現金不足）") for t in texts)
+    trade = next(t for t in state.acc.trades if t.code == "0050")
+    assert trade.price == mk.close("0050", 3) and trade.source == "user"
+
+
+def test_events_are_varied(mk, env) -> None:
+    """事件至少 30 個；幾乎都有 3 個以上的選項；選項效果不只支出；買進的代稱都存在；文字沒有盲測詞。"""
+    assert len(env.random_events) >= 30
+    assert sum(len(e.options) >= 3 for e in env.random_events) >= len(env.random_events) - 1
+    options = [o for e in env.random_events for o in e.options]
+    kinds = {"cost": any(o.cost for o in options), "income": any(o.income for o in options),
+             "save": any(o.save for o in options), "buy": any(o.buy for o in options),
+             "chance": any(o.chance for o in options), "monthly": any(o.monthly for o in options),
+             "overtime": any(o.overtime_hours for o in options)}
+    assert all(kinds.values()), kinds
+    for option in options:
+        if option.buy:
+            mk.code_of(option.buy)
+    terms, _ = mk.blind_terms()
+    texts = [t for e in env.random_events for t in [e.title, e.text, *e.texts]
+             + [o.label for o in e.options] + [o.chance_text for o in e.options] + [o.miss_text for o in e.options]]
+    assert not [t for t in texts if any(term in t for term in terms)]
+
+
+def test_option_effects_income_save_buy_chance(mk, env) -> None:
+    """選項效果：一次性收入、轉入目標儲蓄、以收盤價買進代稱的標的、機率結果（以種子決定，可重現）。"""
+    ctx, profile = _ctx(mk, env, "plan_amei", plan=LifePlan(allocation=Allocation(debt_extra=6000)))
+    state, logs, _ = _play(ctx, profile, 3, chooser=_last_real)
+    log = logs[-1]
+    s, out = days.resolve_choice(_with_pending(state, ctx, "weekend_gig"), log, days.ChoiceInput(option_id="full"), ctx)
+    assert s.life.cash == state.life.cash + 1600 and s.acc.income == state.acc.income + 1600
+    s, out = days.resolve_choice(_with_pending(state, ctx, "bank_promo"), log, days.ChoiceInput(option_id="small"), ctx)
+    assert s.life.goal == state.life.goal + 3000 and s.life.cash == state.life.cash - 3000
+    s, out = days.resolve_choice(_with_pending(state, ctx, "stock_tip"), log, days.ChoiceInput(option_id="follow"), ctx)
+    code = mk.code_of("股票 B")
+    bought = s.life.shares(code)
+    assert bought == days.shares_for_budget(code, min(5000, state.life.cash), 3, ctx) > 0 and s.acc.trades[-1].price == mk.close(code, 3)
+    assert out.event.option_id == "follow" and "選項" not in out.event.option_label
+    first, _ = days.resolve_choice(_with_pending(state, ctx, "lottery"), log, days.ChoiceInput(option_id="scratch"), ctx)
+    again, _ = days.resolve_choice(_with_pending(state, ctx, "lottery"), log, days.ChoiceInput(option_id="scratch"), ctx)
+    assert first.life.cash == again.life.cash and first.life.cash in (state.life.cash - 200, state.life.cash)
+    labels = [o["label"] for o in _with_pending(state, ctx, "weekend_gig").pending.options]
+    assert labels[0] == "去幫忙一整天（收入 1,600 元）" and labels[-1] == days.FREE_LABEL
+
+
+def test_market_events_follow_big_moves(mk, env) -> None:
+    """大盤當天跌 1.5% 以上才可能出現「股市大跌」，漲 1.5% 以上才可能出現「股市大漲」；有持股才會「看一下帳戶」。"""
+    ctx, profile = _ctx(mk, env)
+    state = days.start(profile, ctx, daily_env.calibrate_meals(ctx.env, ctx.person, ctx.budget.food))
+    bench = mk.spec.benchmark
+    events = {e.id: e for e in env.random_events}
+    trading = [d for d in range(1, 366) if mk.is_trading(d)]
+    down = next(d for d in trading if mk.day_change(bench, d) <= -0.015)
+    up = next(d for d in trading if mk.day_change(bench, d) >= 0.015)
+    calm = next(d for d in trading if abs(mk.day_change(bench, d)) < 0.005)
+    assert days._eligible(events["market_dip"], state, ctx, down) and not days._eligible(events["market_rally"], state, ctx, down)
+    assert days._eligible(events["market_rally"], state, ctx, up)
+    assert not days._eligible(events["market_dip"], state, ctx, calm)
+    assert not days._eligible(events["check_portfolio"], state, ctx, calm)
+    texts = {days.event_text(events["bubble_tea"], ctx, d) for d in range(1, 60)}
+    assert texts <= {events["bubble_tea"].text, *events["bubble_tea"].texts} and len(texts) > 1
+    full, _, _ = _play(ctx, profile, 365)
+    assert {"market_dip", "market_rally"} & set(full.stats.events)
+    assert len(full.stats.events) >= 20
