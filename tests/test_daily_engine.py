@@ -349,6 +349,11 @@ def test_reserved_order_fills_on_next_trading_day(mk, env) -> None:
 def test_events_are_varied(mk, env) -> None:
     """事件至少 30 個；幾乎都有 3 個以上的選項；選項效果不只支出；買進的代稱都存在；文字沒有盲測詞。"""
     assert len(env.random_events) >= 30
+    reserved = [(e.id, o.id) for e in env.random_events + env.fixed_events for o in e.options if o.id == days.FREE_OPTION]
+    reserved += [("goods", o.id) for o in env.goods.options if o.id == days.FREE_OPTION]
+    reserved += [(c.id, o.id) for c in cards.load_deck("exercises/life/cards.yaml").cards for o in c.options
+                 if o.id == days.FREE_OPTION]
+    assert not reserved, reserved                   # 「free」是「其他（自己寫）」專用的 id
     assert sum(len(e.options) >= 3 for e in env.random_events) >= len(env.random_events) - 1
     options = [o for e in env.random_events for o in e.options]
     kinds = {"cost": any(o.cost for o in options), "income": any(o.income for o in options),

@@ -421,7 +421,7 @@ random_events:
     options:
       - {id: buy, label: 買下線上課, cost: 2000, fixed_price: true}
       - {id: library, label: 去圖書館借幾本理財書}
-      - {id: free, label: 看免費的公開資訊就好}
+      - {id: public_info, label: 看免費的公開資訊就好}
 
   # ---- Y4 新增：投資（用代稱；買進以當天或最近交易日的收盤價成交）
   - id: stock_tip
