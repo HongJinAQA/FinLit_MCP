@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 
 from shared import db
 from shared.db import VersionConflict
-from shared.life import cards, daily_env, days
+from shared.life import cards, daily_env, days, replay
 from shared.life import service as life
 from shared.life.daily_env import Budget, DailyEnv, Person
 from shared.life.days import ChoiceInput, DayAction, DayContext, DayLog, DayState
@@ -446,3 +446,27 @@ def year_summary(profile_id: str) -> dict:
             "invoices": s.invoices, "invoice_wins": s.invoice_wins, "invoice_prizes": s.invoice_prizes,
             "choices": s.choices, "free_choices": s.free_choices,
             "top_events": [{"title": titles.get(k, k), "count": v} for k, v in top]}
+
+
+def replay_inputs(profile_id: str) -> tuple[DayContext, DayState, list[DayLog], DayState]:
+    """平行人生需要的資料：（引擎環境, 第 0 天的狀態, 第 1..n 天的紀錄, 存檔的最後狀態）。"""
+    ctx = context(profile_id)
+    rows = db.list_life_days(profile_id)
+    if not rows or rows[0]["day"] != 0:
+        raise life.LifeError("還沒開始每日人生")
+    return (ctx, DayState(**rows[0]["state"]), [DayLog(**r["log"]) for r in rows[1:]],
+            DayState(**rows[-1]["state"]))
+
+
+def counterfactual(profile_id: str, day: int, option_id: str) -> replay.Counterfactual:
+    """平行人生（docs/spec/architecture_daily.md 第 17.4 節）：過完一年後，重跑「如果第 day 天改選 option_id」的一年。
+
+    每次都從資料庫讀第 0 天與全部紀錄重跑，不快取；還沒過完一年或參數不合法時丟出 LifeError。
+    """
+    if not is_daily(profile_id) or not life.finished(profile_id):
+        raise life.LifeError("還沒過完一年，不能比較")
+    ctx, day0, logs, stored_end = replay_inputs(profile_id)
+    try:
+        return replay.counterfactual(ctx, day0, logs, stored_end, day, option_id)
+    except replay.ReplayError as exc:
+        raise life.LifeError(str(exc)) from exc

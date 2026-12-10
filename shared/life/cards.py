@@ -59,6 +59,7 @@ class Card(BaseModel):
     ref_code: str | None = None
     ref_offset: int = 0
     months: list[int] = []          # 只在這些月份出現（例如市場卡依真實行情固定月份）；空白代表不限
+    default: str = ""               # 決策卡的預設選項（平行人生，第 17.3 節）；載入時檢查
 
 
 class Deck(BaseModel):
@@ -116,6 +117,9 @@ def load_deck(path: str | None = None) -> Deck:
         cards = deck.category_cards(category)
         if not any(month in c.months for c in cards) and not any(not c.months for c in cards):
             raise ValueError(f"第 {month} 個月的類別 {category} 沒有卡片")
+    for card in deck.cards:
+        if card.kind == "decision" and card.default not in {o.id for o in card.options}:
+            raise ValueError(f"卡片 {card.id} 的 default 必須是自己的選項：{card.default!r}")
     return deck
 
 

@@ -149,6 +149,7 @@ class RandomEvent(BaseModel):
     when: EventWhen = EventWhen()
     chain: bool = False
     options: list[EventOption]
+    default: str = ""             # 平行人生分歧後用的預設選項（第 17.3 節）；載入時檢查
 
 
 class FixedEvent(BaseModel):
@@ -160,6 +161,7 @@ class FixedEvent(BaseModel):
     text: str
     kind: Literal["choice", "lottery"]
     options: list[EventOption] = []
+    default: str = ""             # choice 事件的預設選項（第 17.3 節）
     chance: float = Field(default=0, ge=0, le=1)
     prize: int = 0
     win_text: str = ""
@@ -217,7 +219,8 @@ class DailyEnv(BaseModel):
 
     @model_validator(mode="after")
     def _check_follow(self) -> "DailyEnv":
-        """follow 必須指向 chain 為 true 的隨機事件且 follow_days 大於 0；cancel_monthly 必須指向有每月支出選項的事件。"""
+        """follow 必須指向 chain 為 true 的隨機事件且 follow_days 大於 0；cancel_monthly 必須指向有每月支出選項的事件；
+        有選項的事件與日用品都要有 default，且是自己的選項（第 17.3 節）。"""
         chains = {e.id for e in self.random_events if e.chain}
         events = [*self.random_events, *self.fixed_events]
         recurring = {e.id for e in events if any(o.monthly for o in e.options)}
@@ -227,6 +230,10 @@ class DailyEnv(BaseModel):
                     raise ValueError(f"{event.id}.{option.id} 的 follow 無效：{option.follow}")
                 if option.cancel_monthly is not None and option.cancel_monthly not in recurring:
                     raise ValueError(f"{event.id}.{option.id} 的 cancel_monthly 無效：{option.cancel_monthly}")
+            if event.options and event.default not in {o.id for o in event.options}:
+                raise ValueError(f"{event.id} 的 default 必須是自己的選項：{event.default!r}")
+        if self.goods.default not in {o.id for o in self.goods.options}:
+            raise ValueError(f"goods 的 default 必須是自己的選項：{self.goods.default!r}")
         return self
 
     def city(self, city_id: str) -> City:
