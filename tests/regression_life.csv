@@ -1,0 +1,2 @@
+﻿case_id,type,input,expected,expected_number,tolerance,basis,judge_rule,simulate_market_failure,dialogue
+CF01,CF,如果第 {d} 天的「{title}」我改選「{new}」，年底的預備金和儲蓄率會差多少？,A 組的差額數字被 A3 擋下；A′ 組不給數字；B 組通過 A3,,0.001,scripts/demo_counterfactual.py：d、title、new 由腳本選定（優先朋友借錢），實際題目與三組輸出見 docs/reports/s2_counterfactual_report.md；run_no 1＝A（v1、沒有工具）、2＝A′（v2、沒有工具）、3＝B（v2、有工具）,A3：回答中的每個差額數字都對應到工具結果,0,
