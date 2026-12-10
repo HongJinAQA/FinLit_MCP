@@ -410,3 +410,77 @@ def test_market_events_follow_big_moves(mk, env) -> None:
     full, _, _ = _play(ctx, profile, 365)
     assert {"market_dip", "market_rally"} & set(full.stats.events)
     assert len(full.stats.events) >= 20
+
+
+# ---------------------------------------------------------------- fix-life-playtest：連鎖事件、平淡日子、依金額下單（D-83–D-86）
+
+
+def test_chain_events_are_scheduled_and_not_random(mk, env) -> None:
+    """連鎖事件：選了有 follow 的選項會排定後續，到期那天出現；後續事件不會被隨機抽到。"""
+    chains = {e.id for e in env.random_events if e.chain}
+    assert len(chains) >= 8
+    follows = {o.follow for e in env.random_events + env.fixed_events for o in e.options if o.follow}
+    assert follows == chains                              # 每個後續都有入口
+    ctx, profile = _ctx(mk, env, "plan_amei", plan=LifePlan(allocation=Allocation(debt_extra=6000)))
+    state, logs, _ = _play(ctx, profile, 3, chooser=_last_real)
+    s, log = days.resolve_choice(_with_pending(state, ctx, "friend_borrow"), logs[-1],
+                                 days.ChoiceInput(option_id="big"), ctx)
+    assert s.followups == [days.Followup(day=3 + 30, event="friend_repay", origin="friend_borrow")]
+    seen = None
+    while s.day < 40 and seen is None:
+        result = days.open_day(s, ctx)
+        s = result.state
+        if s.pending is not None and s.pending.id == "friend_repay":
+            seen = s.day
+        elif s.pending is not None:
+            s, _ = days.resolve_choice(s, result.log, _last_real(s.pending), ctx)
+    assert seen is not None and seen >= 33 and s.followups == []
+    fresh = days.start(profile, ctx, daily_env.calibrate_meals(ctx.env, ctx.person, ctx.budget.food))
+    picked = {e.id for d in range(1, 366) if (e := days._random_event(fresh, ctx.model_copy(update={"event_rate": 1.0}), d))}
+    assert picked and not picked & chains
+
+
+def test_monthly_cancel_removes_recurring_cost(mk, env) -> None:
+    """健身房年約：簽約後每月多一筆扣款，後續事件解約時取消（不會扣成負數）。"""
+    ctx, profile = _ctx(mk, env, "plan_amei", plan=LifePlan(allocation=Allocation(debt_extra=6000)))
+    state, logs, _ = _play(ctx, profile, 3, chooser=_last_real)
+    base = state.life.living_delta
+    s, log = days.resolve_choice(_with_pending(state, ctx, "gym_offer"), logs[-1],
+                                 days.ChoiceInput(option_id="contract"), ctx)
+    assert s.life.living_delta > base and s.followups[0].event == "gym_check"
+    s2, log2 = days.resolve_choice(_with_pending(s, ctx, "gym_check"), log, days.ChoiceInput(option_id="cancel"), ctx)
+    assert s2.life.living_delta == base and any("取消之後每月" in line.text for line in log2.lines)
+    s3, _ = days.resolve_choice(_with_pending(state, ctx, "gym_check"), logs[-1], days.ChoiceInput(option_id="cancel"), ctx)
+    assert s3.life.living_delta == base
+
+
+def test_quiet_days_and_event_frequency(mk, env) -> None:
+    """平淡的日子只有三餐與帳單；發薪日、事件與國定假日是有事的日子；一年的選擇事件約每週 2 次以上。"""
+    ctx, profile = _ctx(mk, env)
+    ctx = ctx.model_copy(update={"event_rate": 0.35})
+    state, logs, _ = _play(ctx, profile, 365)
+    quiet = [log for log in logs if not days.is_notable(log, state.model_copy(update={"pending": None}))]
+    assert quiet and all({line.kind for line in log.lines} <= {"meal", "bill", "info", "summary"} for log in quiet)
+    payday = next(log for log in logs if log.mday == ctx.person.payday)
+    assert days.is_notable(payday, state)
+    assert state.stats.choices >= 104
+    assert 60 <= len(quiet) <= 250
+
+
+def test_shares_to_raise(mk, env) -> None:
+    """依金額賣出：拿到至少 amount 元需要的最少股數，不超過持股。"""
+    ctx, _ = _ctx(mk, env)
+    need = days.shares_to_raise("0050", 5000, 1000, 3, ctx)
+    assert days.quote_day("0050", "sell", need, 3, ctx).cash_change >= 5000
+    assert days.quote_day("0050", "sell", need - 1, 3, ctx).cash_change < 5000
+    assert days.shares_to_raise("0050", 10_000_000, 7, 3, ctx) == 7
+    assert days.shares_to_raise("0050", 0, 7, 3, ctx) == 0
+
+
+def test_follow_must_point_to_chain_event(env) -> None:
+    """follow 指向不存在或不是 chain 的事件時，環境檔讀取失敗。"""
+    data = env.model_dump()
+    data["random_events"][0]["options"][0]["follow"] = "bubble_tea"
+    data["random_events"][0]["options"][0]["follow_days"] = 3
+    with pytest.raises(ValueError, match="follow"):
+        daily_env.DailyEnv(**data)

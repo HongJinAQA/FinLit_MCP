@@ -23,6 +23,7 @@ from shared.plan.models import ALLOCATION_LABELS, WITHDRAW_USE_LABELS, Allocatio
 
 LIGHT_ICON = {"green": "🟢", "yellow": "🟡", "red": "🔴"}
 SIDE_LABELS = {"buy": "買進", "sell": "賣出"}
+ORDER_MODES = {"amount": "依金額", "shares": "依股數"}   # D-86：預設依金額
 NO_DCA = "不設定（投資金額留在現金）"
 FREE_KINDS = {"expense": "支出", "income": "收入", "none": "不影響金錢"}
 LINE_ICON = {"meal": "🍱", "bill": "🧾", "income": "💰", "event": "📌", "invest": "📈", "debt": "💳", "market": "📊",
@@ -87,8 +88,9 @@ def start_page(pid: str, profile: PlanProfile) -> None:
     """開始前：玩法說明、生活條件與預算拆分、計畫 v1、定期定額標的，按「開始模擬」。"""
     st.markdown("接下來用 **365 天** 過一年。收支是虛擬的，股價是真實的歷史行情，以盲測進行："
                 "標的只顯示代稱（例如「ETF A」），日期只顯示「第 m 個月第 d 天」，年底才揭曉。")
-    st.markdown(f"- 每天自動前進（預設 {daily._settings().day_seconds} 秒一天，可以調快調慢）；"
-                "平常就是「又過完一天，今天花了多少」，過去的日子會捲到下面的流水帳。\n"
+    st.markdown(f"- 時間自動前進（預設每 {daily._settings().day_seconds:g} 秒一步，可以調快調慢）；"
+                "只有三餐和帳單的平淡日子會一次帶過，停在發薪、事件、行情大漲大跌這些有事的日子，"
+                "過去的日子會捲到下面的流水帳。\n"
                 "- 偶爾會遇到需要選擇的事件，每個都可以「自己寫」答案；選擇時時間會暫停。\n"
                 "- 隨時可以按「📈 下單買賣」或「暫停並調整」：買賣 ETF 與股票（休市日可以預約下一個交易日）、"
                 "多存或領出、額外還款、改每月分配或三餐。")
@@ -143,18 +145,23 @@ def start_page(pid: str, profile: PlanProfile) -> None:
 # ---------------------------------------------------------------- 每日
 
 
-def _speed() -> int:
-    """每天的秒數（設定的選項之一）。"""
+def _speed() -> float:
+    """自動前進每一步的秒數（設定的選項之一）。"""
     settings = daily._settings()
     return st.session_state.setdefault("life_speed", settings.day_seconds)
 
 
-def _advance(pid: str, day: int) -> None:
-    """前進一天（冪等鍵存在 session，重送不會多走一天）；過完 365 天時產生年終盤點。"""
+def _skip_quiet() -> bool:
+    """自動前進時是否一次帶過平淡的日子（D-83）。"""
+    return st.session_state.setdefault("life_skip_quiet", daily._settings().skip_quiet_days)
+
+
+def _advance(pid: str, day: int, skip_quiet: bool = False) -> None:
+    """前進一天；skip_quiet 時連續帶過平淡的日子，停在有事的日子（冪等鍵存在 session，重送不會多走）。"""
     key = f"life_idem_{day}"
     idem = st.session_state.setdefault(key, uuid.uuid4().hex)
     try:
-        daily.next_day(pid, day, idem)
+        daily.advance(pid, day, idem, skip_quiet)
     except (life.LifeError, VersionConflict) as exc:
         st.session_state["plan_flash"] = ("warning", str(exc))
     st.session_state["life_last_tick"] = time.time()
@@ -180,8 +187,8 @@ def _day_body(pid: str) -> None:
         now = time.time()
         if last is None:
             st.session_state["life_last_tick"] = now
-        elif now - last >= _speed() - 0.5:
-            _advance(pid, state.day)
+        elif now - last >= _speed() * 0.8:
+            _advance(pid, state.day, _skip_quiet())
             view = daily.today(pid)
             state = view.state
             if state.pending is not None:
@@ -220,7 +227,7 @@ def _controls(pid: str, view: daily.TodayView) -> None:
     """自動前進／暫停、速度、下一天、快轉到下一個事件。"""
     running = st.session_state.get("life_running", True)
     blocked = view.state.pending is not None or view.state.day >= view.days
-    c1, c2, c3, c4, c5 = st.columns([1.2, 1.2, 1, 0.9, 1.4])
+    c1, c2, c3, c4, c5 = st.columns([1.2, 1.2, 1.1, 0.9, 1.4])
     if running:
         if c1.button("⏸ 暫停並調整", key="life_pause", width="stretch"):
             st.session_state["life_running"] = False
@@ -238,9 +245,15 @@ def _controls(pid: str, view: daily.TodayView) -> None:
         st.rerun()
     options = daily._settings().day_seconds_options
     speed = c3.selectbox("每天幾秒", options, index=options.index(_speed()) if _speed() in options else 0,
-                         key="life_speed_pick", label_visibility="collapsed", format_func=lambda s: f"每天 {s} 秒")
+                         key="life_speed_pick", label_visibility="collapsed", format_func=lambda s: f"每 {s:g} 秒一步")
     if speed != _speed():
         st.session_state["life_speed"] = speed
+        st.rerun()
+    skip = st.toggle("跳過平淡的日子", value=_skip_quiet(), key="life_skip_pick",
+                     help="開啟時，只有三餐和帳單的日子一次帶過（最多 "
+                          f"{daily._settings().quiet_max_days} 天），停在發薪、事件、行情大漲大跌等有事的日子。")
+    if skip != _skip_quiet():
+        st.session_state["life_skip_quiet"] = skip
         st.rerun()
     if c4.button("下一天", key="life_next", width="stretch", disabled=blocked):
         _advance(pid, view.state.day)
@@ -256,7 +269,8 @@ def _controls(pid: str, view: daily.TodayView) -> None:
     if view.state.pending is not None:
         st.caption("⏸ 有事件需要你做選擇，時間暫停中。")
     elif running:
-        st.caption(f"▶ 自動前進中（沒有選擇的日子每 {_speed()} 秒換下一天）。按「📈 下單買賣」可以買賣股票，"
+        pace = "平淡的日子一次帶過、" if _skip_quiet() else ""
+        st.caption(f"▶ 自動前進中（{pace}每 {_speed():g} 秒一步）。按「📈 下單買賣」可以買賣股票，"
                    "「暫停並調整」可以存錢、還款或改分配。")
     else:
         st.caption("⏸ 已暫停。調整完按「▶ 自動前進」或「下一天」繼續。")
@@ -447,20 +461,33 @@ def _trade_tab(pid: str, view: daily.TodayView) -> None:
     alias = c1.selectbox("標的", list(rows), key=f"life_trade_alias_{day}",
                          format_func=lambda a: f"{a}（{rows[a].kind_label}）")
     side = c2.radio("買賣", ["buy", "sell"], format_func=SIDE_LABELS.get, horizontal=True, key=f"life_trade_side_{day}")
-    shares = int(c3.number_input("股數（零股可）", 1, 1_000_000, 1, key=f"life_trade_shares_{day}"))
+    by = c3.radio("下單方式", list(ORDER_MODES), format_func=ORDER_MODES.get, horizontal=True,
+                  key=f"life_trade_by_{day}")
     row = rows[alias]
     held = next((h for h in view.state.life.holdings if h.code == row.code), None)
+    if by == "amount":
+        label = "要投入多少錢（元，含手續費）" if side == "buy" else "想拿回多少錢（元，扣掉手續費與證交稅）"
+        amount = int(st.number_input(label, 0, 10_000_000, 0, step=1000, key=f"life_trade_amount_{day}"))
+        shares = daily.shares_for_amount(pid, row.code, side, amount)
+        if amount > 0:
+            st.caption(f"→ 換算成 **{shares:,} 股**（零股，以收盤價換算）" if shares else
+                       ("→ 這個金額連 1 股都買不到" if side == "buy" else "→ 目前沒有持股可以賣"))
+    else:
+        shares = int(st.number_input("股數（零股可）", 1, 1_000_000, 1, key=f"life_trade_shares_{day}"))
     cost = f"，平均成本 {held.cost_total / held.shares:,.2f} 元" if held and held.shares else ""
     st.caption(f"持有 {row.shares:,} 股{cost}｜現金 {money(view.cash)}，最多可以買 "
                f"{daily.max_shares(pid, row.code):,} 股")
     _price_chart(pid, row.code, height=180)
-    order = OrderInput(code=row.code, side=side, shares=shares)
-    q = daily.quote(pid, order)
-    when = "今天收盤" if trading else "最近一個交易日的收盤"
-    st.caption(f"以{when} {q.price:g} 元試算：成交金額 {money(q.amount)}、手續費 {money(q.fee)}、"
-               f"證交稅 {money(q.tax)}，現金變化 {q.cash_change:+,} 元")
-    if st.button("送出" if trading else "送出預約單", key=f"life_trade_go_{day}", type="primary"):
-        _act(pid, view, DayAction(kind="trade", order=order))
+    if shares <= 0:
+        st.button("送出" if trading else "送出預約單", key=f"life_trade_go_{day}", type="primary", disabled=True)
+    else:
+        order = OrderInput(code=row.code, side=side, shares=shares)
+        q = daily.quote(pid, order)
+        when = "今天收盤" if trading else "最近一個交易日的收盤"
+        st.caption(f"以{when} {q.price:g} 元試算 {shares:,} 股：成交金額 {money(q.amount)}、手續費 {money(q.fee)}、"
+                   f"證交稅 {money(q.tax)}，現金變化 {q.cash_change:+,} 元")
+        if st.button("送出" if trading else "送出預約單", key=f"life_trade_go_{day}", type="primary"):
+            _act(pid, view, DayAction(kind="trade", order=order))
     if view.state.orders:
         market = life.load_market()
         st.markdown("**預約單**（下一個交易日以收盤價成交）  \n" + "  \n".join(

@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from shared.config import PROJECT_ROOT
 from shared.plan import calc
@@ -94,6 +94,8 @@ class EventOption(BaseModel):
     buy＋buy_amount：以當天（或最近交易日）收盤買進代稱 buy 的標的，最多 buy_amount 元（含手續費、不超過現金）；
     chance：選了之後以種子決定的機率，發生時再支出 chance_cost 或收入 chance_income，並顯示 chance_text，沒發生顯示 miss_text。
     fixed_price：全國一致的價格（彩券、罰單、紅包、線上訂閱等），支出不乘城市係數。
+    連鎖事件（D-85）：follow：選了之後 follow_days 天出現後續事件（id，事件的 chain 為 true）；
+    cancel_monthly：取消事件 cancel_monthly（id）之前加上的每月持續性支出（金額照當時記下的扣，不重新換算）。
     """
 
     id: str
@@ -114,6 +116,9 @@ class EventOption(BaseModel):
     chance_text: str = ""
     miss_text: str = ""
     fixed_price: bool = False
+    follow: str | None = None
+    follow_days: int = Field(default=0, ge=0, le=120)
+    cancel_monthly: str | None = None
 
 
 class EventWhen(BaseModel):
@@ -131,7 +136,10 @@ class EventWhen(BaseModel):
 
 
 class RandomEvent(BaseModel):
-    """隨機的選擇事件；texts 有內容時，事件文字以種子從 text 與 texts 中選一個（Y4）。"""
+    """隨機的選擇事件；texts 有內容時，事件文字以種子從 text 與 texts 中選一個（Y4）。
+
+    chain 為 true 的事件是連鎖事件的後續（D-85）：不會被隨機抽到，只由選項的 follow 排程出現，也不看 when。
+    """
 
     id: str
     title: str
@@ -139,6 +147,7 @@ class RandomEvent(BaseModel):
     texts: list[str] = []
     weight: int = Field(gt=0)
     when: EventWhen = EventWhen()
+    chain: bool = False
     options: list[EventOption]
 
 
@@ -205,6 +214,20 @@ class DailyEnv(BaseModel):
     plain_texts: dict[str, list[str]]
     fixed_events: list[FixedEvent]
     random_events: list[RandomEvent]
+
+    @model_validator(mode="after")
+    def _check_follow(self) -> "DailyEnv":
+        """follow 必須指向 chain 為 true 的隨機事件且 follow_days 大於 0；cancel_monthly 必須指向有每月支出選項的事件。"""
+        chains = {e.id for e in self.random_events if e.chain}
+        events = [*self.random_events, *self.fixed_events]
+        recurring = {e.id for e in events if any(o.monthly for o in e.options)}
+        for event in events:
+            for option in event.options:
+                if option.follow is not None and (option.follow not in chains or option.follow_days <= 0):
+                    raise ValueError(f"{event.id}.{option.id} 的 follow 無效：{option.follow}")
+                if option.cancel_monthly is not None and option.cancel_monthly not in recurring:
+                    raise ValueError(f"{event.id}.{option.id} 的 cancel_monthly 無效：{option.cancel_monthly}")
+        return self
 
     def city(self, city_id: str) -> City:
         """依 id 取城市；不存在時丟出 KeyError。"""

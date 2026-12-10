@@ -4,6 +4,7 @@
 進行中的畫面不出現真實代號、名稱與年份；選擇事件可以自己寫；暫停時可以調整資產。
 """
 
+import re
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -55,6 +56,14 @@ def _app(pid: str) -> AppTest:
     return app.run()
 
 
+def _leaks(term: str, text: str) -> bool:
+    """盲測詞是否出現在畫面上；純數字的詞（年份、代號）前後不能接著數字，
+    避免把金額（例如市值 20219）裡的「2021」當成年份。"""
+    if term.isdigit():
+        return re.search(rf"(?<!\d){term}(?!\d)", text) is not None
+    return term in text
+
+
 def _button(app: AppTest, label: str):
     """依文字找按鈕。"""
     return next(b for b in app.button if b.label == label)
@@ -73,12 +82,12 @@ def _page_text(app: AppTest) -> str:
     return "\n".join(parts)
 
 
-def _choose_first(app: AppTest) -> bool:
-    """有選擇事件時選第一個選項並確定；回傳是否有選擇。"""
+def _choose_first(app: AppTest, index: int = 0) -> bool:
+    """有選擇事件時選第 index 個選項（-2 是「其他（自己寫）」前的最後一個，通常不花錢）並確定；回傳是否有選擇。"""
     radios = [r for r in app.radio if r.key and r.key.startswith("life_choice_")]
     if not radios:
         return False
-    radios[0].set_value(radios[0].options[0]).run()
+    radios[0].set_value(radios[0].options[index]).run()
     _button(app, "確定").click().run()
     return True
 
@@ -98,7 +107,7 @@ def test_persona_plays_year_on_screen() -> None:
             break
         if step % 15 == 0:
             text = _page_text(app)
-            leaked = [t for t in terms if t in text]
+            leaked = [t for t in terms if _leaks(t, text)]
             assert not leaked, (step, leaked)
         if not _choose_first(app):
             labels = [b.label for b in app.button]
@@ -180,20 +189,24 @@ def _charts(app: AppTest) -> int:
 
 def test_trade_button_reserve_and_fill(monkeypatch: pytest.MonkeyPatch) -> None:
     """「📈 下單買賣」暫停並打開買賣：休市日送出預約單（可以取消），下一個交易日以收盤價成交；
-    交易日直接成交；預設每天 3 秒；捲簾與走勢圖出現（Y4，architecture_daily.md 第 15 節）。"""
+    交易日直接成交；預設每 2 秒一步並跳過平淡的日子（D-83）；依金額或股數下單（D-86）；捲簾與走勢圖出現（Y4）。"""
     from shared.life.models import OrderInput
 
     pid = ready_for_life("plan_amei")
     flow.go_to(pid, LIFE_STEP)
     app = _app(pid)
     _button(app, "開始模擬").click().run()
-    assert "每 3 秒換下一天" in _page_text(app)
+    assert "平淡的日子一次帶過、每 2 秒一步" in _page_text(app)
     _button(app, "下一天").click().run()          # 第 1 天：元旦，休市
-    _choose_first(app)
+    _choose_first(app, -2)
     assert not daily.today(pid).log.trading
     _button(app, "📈 下單買賣").click().run()
     assert "▶ 自動前進" in [b.label for b in app.button] and any("預約單" in i.value for i in app.info)
     assert _charts(app) == 2                        # 買賣分頁的走勢圖＋行情的走勢圖
+    assert app.radio(key="life_trade_by_1").value == "amount"     # 預設依金額
+    app.number_input(key="life_trade_amount_1").set_value(1000).run()
+    assert any("換算成" in c.value for c in app.caption)
+    app.radio(key="life_trade_by_1").set_value("shares").run()
     app.number_input(key="life_trade_shares_1").set_value(5).run()
     _button(app, "送出預約單").click().run()
     assert not app.exception and daily.today(pid).state.orders == [OrderInput(code="0050", side="buy", shares=5)]
@@ -203,13 +216,14 @@ def test_trade_button_reserve_and_fill(monkeypatch: pytest.MonkeyPatch) -> None:
     _button(app, "送出預約單").click().run()
     while daily.today(pid).state.day < 3:
         _button(app, "下一天").click().run()
-        _choose_first(app)
+        _choose_first(app, -2)
     view = daily.today(pid)
     assert view.log.trading and view.state.life.shares("0050") == 5 and view.state.orders == []
     assert any("預約單成交" in m.value for m in app.markdown)
-    app.number_input(key="life_trade_shares_3").set_value(2).run()
+    expected = daily.shares_for_amount(pid, "0050", "buy", 2000)
+    app.number_input(key="life_trade_amount_3").set_value(2000).run()
     _button(app, "送出").click().run()
-    assert not app.exception and daily.today(pid).state.life.shares("0050") == 7
+    assert not app.exception and expected > 0 and daily.today(pid).state.life.shares("0050") == 5 + expected
     assert any("過去的日子" in m.value for m in app.markdown)
     _button(app, "▶ 自動前進").click().run()
     assert _charts(app) == 1 and not any(t.label == "買賣" for t in app.tabs)

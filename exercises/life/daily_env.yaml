@@ -184,6 +184,7 @@ random_events:
     options:
       - {id: join, label: 跟一份, cost: 120, invoice: true}
       - {id: tea_bag, label: 自己泡茶包配餅乾, cost: 15}
+      - {id: share, label: 跟同事合買一份分著吃, cost: 60, invoice: true}
       - {id: skip, label: 這次不跟}
   - id: bubble_tea
     title: 手搖飲
@@ -216,6 +217,8 @@ random_events:
     options:
       - {id: delivery, label: 叫外送（多付外送費與加價）, cost: 80}
       - {id: noodle, label: 家裡還有泡麵，煮一碗就好, cost: 30}
+      - {id: convenience, label: 去樓下便利商店買微波便當, cost: 90, invoice: true}
+      - {id: cook, label: 用冰箱剩下的食材煮一頓, cost: 50}
       - {id: go, label: 撐傘照常出門}
   - id: cold_clinic
     title: 感冒了
@@ -224,6 +227,7 @@ random_events:
     options:
       - {id: clinic, label: 去診所看病（掛號費與部分負擔）, cost: 250}
       - {id: pharmacy, label: 去藥局買成藥, cost: 180, invoice: true}
+      - {id: leave, label: 請一天病假在家休息（扣半天薪水）, cost: 600, fixed_price: true}
       - {id: rest, label: 多喝水、早點睡, chance: 0.3, chance_cost: 400, chance_text: "拖了三天還是沒好，最後去看醫生加買藥，花了 {amount} 元。", miss_text: 睡了一覺，隔天好多了。}
   - id: vehicle_service
     title: 交通工具保養
@@ -233,6 +237,7 @@ random_events:
     options:
       - {id: service, label: 去做定期保養, cost: 900, car_cost: 3500, invoice: true}
       - {id: basic, label: 只換機油, cost: 300, car_cost: 1500, invoice: true}
+      - {id: diy, label: 看影片自己換機油, cost: 200, car_cost: 900, chance: 0.15, chance_cost: 800, chance_text: "自己換沒鎖緊，又跑一趟機車行，多花了 {amount} 元。", miss_text: 換好了，省下工錢。}
       - {id: later, label: 先不保養, chance: 0.2, chance_cost: 3000, chance_text: "拖太久，路上出了狀況，修理花了 {amount} 元。", miss_text: 目前還騎（開）得動，先這樣。}
   - id: season_clothes
     title: 換季
@@ -254,14 +259,17 @@ random_events:
     options:
       - {id: stay, label: 留下來加班, overtime_hours: 2}
       - {id: stay_dinner, label: 留下來加班，順便叫外送當晚餐, overtime_hours: 2, cost: 150}
+      - {id: comp, label: 不拿加班費，改換補休}
       - {id: leave, label: 準時下班}
   - id: gym_offer
     title: 健身房推銷
     text: 路過健身房，業務說現在簽年約最划算。
     weight: 1
     options:
-      - {id: contract, label: 簽年約（之後每月扣款）, monthly: 1200}
+      - {id: contract, label: 簽年約（之後每月扣款）, monthly: 1200, follow: gym_check, follow_days: 60}
       - {id: once, label: 只買一次單次入場, cost: 150, invoice: true}
+      - {id: month, label: 先買一個月的月票試試, cost: 1500, invoice: true}
+      - {id: app, label: 下載免費的健身 App 在家練}
       - {id: park, label: 不用了，去公園跑步就好}
   - id: family_birthday
     title: 家人生日
@@ -280,6 +288,7 @@ random_events:
     options:
       - {id: stock, label: 跟著去囤糧, cost: 500, invoice: true}
       - {id: little, label: 只買泡麵和水, cost: 200, invoice: true}
+      - {id: share, label: 跟室友一起分攤採買, cost: 150, invoice: true}
       - {id: normal, label: 家裡還有吃的，照常生活}
 
   # ---- Y4 新增：生活
@@ -301,7 +310,7 @@ random_events:
       - {id: repair, label: 送原廠換螢幕, cost: 3500, invoice: true, fixed_price: true}
       - {id: new, label: 乾脆換一支新手機, cost: 15000, invoice: true, fixed_price: true}
       - {id: shop, label: 去路邊手機行換副廠螢幕, cost: 1500, fixed_price: true}
-      - {id: tape, label: 貼保護貼繼續用}
+      - {id: tape, label: 貼保護貼繼續用, follow: phone_worse, follow_days: 30}
   - id: streaming
     title: 影音串流
     text: 朋友在揪合租影音串流帳號，一個帳號四個人分。
@@ -309,6 +318,7 @@ random_events:
     options:
       - {id: share, label: 跟朋友合租, monthly: 100, fixed_price: true}
       - {id: own, label: 自己訂一個方案, monthly: 330, fixed_price: true}
+      - {id: month, label: 只訂一個月，追完想看的就退訂, cost: 330, fixed_price: true}
       - {id: none, label: 不用了，看免費的就好}
   - id: weekend_gig
     title: 週末打工
@@ -320,6 +330,7 @@ random_events:
     options:
       - {id: full, label: 去幫忙一整天, income: 1600}
       - {id: half, label: 只能去半天, income: 800}
+      - {id: help_free, label: 去幫忙但不收錢，當作還朋友人情}
       - {id: rest, label: 週末想好好休息}
   - id: wedding
     title: 喜帖
@@ -338,6 +349,7 @@ random_events:
     options:
       - {id: all_day, label: 冷氣開整天，舒服最重要, cost: 1500}
       - {id: smart, label: 冷氣設 26 度配電風扇, cost: 600}
+      - {id: library, label: 白天去圖書館或咖啡廳吹冷氣, cost: 400}
       - {id: fan, label: 只吹電風扇, cost: 150}
   - id: haircut
     title: 頭髮太長了
@@ -346,6 +358,8 @@ random_events:
     options:
       - {id: quick, label: 去快剪店, cost: 150}
       - {id: salon, label: 去髮廊剪＋洗, cost: 500}
+      - {id: diy, label: 自己在家剪, cost: 0, chance: 0.4, chance_cost: 500, chance_text: "剪壞了，只好去髮廊修，花了 {amount} 元。", miss_text: 意外地還不錯！}
+      - {id: wait, label: 再撐一陣子}
       - {id: perm, label: 順便燙染換個造型, cost: 2500}
   - id: concert
     title: 演唱會開賣
@@ -363,6 +377,7 @@ random_events:
     when: {commute: [scooter, car]}
     options:
       - {id: pay, label: 馬上去超商繳, cost: 600, fixed_price: true}
+      - {id: late, label: 先放著晚點再繳, cost: 600, chance: 0.6, chance_cost: 300, chance_text: "忘了在期限內繳，又被加罰 {amount} 元。", miss_text: 還好有記得在期限內繳。, fixed_price: true}
       - {id: appeal, label: 拍照申訴看看, chance: 0.7, chance_cost: 600, chance_text: "申訴沒過，還是要繳 {amount} 元。", miss_text: 申訴成功，不用繳。, fixed_price: true}
   - id: appliance
     title: 家電故障
@@ -371,7 +386,8 @@ random_events:
     options:
       - {id: new, label: 直接買一台新的, cost: 12000, invoice: true}
       - {id: repair, label: 請師傅來修, cost: 1500}
-      - {id: laundromat, label: 先去自助洗衣店, cost: 200}
+      - {id: used, label: 上網買二手洗衣機, cost: 4000}
+      - {id: laundromat, label: 先去自助洗衣店, cost: 200, follow: appliance_again, follow_days: 14}
   - id: coffee
     title: 咖啡寄杯
     text: 便利商店的咖啡寄杯在打折，買 10 杯送 2 杯。
@@ -380,6 +396,7 @@ random_events:
     options:
       - {id: bulk, label: 買 12 杯寄著慢慢喝, cost: 450, invoice: true}
       - {id: one, label: 今天買一杯就好, cost: 55, invoice: true}
+      - {id: skip, label: 今天不喝咖啡}
       - {id: home, label: 在家自己泡, cost: 10}
   - id: temple
     title: 新年拜拜
@@ -389,14 +406,17 @@ random_events:
     options:
       - {id: full, label: 安太歲加點光明燈, cost: 1200}
       - {id: one, label: 只點一盞光明燈, cost: 600}
+      - {id: online, label: 用線上服務點燈, cost: 400, fixed_price: true}
+      - {id: stay_home, label: 不去了，在家陪家人}
       - {id: pray, label: 一起去拜拜，添點香油錢, cost: 100}
   - id: friend_borrow
     title: 朋友借錢
     text: 朋友說這個月手頭很緊，想跟你借錢。
     weight: 1
     options:
-      - {id: big, label: 借他 5,000 元, cost: 5000, chance: 0.5, chance_income: 5000, chance_text: "朋友月底就還錢了（{amount} 元），還請你喝了一杯飲料。", miss_text: 朋友說之後再還，不知道要等多久。, fixed_price: true}
+      - {id: big, label: 借他 5,000 元, cost: 5000, fixed_price: true, follow: friend_repay, follow_days: 30}
       - {id: small, label: 借他 1,000 元就好, cost: 1000, fixed_price: true}
+      - {id: meal, label: 不借錢，但請他吃一頓飯, cost: 300, invoice: true}
       - {id: help, label: 不借錢，陪他一起想辦法}
   - id: bank_promo
     title: 數位帳戶優惠
@@ -405,14 +425,16 @@ random_events:
     options:
       - {id: big, label: 開戶，轉 10,000 元到目標儲蓄, save: 10000}
       - {id: small, label: 先轉 3,000 元試試, save: 3000}
+      - {id: invest, label: 不開戶，改把 3,000 元買 ETF A, buy: ETF A, buy_amount: 3000}
       - {id: none, label: 太麻煩，維持現狀}
   - id: insurance_pitch
     title: 保險業務
     text: 認識的業務員推薦一張儲蓄險，說「每個月存一點，十年後領回」。
     weight: 1
     options:
-      - {id: sign, label: 當場簽約（之後每月扣款）, monthly: 3000, fixed_price: true}
-      - {id: think, label: 先拿資料回家研究}
+      - {id: sign, label: 當場簽約（之後每月扣款）, monthly: 3000, fixed_price: true, follow: insurance_review, follow_days: 45}
+      - {id: think, label: 先拿資料回家研究, follow: insurance_callback, follow_days: 7}
+      - {id: term, label: 改問便宜的定期壽險, monthly: 500, fixed_price: true}
       - {id: decline, label: 婉拒}
   - id: finance_course
     title: 理財課程
@@ -421,6 +443,8 @@ random_events:
     options:
       - {id: buy, label: 買下線上課, cost: 2000, fixed_price: true}
       - {id: library, label: 去圖書館借幾本理財書}
+      - {id: free_talk, label: 報名銀行辦的免費理財講座}
+      - {id: book, label: 買一本評價好的理財入門書, cost: 380, invoice: true, fixed_price: true}
       - {id: public_info, label: 看免費的公開資訊就好}
 
   # ---- Y4 新增：投資（用代稱；買進以當天或最近交易日的收盤價成交）
@@ -432,6 +456,8 @@ random_events:
     options:
       - {id: follow, label: 跟著買股票 B, buy: 股票 B, buy_amount: 5000}
       - {id: etf, label: 不買個股，改買 ETF A, buy: ETF A, buy_amount: 3000}
+      - {id: small, label: 小買一點股票 B 試試看, buy: 股票 B, buy_amount: 1000}
+      - {id: study, label: 先自己查股票 B 的財報和新聞}
       - {id: ignore, label: 聽聽就好，不跟}
   - id: dividend_etf
     title: 高股息 ETF
@@ -440,6 +466,8 @@ random_events:
     options:
       - {id: buy, label: 買一些 ETF B, buy: ETF B, buy_amount: 3000}
       - {id: research, label: 先查查看配息跟股價的關係}
+      - {id: compare, label: 比較 ETF A 和 ETF B 後，買 ETF A, buy: ETF A, buy_amount: 3000}
+      - {id: small, label: 先買 1,000 元的 ETF B 試試, buy: ETF B, buy_amount: 1000}
       - {id: decline, label: 不買}
   - id: market_dip
     title: 股市大跌
@@ -451,6 +479,8 @@ random_events:
     options:
       - {id: buy_more, label: 趁跌加碼 ETF A, buy: ETF A, buy_amount: 3000}
       - {id: save, label: 不碰股票，存 2,000 元到目標儲蓄, save: 2000}
+      - {id: bond, label: 買一點 ETF D（債券）分散風險, buy: ETF D, buy_amount: 3000}
+      - {id: stock, label: 撿便宜，買股票 A, buy: 股票 A, buy_amount: 5000}
       - {id: hold, label: 照原本的計畫，什麼都不做}
   - id: market_rally
     title: 股市大漲
@@ -462,6 +492,7 @@ random_events:
     options:
       - {id: chase, label: 追進股票 A, buy: 股票 A, buy_amount: 5000}
       - {id: etf, label: 小買一點 ETF A, buy: ETF A, buy_amount: 2000}
+      - {id: save, label: 不追高，存 2,000 元到目標儲蓄, save: 2000}
       - {id: hold, label: 照原本的計畫，什麼都不做}
   - id: check_portfolio
     title: 看一下帳戶
@@ -471,6 +502,7 @@ random_events:
     options:
       - {id: more, label: 再買一點 ETF A, buy: ETF A, buy_amount: 2000}
       - {id: save, label: 不加碼，存 1,000 元到目標儲蓄, save: 1000}
+      - {id: diversify, label: 買一點 ETF D（債券）分散, buy: ETF D, buy_amount: 2000}
       - {id: close, label: 關掉 App，不要一直看}
   - id: lottery
     title: 彩券行
@@ -479,4 +511,236 @@ random_events:
     options:
       - {id: one, label: 買一注大樂透, cost: 50, chance: 0.0177, chance_income: 400, chance_text: "對了 3 個號碼，中普獎 {amount} 元！", miss_text: 沒中。小知識：大樂透中普獎（3 個號碼）的機率約 1.8%。, fixed_price: true}
       - {id: scratch, label: 買一張 200 元刮刮樂, cost: 200, chance: 0.25, chance_income: 200, chance_text: "刮中 {amount} 元，剛好回本。", miss_text: 沒中。, fixed_price: true}
+      - {id: invoice_check, label: 不買彩券，回家對發票}
       - {id: decline, label: 不買}
+
+  # ---- fix-life-playtest（D-84）：新增生活、工作與人際事件，每個 4 個以上的選項
+  - id: pet_adopt
+    title: 領養貓咪
+    text: 朋友家的貓生了一窩小貓，問你要不要領養一隻。
+    texts:
+      - 路上遇到動物之家的認養活動，一隻小貓一直盯著你看。
+    weight: 1
+    options:
+      - {id: adopt, label: 領養回家（買用品，之後每月飼料與貓砂）, cost: 3000, monthly: 1500, invoice: true, follow: pet_vet, follow_days: 40}
+      - {id: foster, label: 先當中途照顧幾週, cost: 600, invoice: true}
+      - {id: donate, label: 不領養，捐 300 元給動物之家, cost: 300, fixed_price: true}
+      - {id: decline, label: 現在的生活不適合養寵物}
+  - id: trip_plan
+    title: 連假旅遊
+    text: 下個月有連假，朋友在群組問大家要不要一起出去玩。
+    texts:
+      - 航空公司在促銷，朋友傳來一張「機加酒只要一萬多」的截圖。
+    weight: 1
+    options:
+      - {id: abroad, label: 一起出國五天（現在先訂機票與住宿）, cost: 16000, fixed_price: true, follow: trip_go, follow_days: 30}
+      - {id: domestic, label: 國內兩天一夜, cost: 4500, invoice: true}
+      - {id: day_trip, label: 當天來回的小旅行, cost: 900}
+      - {id: save_for, label: 這次不去，每月多存一點當旅遊基金, save: 3000}
+      - {id: home, label: 在家耍廢}
+  - id: cert_course
+    title: 進修證照
+    text: 公司鼓勵大家考專業證照，考過有證照獎金。
+    weight: 1
+    when: {weekday: true}
+    options:
+      - {id: class, label: 報名補習班（含報名費）, cost: 4500, fixed_price: true, invoice: true, follow: cert_exam, follow_days: 60}
+      - {id: self, label: 買書自己讀（含報名費）, cost: 1300, fixed_price: true, invoice: true, follow: cert_exam, follow_days: 60}
+      - {id: online, label: 看免費的線上課程（含報名費）, cost: 800, fixed_price: true, follow: cert_exam, follow_days: 60}
+      - {id: later, label: 最近太忙，明年再說}
+  - id: performance_talk
+    title: 績效面談
+    text: 主管約你做年中績效面談，問你有沒有什麼想法。
+    weight: 1
+    when: {weekday: true}
+    options:
+      - {id: ask, label: 準備好成果資料，爭取獎金, chance: 0.5, chance_income: 5000, chance_text: "主管認同你的表現，下個月加發一筆績效獎金 {amount} 元！", miss_text: 主管說今年預算有限，但會記住你的表現。}
+      - {id: project, label: 主動爭取更有挑戰的專案, chance: 0.3, chance_income: 3000, chance_text: "專案做得不錯，拿到專案獎金 {amount} 元。", miss_text: 新專案很累，但學到不少東西。}
+      - {id: training, label: 請公司補助進修課程, chance: 0.6, chance_income: 2000, chance_text: "公司同意補助，退回你之前自費的課程費用 {amount} 元。", miss_text: 公司說今年的進修預算用完了。}
+      - {id: quiet, label: 照常聊聊就好}
+  - id: rent_up
+    title: 房東要漲房租
+    text: 房東傳訊息說下個月起房租要漲。
+    weight: 1
+    when: {months: [3, 6, 9]}
+    options:
+      - {id: accept, label: 接受，每月多 1,500 元, monthly: 1500}
+      - {id: negotiate, label: 跟房東談，承諾續約一年只漲 500 元, monthly: 500}
+      - {id: move, label: 搬到便宜一點的地方（搬家費與押金差額）, cost: 9000}
+      - {id: roommate, label: 找室友分租一間房（先花錢添家具）, cost: 2500, invoice: true}
+  - id: side_hustle
+    title: 接案機會
+    text: 以前的同學問你有沒有空接一個小案子。
+    texts:
+      - 有人在社群看到你的作品，私訊問能不能接案。
+    weight: 2
+    options:
+      - {id: small, label: 接一個小案子（下班後做一週）, income: 3000}
+      - {id: big, label: 接大案子，熬夜趕工, income: 8000, chance: 0.3, chance_cost: 1200, chance_text: "連續熬夜累倒了，看醫生加請假，花了 {amount} 元。", miss_text: 雖然很累，但順利交件。}
+      - {id: tutor, label: 改去當週末家教, income: 2400}
+      - {id: refer, label: 介紹給其他朋友，自己不接}
+  - id: card_offer
+    title: 信用卡辦卡禮
+    text: 銀行櫃台說現在辦信用卡，首刷就送禮券。
+    weight: 1
+    options:
+      - {id: apply, label: 辦一張，首刷拿禮券, income: 800}
+      - {id: autopay, label: 辦一張，並設定全額自動扣繳, income: 500}
+      - {id: shop, label: 辦卡後順便刷一台新耳機, cost: 3000, income: 800, invoice: true, fixed_price: true}
+      - {id: decline, label: 卡已經夠多了，不辦}
+  - id: dentist
+    title: 牙齒痛
+    text: 吃東西時牙齒一陣刺痛。
+    weight: 1
+    options:
+      - {id: check, label: 馬上去看牙醫（健保）, cost: 300}
+      - {id: clean, label: 看牙順便洗牙, cost: 450}
+      - {id: wait, label: 先忍忍看, chance: 0.5, chance_cost: 4000, chance_text: "拖太久變成要根管治療，花了 {amount} 元。", miss_text: 過了幾天就不痛了。}
+      - {id: painkiller, label: 先吃止痛藥, cost: 120, invoice: true, chance: 0.3, chance_cost: 4000, chance_text: "止痛藥只是暫時的，最後還是要根管治療，花了 {amount} 元。", miss_text: 吃了藥就沒事了。}
+  - id: mlm_friend
+    title: 朋友找你「創業」
+    text: 很久沒聯絡的朋友約喝咖啡，說有一個「被動收入」的好機會，只要先買一組產品當會員。
+    weight: 1
+    options:
+      - {id: join, label: 加入，買入會產品組（之後每月要買產品維持資格）, cost: 6000, monthly: 1000, fixed_price: true, follow: mlm_check, follow_days: 45}
+      - {id: buy_one, label: 不加入，買一兩樣產品給朋友面子, cost: 1500, fixed_price: true}
+      - {id: ask, label: 請他說清楚收入是賣產品還是拉人}
+      - {id: decline, label: 直接婉拒}
+  - id: crypto_hype
+    title: 虛擬貨幣
+    text: 同事午餐時一直在聊虛擬貨幣，說他上個月賺了一倍。
+    weight: 1
+    options:
+      - {id: buy, label: 跟著買 5,000 元, cost: 5000, fixed_price: true, chance: 0.35, chance_income: 7000, chance_text: "價格漲了一波，你趁機賣掉拿回 {amount} 元。", miss_text: 買完就一路跌，你決定認賠，當作學費。}
+      - {id: small, label: 只買 1,000 元體驗看看, cost: 1000, fixed_price: true, chance: 0.35, chance_income: 1400, chance_text: "小賺一點，賣掉拿回 {amount} 元。", miss_text: 跌了不少，你決定不再碰。}
+      - {id: etf, label: 不碰虛擬貨幣，買 ETF A, buy: ETF A, buy_amount: 3000}
+      - {id: learn, label: 先搞懂波動有多大再說}
+  - id: charity
+    title: 公益募款
+    text: 街上有公益團體在募款，說明定期定額捐款可以幫助偏鄉孩子。
+    weight: 1
+    options:
+      - {id: monthly, label: 每月定期捐 300 元, monthly: 300, fixed_price: true}
+      - {id: once, label: 單次捐 500 元, cost: 500, fixed_price: true}
+      - {id: invoice, label: 把發票捐出去就好}
+      - {id: pass, label: 這次先不捐}
+  - id: family_need
+    title: 家裡要用錢
+    text: 爸媽打電話說家裡的熱水器壞了，要換一台新的。
+    weight: 1
+    options:
+      - {id: all, label: 我出全部（約 1 萬元）, cost: 10000}
+      - {id: half, label: 跟兄弟姊妹分攤，出一半, cost: 5000}
+      - {id: help, label: 幫忙比價找便宜的，出 2,000 元, cost: 2000}
+      - {id: cannot, label: 這個月真的沒辦法，先跟爸媽說抱歉}
+  - id: secondhand_buy
+    title: 二手好物
+    text: 二手社團有人在賣幾乎全新的筆電，比新的便宜一半。
+    weight: 1
+    options:
+      - {id: buy, label: 馬上下單, cost: 12000, fixed_price: true, chance: 0.2, chance_cost: 3000, chance_text: "收到才發現電池有問題，換電池花了 {amount} 元。", miss_text: 東西很好，撿到便宜了！}
+      - {id: check, label: 約面交，當場檢查再買, cost: 12000, fixed_price: true}
+      - {id: new, label: 還是買全新的比較安心, cost: 24000, invoice: true, fixed_price: true}
+      - {id: skip, label: 舊的還能用，不買}
+
+  # ---- 連鎖事件的後續（chain: true，只由選項的 follow 排程出現，D-85）
+  - id: friend_repay
+    title: 借出去的錢
+    text: 一個月前借給朋友的 5,000 元，到現在還沒有消息。
+    weight: 1
+    chain: true
+    options:
+      - {id: remind, label: 主動傳訊息提醒他, chance: 0.75, chance_income: 5000, chance_text: "朋友說不好意思忘了，馬上轉帳還你 {amount} 元。", miss_text: 朋友已讀不回，這筆錢可能要不回來了。}
+      - {id: wait, label: 不好意思開口，等他自己還, chance: 0.35, chance_income: 5000, chance_text: "朋友主動還了 {amount} 元，還請你吃了一頓飯。", miss_text: 又過了好久，朋友都沒提這件事。}
+      - {id: installment, label: 跟他說可以分期還，先還 2,000 元, chance: 0.8, chance_income: 2000, chance_text: "朋友先還了 {amount} 元，剩下的說之後再還。", miss_text: 朋友說這個月真的擠不出來。}
+      - {id: forgive, label: 算了，當作送他}
+  - id: gym_check
+    title: 健身房兩個月了
+    text: 簽約兩個月，算一算你去健身房的次數……
+    weight: 1
+    chain: true
+    options:
+      - {id: keep, label: 有在固定去，繼續練}
+      - {id: cancel, label: 很少去，付違約金提前解約, cost: 2000, fixed_price: true, cancel_monthly: gym_offer}
+      - {id: transfer, label: 在網路上找人轉讓合約, cancel_monthly: gym_offer, chance: 0.4, chance_cost: 300, chance_text: "轉讓要付手續費 {amount} 元。", miss_text: 有人接手，而且不用手續費。}
+      - {id: push, label: 找同事一起去，逼自己多去幾次}
+  - id: insurance_review
+    title: 再看一次保單
+    text: 儲蓄險繳了一個多月，你仔細讀了條款：前幾年解約只拿得回一部分。
+    weight: 1
+    chain: true
+    options:
+      - {id: keep, label: 繼續繳，當作強迫儲蓄}
+      - {id: cancel, label: 解約，認賠一部分, cancel_monthly: insurance_pitch}
+      - {id: ask, label: 打給業務問清楚報酬率再決定}
+      - {id: coach, label: 先記下來，之後問教練}
+  - id: insurance_callback
+    title: 業務來電
+    text: 上週推薦儲蓄險的業務打電話來，問你考慮得怎麼樣。
+    weight: 1
+    chain: true
+    options:
+      - {id: sign, label: 研究完覺得可以，簽約, monthly: 3000, fixed_price: true}
+      - {id: term, label: 改成便宜的定期壽險, monthly: 500, fixed_price: true}
+      - {id: decline, label: 研究完覺得不適合，婉拒}
+      - {id: later, label: 跟他說再想想}
+  - id: phone_worse
+    title: 螢幕裂痕變大了
+    text: 手機螢幕的裂痕越來越大，有些地方已經點不太到。
+    weight: 1
+    chain: true
+    options:
+      - {id: repair, label: 送原廠換螢幕, cost: 3500, invoice: true, fixed_price: true}
+      - {id: shop, label: 去手機行換副廠螢幕, cost: 1500, fixed_price: true}
+      - {id: used, label: 買一支二手手機, cost: 5000, fixed_price: true}
+      - {id: endure, label: 還能用，再撐一下}
+  - id: appliance_again
+    title: 洗衣機還沒處理
+    text: 跑了兩個星期的自助洗衣店，每次都要提一大袋衣服出門。
+    weight: 1
+    chain: true
+    options:
+      - {id: new, label: 買一台新的, cost: 12000, invoice: true}
+      - {id: used, label: 買二手洗衣機, cost: 4000}
+      - {id: repair, label: 請師傅來修, cost: 1500}
+      - {id: keep, label: 繼續去自助洗衣店, cost: 400}
+  - id: pet_vet
+    title: 貓咪看醫生
+    text: 領養的貓咪該打預防針了，最近好像也有點不舒服。
+    weight: 1
+    chain: true
+    options:
+      - {id: full, label: 預防針加全套健康檢查, cost: 3000}
+      - {id: vaccine, label: 只打預防針, cost: 1200}
+      - {id: wait, label: 先觀察幾天, chance: 0.4, chance_cost: 5000, chance_text: "貓咪越來越沒精神，緊急送醫花了 {amount} 元。", miss_text: 貓咪很快就恢復活力了。}
+      - {id: insure, label: 打預防針並加保寵物險（之後每月扣款）, cost: 1200, monthly: 400}
+  - id: trip_go
+    title: 出發旅行
+    text: 期待已久的旅行終於出發了！到了當地，到處都是想買的東西。
+    weight: 1
+    chain: true
+    options:
+      - {id: splurge, label: 玩得盡興，想買就買, cost: 10000, fixed_price: true}
+      - {id: budget, label: 照出發前訂的預算花, cost: 4000, fixed_price: true}
+      - {id: frugal, label: 只吃當地小吃、買伴手禮, cost: 2000, fixed_price: true}
+      - {id: card, label: 刷卡分期，回國再說, cost: 6000, fixed_price: true, chance: 0.5, chance_cost: 600, chance_text: "回國才發現海外刷卡手續費和分期利息，多付了 {amount} 元。", miss_text: 這張卡剛好有海外回饋，沒有多付。}
+  - id: cert_exam
+    title: 證照考試
+    text: 兩個月前報名的證照考試，就在這個週末。
+    weight: 1
+    chain: true
+    options:
+      - {id: ready, label: 這兩個月有認真準備，去考, chance: 0.75, chance_income: 3000, chance_text: "考過了！公司發證照獎金 {amount} 元。", miss_text: 差幾分沒過，下次再挑戰。}
+      - {id: cram, label: 考前三天臨時抱佛腳, chance: 0.3, chance_income: 3000, chance_text: "竟然低空飛過，拿到證照獎金 {amount} 元！", miss_text: 沒過，報名費白繳了。}
+      - {id: skip, label: 沒準備好，乾脆不去考}
+      - {id: leave, label: 考前請兩天假衝刺（扣薪水）, cost: 1200, fixed_price: true, chance: 0.85, chance_income: 3000, chance_text: "衝刺有效，考過了！公司發證照獎金 {amount} 元。", miss_text: 還是差一點沒過。}
+  - id: mlm_check
+    title: 會員資格
+    text: 加入「創業」一個多月，產品還堆在家裡，上線一直催你拉新會員。
+    weight: 1
+    chain: true
+    options:
+      - {id: quit, label: 退出，不再每月買產品, cancel_monthly: mlm_friend}
+      - {id: sell, label: 退出，把庫存產品拿去二手拍賣, cancel_monthly: mlm_friend, chance: 0.6, chance_income: 2000, chance_text: "賣掉一部分庫存，拿回 {amount} 元。", miss_text: 沒什麼人要買，只好自己慢慢用。}
+      - {id: stay, label: 再撐一陣子看看}
+      - {id: recruit, label: 拉家人加入, chance: 0.8, chance_cost: 3000, chance_text: "家人加入後也賣不出去，你不好意思，貼了 {amount} 元給他們。", miss_text: 家人拒絕了，你鬆了一口氣。}
