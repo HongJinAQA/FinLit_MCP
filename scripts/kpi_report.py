@@ -30,6 +30,7 @@ from shared.config import PROJECT_ROOT, ConfigError, UsageSettings, load_config
 from shared.testset import load_testset
 
 REGRESSION_PATH = PROJECT_ROOT / "tests" / "regression_s2.csv"
+REGRESSION_LIFE_PATH = PROJECT_ROOT / "tests" / "regression_life.csv"   # 平行人生 CF01（只用來查題型）
 MD_FILE = "kpi_compare.md"
 CSV_FILE = "kpi_compare.csv"
 CSV_COLUMNS_HEAD = ["KPI", "計算方式"]
@@ -109,8 +110,8 @@ def neurons_of(row: dict, usage: UsageSettings) -> float | None:
 # ---------- 讀取資料 ----------
 
 
-def load_case_info(testset: Path, regression: Path) -> CaseInfo:
-    """讀取題型的對照；檔案不存在時略過。"""
+def load_case_info(testset: Path, regression: Path, life: Path | None = None) -> CaseInfo:
+    """讀取題型的對照；檔案不存在時略過。life 是平行人生的案例（tests/regression_life.csv），只補題型。"""
     info = CaseInfo()
     if testset.exists():
         info.types.update({case.case_id: case.type for case in load_testset(testset)})
@@ -118,6 +119,8 @@ def load_case_info(testset: Path, regression: Path) -> CaseInfo:
         cases = load_testset(regression)
         info.types.update({case.case_id: case.type for case in cases})
         info.regression = {case.case_id for case in cases}
+    if life is not None and life.exists():
+        info.types.update({case.case_id: case.type for case in load_testset(life)})
     return info
 
 
@@ -384,7 +387,7 @@ def render_markdown(rows: list[KpiRow], labels: list[str], warnings: list[str], 
 def build_report(systems: list[str], since: str | None = None, model: str | None = None) -> tuple[list[KpiRow], list[str], list[str]]:
     """計算比較表，回傳（列, 欄位名稱, 警告）。"""
     cfg = load_config()
-    info = load_case_info(PROJECT_ROOT / cfg.paths.testset, REGRESSION_PATH)
+    info = load_case_info(PROJECT_ROOT / cfg.paths.testset, REGRESSION_PATH, REGRESSION_LIFE_PATH)
     columns, warnings = build_columns(systems, since, model)
     logs = PROJECT_ROOT / cfg.paths.logs
     rows = core_rows(columns, info, logs, cfg.usage) + audit_kpi_rows(columns)

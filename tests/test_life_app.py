@@ -277,3 +277,52 @@ def test_trade_button_reserve_and_fill(monkeypatch: pytest.MonkeyPatch) -> None:
     assert any("過去的日子" in m.value for m in app.markdown)
     _button(app, "▶ 自動前進").click().run()
     assert _charts(app) == 1 and not any(t.label == "買賣" for t in app.tabs)
+
+
+def _finish_year_fast(pid: str) -> None:
+    """用服務選第一個選項、快轉，過完一年（不經過畫面）。"""
+    from shared.life.days import ChoiceInput
+
+    daily.start_daily(pid, "0050")
+    while not life.finished(pid):
+        view = daily.today(pid)
+        if view.state.pending is not None:
+            daily.choose(pid, view.state.day, view.version, ChoiceInput(option_id=view.state.pending.options[0]["id"]))
+        elif view.state.day >= view.days:
+            daily.finish(pid)
+        else:
+            daily.fast_forward(pid, view.state.day, f"ff-{view.state.day}")
+
+
+def test_what_if_panel_shows_two_curves_table_and_coach(monkeypatch: pytest.MonkeyPatch) -> None:
+    """年終的「如果當初…」：選一天與另一個選項 → 重跑 → 兩條曲線、對照表、分歧說明與教練解釋（假教練）。"""
+    import shared.entry as entry
+    from system2.plan_answer import PlanReply
+
+    asked: list[dict] = []
+
+    def fake_reply(pid: str, session_id: str, step: int, trigger: str, message: str, history: list,
+                   counterfactual: dict | None = None) -> PlanReply:
+        asked.append({"trigger": trigger, "message": message, "counterfactual": counterfactual})
+        return PlanReply(text="兩條路線用的是同一段行情，你覺得差在哪裡？")
+
+    monkeypatch.setattr(entry, "plan_reply", fake_reply)
+    pid = ready_for_life("plan_xiaochen")
+    _finish_year_fast(pid)
+    flow.go_to(pid, LIFE_STEP)
+    app = _app(pid)
+    assert not app.exception
+    charts = _charts(app)
+    day_box = app.selectbox(key="life_cf_day")
+    day = day_box.value
+    assert "你選了" in day_box.format_func(day)
+    option = app.radio(key=f"life_cf_option_{day}")
+    assert option.options and "其他（自己寫）" not in option.options
+    _button(app, "重跑這一年").click().run()
+    assert not app.exception
+    assert _charts(app) == charts + 1
+    text = _page_text(app)
+    assert "如果當初" in text and "差額" in text and "年底淨值" in text and "的事件因此不同" in text
+    assert "兩條路線用的是同一段行情" in text
+    assert asked and asked[0]["trigger"] == "counterfactual" and asked[0]["counterfactual"]["day"] == day
+    assert asked[0]["message"].startswith(f"如果第 {day} 天我選了")

@@ -104,3 +104,24 @@ def test_live_daily_coach_and_year_end() -> None:
     review = plan_answer.life_review(pid)
     print("\n--- 每日人生：年終評等 ---\n", review)
     assert review is not None and review["grade"] in life.year_end(pid).allowed_grades
+
+
+def test_live_counterfactual_passes_a3() -> None:
+    """真的模型（平行人生，docs/spec/architecture_daily.md 第 17.8 節）：從年終畫面問「如果當初…」，
+    系統先呼叫 replay_counterfactual，教練的回答通過 A3、不是降級，沒有盲測詞。"""
+    from scripts.demo_counterfactual import QUESTION, pick_question, play_year
+    from shared.life import daily_service as daily
+
+    pid = ready_for_life()
+    daily.start_daily(pid, "0050")
+    play_year(pid)
+    assert life.finished(pid)
+    day, option, title, new = pick_question(pid)
+    from shared.plan.flow import LIFE_STEP
+
+    reply = plan_answer.plan_reply(pid, "live-cf", LIFE_STEP, "counterfactual", QUESTION.format(d=day, title=title, new=new),
+                                   [], caller=InProcessCaller(), counterfactual={"day": day, "option_id": option})
+    print("\n--- 平行人生 ---\n", reply.text, "\n", reply.audit, reply.latency_ms)
+    assert reply.error is None and reply.audit is not None
+    assert "A3" not in reply.audit.failed_rules and not reply.fallback
+    assert not _blind_leaks(reply.text)

@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from shared import db
 from shared.db import VersionConflict
 from shared.life import cards, daily_env, days, replay
+from shared.life import review as life_review
 from shared.life import service as life
 from shared.life.daily_env import Budget, DailyEnv, Person
 from shared.life.days import ChoiceInput, DayAction, DayContext, DayLog, DayState
@@ -26,6 +27,8 @@ DAILY_MODE = "daily"
 TREND_DAYS = 30
 HIDDEN_AMOUNT = "（金額見畫面）"
 _AMOUNT = re.compile(r"[+-]?\d[\d,]*\s*元")
+_AMOUNT_NOTE = re.compile(r"（[^（）]*\d[\d,]*\s*元[^（）]*）")
+CF_LIST_MAX = 10
 
 
 class DailySetup(BaseModel):
@@ -470,3 +473,92 @@ def counterfactual(profile_id: str, day: int, option_id: str) -> replay.Counterf
         return replay.counterfactual(ctx, day0, logs, stored_end, day, option_id)
     except replay.ReplayError as exc:
         raise life.LifeError(str(exc)) from exc
+
+
+def plain_label(text: str) -> str:
+    """選項文字去掉括號裡的金額（「當場簽約（每月 3,000 元）」→「當場簽約」），其餘的金額換成「（金額見畫面）」。"""
+    return _hide(_AMOUNT_NOTE.sub("", text), False).strip()
+
+
+def _route_view(route: replay.RouteEnd, raw: bool) -> dict:
+    """一條路線的年終指標（review_input 的格式；沒有 R 時負債健康寫成文字）。"""
+    review = life_review.YearEndReview.model_construct(indicators=route.indicators, behaviors=[],
+                                                       reference_grade=route.reference_grade, allowed_grades=[])
+    data: dict = {"indicators": life_review.review_input(review, raw)["indicators"],
+                  "reference_grade": route.reference_grade}
+    if raw:
+        data |= {"net_worth": route.net_worth, "cash": route.cash, "goal": route.goal,
+                 "market_value": route.market_value, "debt_total": route.debt_total}
+    return data
+
+
+def _compare(cf: replay.Counterfactual) -> list[dict]:
+    """教練直接照寫的對照（D-112）：月數與百分比已換算成畫面上的單位，差額一律是「如果當初 − 原本」。
+
+    連線展示時模型把儲蓄率的比例（−1.0196）寫成「−1.02%」；給換算好的數字與單位，模型不必自己換算。
+    """
+    def value(route: replay.RouteEnd, key: str) -> float | int | None:
+        v = next(i.value for i in route.indicators if i.key == key)
+        return v if isinstance(v, (int, float)) else None
+
+    rows = []
+    for key, label, unit, scale, digits in (("liquidity", "預備金月數", "個月", 1, 1),
+                                            ("savings", "平均儲蓄率", "%（差額為百分點）", 100, 1),
+                                            ("execution", "偏離計畫的月數", "個月", 1, 0)):
+        o, a = value(cf.original, key), value(cf.alternative, key)
+        conv = (lambda v: None if v is None else round(v * scale, digits) if digits else int(v))
+        oc, ac = conv(o), conv(a)
+        rows.append({"item": label, "original": oc, "alternative": ac,
+                     "difference": None if oc is None or ac is None else round(ac - oc, digits) if digits else ac - oc,
+                     "unit": unit})
+    return rows
+
+
+def counterfactual_view(profile_id: str, day: int, option_id: str, raw: bool) -> dict:
+    """工具用的平行人生（docs/spec/architecture_daily.md 第 17.5 節）：差額放在最前面；只用代稱與「第 n 天」。
+
+    沒有 R 權限時不含金額（選項文字去掉金額、diff 不含 high_interest_left 與 net_worth）；
+    diverged_days 是 Counterfactual.diverged_days 的天數，first_diverged_day 是其中最小的一天（D-108）。
+    """
+    cf = counterfactual(profile_id, day, option_id)
+    label = (lambda t: t) if raw else plain_label
+    keep = {"emergency_months", "savings_rate", "execution_months", "net_worth_ratio", "lights_changed",
+            "grade_changed"} | ({"high_interest_left", "net_worth"} if raw else set())
+    return {
+        "day": cf.day, "date": cf.date, "event": cf.event_title,
+        "original_choice": label(cf.original_option["label"]), "new_choice": label(cf.new_option["label"]),
+        "compare": _compare(cf),
+        "diff": {k: v for k, v in cf.diff.items() if k in keep},
+        "original": _route_view(cf.original, raw), "alternative": _route_view(cf.alternative, raw),
+        "diverged_days": len(cf.diverged_days), "first_diverged_day": min(cf.diverged_days, default=None),
+        "defaults_count": len(cf.defaults_used),
+        "defaults_used": [{"day": d.day, "event": d.title, "choice": label(d.option_label)}
+                          for d in cf.defaults_used[:CF_LIST_MAX]],
+        "skipped_count": len(cf.skipped),
+        "skipped": [{"day": k.day, "kind": k.kind, "text": _hide(k.text, raw), "reason": _hide(k.reason, raw)}
+                    for k in cf.skipped[:CF_LIST_MAX]],
+        "legacy_days": cf.legacy_days, "exact": cf.exact,
+    }
+
+
+def choice_days(profile_id: str) -> list[dict]:
+    """有選擇事件的日子（平行人生的選單，第 17.7 節）：天數、日期、事件標題、原本的選項（自己寫的顯示「自行填寫」）。"""
+    out = []
+    for row in db.list_life_days(profile_id, 1):
+        event = (row["log"] or {}).get("event")
+        if event:
+            log = DayLog(**row["log"])
+            free = event["option_id"] == days.FREE_OPTION
+            out.append({"day": row["day"], "date": log.date_label, "title": event["title"],
+                        "option_id": event["option_id"], "choice": "自行填寫" if free else event["option_label"]})
+    return out
+
+
+def other_options(profile_id: str, day: int) -> list[dict]:
+    """第 day 天的選擇事件中，原本沒選的選項（不含「其他（自己寫）」）；以前一天的存檔重新開那一天得到。"""
+    rows = db.list_life_days(profile_id, day - 1, day)
+    if len(rows) != 2 or not (rows[1]["log"] or {}).get("event"):
+        raise life.LifeError(f"第 {day} 天沒有選擇事件")
+    pending = days.open_day(DayState(**rows[0]["state"]), context(profile_id)).state.pending
+    chosen = rows[1]["log"]["event"]["option_id"]
+    return [o for o in (pending.options if pending else []) if o["id"] not in (days.FREE_OPTION, chosen)]

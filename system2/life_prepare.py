@@ -17,15 +17,31 @@ DAY_NOTE = (f"使用者在第 {LIFE_STEP} 步「模擬財務人生」的" + "第
 NOT_STARTED_NOTE = (f"使用者在第 {LIFE_STEP} 步「模擬財務人生」，還沒開始模擬：說明接下來 365 天會怎麼進行"
                     "（每天自動前進、遇到選擇會暫停、可以隨時暫停調整），並請他確認計畫 v1。")
 YEAR_END_NOTE = "使用者已過完這一年，正在看年終資產盤點。依 get_life_review 的燈號與行為紀錄帶他複盤，不要更改評等。"
+COUNTERFACTUAL_NOTE = ("觸發方式：counterfactual。使用者在年終回顧按了「如果當初…」：第 {d} 天的「{title}」原本選「{original}」，"
+                       "想知道改選「{new}」會怎樣。依 replay_counterfactual 的結果說明兩條路線在年終指標上的差額，並說明有幾天的"
+                       "事件因此不同、有哪些操作被跳過；不要說哪個選擇比較好。")
 FEEDBACK_NOTE = ("觸發方式：step_feedback。使用者剛在畫面上做了今天的選擇，內容在 <user_message>；"
                  "說明這個選擇對現金、預備金與負債的影響，再問一個問題，不要評斷對錯。")
 
 
+def counterfactual_enabled() -> bool:
+    """config 的 life.counterfactual_tool（讀不到設定時為 True）；false 只給展示腳本拿掉平行人生的工具（D-105）。"""
+    try:
+        from shared.config import load_config
+
+        return load_config().life.counterfactual_tool
+    except Exception:  # noqa: BLE001
+        return True
+
+
 def allowed_tools(levels: list[str], finished: bool = False) -> list[str]:
-    """模擬財務人生開放給 LLM 的工具；年終後加上 get_life_review，有 R 時加上 get_plan_raw。不開放 propose_plan_update。"""
+    """模擬財務人生開放給 LLM 的工具；年終後加上 get_life_review 與 replay_counterfactual（設定關閉時不加），
+    有 R 時加上 get_plan_raw。不開放 propose_plan_update。"""
     tools = list(BASE_TOOLS)
     if finished:
         tools.append("get_life_review")
+        if counterfactual_enabled():
+            tools.append("replay_counterfactual")
     if "R" in levels:
         tools.append("get_plan_raw")
     return tools
@@ -33,19 +49,28 @@ def allowed_tools(levels: list[str], finished: bool = False) -> list[str]:
 
 def prepare_life(caller: ToolCaller, profile_id: str, message: str, trigger: str | None, cap: str,
                  levels: list[str], next_ref: int, tool_timeout_s: float, search_timeout_s: float,
-                 top_k: int = 3) -> PlanContext:
-    """模擬財務人生的 PREPARE：客戶資料表 → 本月狀況 →（年終後）年終盤點 →（聊天）知識檢索；依固定順序編號。"""
+                 top_k: int = 3, counterfactual: dict | None = None) -> PlanContext:
+    """模擬財務人生的 PREPARE：客戶資料表 → 本月狀況 →（年終後）年終盤點 →（平行人生）重跑比較 →（聊天）知識檢索；
+    依固定順序編號。trigger 為 counterfactual 時預先呼叫 replay_counterfactual，結果放進答案卷給 A3 比對（D-104）。"""
     started = life.started(profile_id)
     finished = started and life.finished(profile_id)
     ctx = PlanContext(step=LIFE_STEP, allowed_tools=allowed_tools(levels, finished))
     specs: list[tuple] = [("get_fact_sheet", {}, True)]
     is_daily = started and daily.is_daily(profile_id)
+    asks = trigger == "counterfactual" and finished and counterfactual is not None and counterfactual_enabled()
     if is_daily and not finished:
         specs.append(("get_life_day", {}, True))
-    elif started:
+    elif started and not is_daily:
+        # 每日人生過完一年後不再預先呼叫本月狀況：月份是舊的每月模擬用的，和年終盤點一起放會超過答案卷的預算（D-111）
         specs.append(("get_life_month", {}, True))
-    if finished:
+    if finished and not asks:
+        # 平行人生不預先呼叫本月狀況與年終盤點：replay_counterfactual 已含兩條路線的年終指標，
+        # 四筆結果會超過答案卷的預算（D-110）
         specs.append(("get_life_review", {}, True))
+    if asks:
+        assert counterfactual is not None
+        specs.append(("replay_counterfactual", {"day": int(counterfactual["day"]),
+                                                "option_id": str(counterfactual["option_id"])}, True))
     if (trigger or "chat") == "chat" and len(message.strip()) >= 4:
         specs.append(("search_docs", {"query": message, "k": top_k}, True))
     bound = {"cap": cap, "caller": "coordinator", "user_id": profile_id}
@@ -59,6 +84,9 @@ def prepare_life(caller: ToolCaller, profile_id: str, message: str, trigger: str
         ctx.notes.append(DAY_NOTE.format(d=view.state.day, date=view.log.date_label if view.log else "還沒開始第 1 天"))
     else:
         ctx.notes.append(MONTH_NOTE.format(n=len(life.history(profile_id)) + 1))
+    note = _counterfactual_note(ctx.records) if asks else None
+    if note:
+        ctx.notes.append(note)
     if trigger == "step_feedback":
         ctx.notes.append(FEEDBACK_NOTE)
     elif trigger in TRIGGER_NOTES:
@@ -81,3 +109,14 @@ def fallback_text(records: list) -> str | None:
         parts.append(f"儲蓄率 {sheet['savings_rate'] * 100:.1f}%")
     parts.append("還有高利負債" if sheet.get("has_high_interest_debt") else "沒有高利負債")
     return "我暫時無法產生說明，以下是系統算出的數字：" + "；".join(parts) + "。本月的選擇由你決定，可以先看看畫面上的卡片與行情。"
+
+
+
+def _counterfactual_note(records: list) -> str | None:
+    """平行人生的步驟說明：事件與兩個選項的文字取自預先呼叫的工具結果（沒有 R 時已去掉金額）；工具失敗時為 None。"""
+    rec = next((r for r in records if r.tool == "replay_counterfactual" and r.result.status == "ok"), None)
+    if rec is None:
+        return None
+    data = rec.result.data
+    return COUNTERFACTUAL_NOTE.format(d=data["day"], title=data["event"], original=data["original_choice"],
+                                      new=data["new_choice"])

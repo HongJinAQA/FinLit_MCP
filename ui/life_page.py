@@ -596,6 +596,7 @@ def year_end_page(pid: str) -> None:
             for b in review.behaviors:
                 st.markdown(f"- 第 {b.month} 個月：{BEHAVIOR_LABELS.get(b.id, b.id)}")
     _year_summary(pid)
+    _what_if(pid)
     st.markdown("**年初與年底的資產負債表**")
     s, e = review.start_sheet, review.end_sheet
     sheet = pd.DataFrame([
@@ -618,6 +619,122 @@ def year_end_page(pid: str) -> None:
     if st.button("重新開始模擬", key="life_restart"):
         life.restart(pid)
         st.rerun()
+
+
+CF_KEY = "life_cf"
+INDICATOR_TEXT = {
+    "liquidity": lambda v: months_text(v),
+    "savings": lambda v: "—" if v is None else f"{v * 100:.1f}%",
+    "debt": lambda v: "已還清" if v == 0 else f"剩 {v:,} 元",
+    "execution": lambda v: f"偏離 {v} 個月",
+    "fraud": lambda v: {"avoided": "識破詐騙", "victim": "誤信詐騙", "none": "沒有遇到"}.get(str(v), str(v)),
+}
+
+
+def _diff_text(key: str, diff: dict) -> str:
+    """對照表的差額欄（如果當初 − 原本）。"""
+    value = {"liquidity": diff.get("emergency_months"), "savings": diff.get("savings_rate"),
+             "debt": diff.get("high_interest_left"), "execution": diff.get("execution_months")}.get(key)
+    if value is None:
+        return "—"
+    if key == "liquidity":
+        return f"{value:+.1f} 個月"
+    if key == "savings":
+        return f"{value * 100:+.1f} 個百分點"
+    if key == "debt":
+        return f"{value:+,} 元"
+    return f"{value:+d} 個月"
+
+
+def _curve_chart(cf) -> None:  # noqa: ANN001 — replay.Counterfactual
+    """兩條資產曲線（橫軸第幾天、縱軸淨值），改選的那天畫一條垂直線。"""
+    n = len(cf.original.curve)
+    frame = pd.DataFrame({"day": list(range(1, n + 1)) * 2, "net_worth": cf.original.curve + cf.alternative.curve,
+                          "route": ["原本"] * n + ["如果當初"] * n})
+    spec = {"height": 260, "layer": [
+        {"mark": {"type": "line", "tooltip": True},
+         "encoding": {"x": {"field": "day", "type": "quantitative", "title": "第幾天"},
+                      "y": {"field": "net_worth", "type": "quantitative", "title": "淨值（元）", "scale": {"zero": False}},
+                      "color": {"field": "route", "type": "nominal", "title": None,
+                                "sort": ["原本", "如果當初"]}}},
+        {"mark": {"type": "rule", "strokeDash": [4, 4], "color": "#888"},
+         "encoding": {"x": {"datum": cf.day, "type": "quantitative"}}}]}
+    st.vega_lite_chart(frame, spec, width="stretch")
+
+
+def _what_if(pid: str) -> None:
+    """「🔀 如果當初…」（docs/spec/architecture_daily.md 第 17.7 節）：選一天與另一個選項，重跑這一年並請教練解釋。"""
+    if not daily.is_daily(pid):
+        return
+    days_list = daily.choice_days(pid)
+    if not days_list:
+        return
+    with st.expander("🔀 如果當初…"):
+        st.caption("選一個做過的選擇，換成另一個選項，系統會用同一段行情、同樣的機率重跑這一年。")
+        by_day = {d["day"]: d for d in days_list}
+        day = st.selectbox("哪一天", list(by_day), key="life_cf_day",
+                           format_func=lambda d: f"{by_day[d]['date']}・{by_day[d]['title']}：你選了「{by_day[d]['choice']}」")
+        options = daily.other_options(pid, day)
+        if not options:
+            st.caption("這個事件沒有其他選項。")
+            return
+        labels = {o["id"]: o["label"] for o in options}
+        option = st.radio("改選", list(labels), format_func=labels.get, key=f"life_cf_option_{day}")
+        key = f"{CF_KEY}_{day}_{option}"
+        if st.button("重跑這一年", key="life_cf_go", type="primary"):
+            try:
+                st.session_state[key] = daily.counterfactual(pid, day, option)
+            except life.LifeError as exc:
+                st.error(str(exc))
+                return
+            st.session_state[key + "_coach"] = _cf_coach(pid, day, option, labels[option])
+        cf = st.session_state.get(key)
+        if cf is not None:
+            _what_if_result(cf, st.session_state.get(key + "_coach"))
+
+
+def _cf_coach(pid: str, day: int, option: str, label: str):  # noqa: ANN202 — PlanReply | None
+    """請教練解釋平行人生（trigger counterfactual：系統先呼叫 replay_counterfactual 放進答案卷）。"""
+    from shared import entry
+
+    session_id = st.session_state.setdefault("plan_session_id", uuid.uuid4().hex)
+    message = f"如果第 {day} 天我選了「{daily.plain_label(label)}」會怎樣？"
+    try:
+        return entry.plan_reply(pid, session_id, flow.LIFE_STEP, "counterfactual", message, [],
+                                counterfactual={"day": day, "option_id": option})
+    except Exception:  # noqa: BLE001 — 教練失敗時仍顯示系統算出的結果
+        return None
+
+
+def _what_if_result(cf, reply) -> None:  # noqa: ANN001 — replay.Counterfactual, PlanReply | None
+    """平行人生的結果：曲線、對照表、分歧與跳過的操作、教練解釋。"""
+    if not cf.exact:
+        st.warning("這一年有部分日子是舊紀錄，只能重跑事件的選擇，買賣與存提沒有重跑，結果僅供參考。")
+    st.markdown(f"**第 {cf.day} 天・{cf.event_title}**：原本「{cf.original_option['label']}」→ "
+                f"如果當初「{cf.new_option['label']}」")
+    _curve_chart(cf)
+    rows = []
+    for o, a in zip(cf.original.indicators, cf.alternative.indicators, strict=True):
+        show = INDICATOR_TEXT[o.key]
+        rows.append({"指標": o.label, "原本": f"{LIGHT_ICON[o.light]} {show(o.value)}",
+                     "如果當初": f"{LIGHT_ICON[a.light]} {show(a.value)}", "差額": _diff_text(o.key, cf.diff)})
+    rows.append({"指標": "年底淨值", "原本": money(cf.original.net_worth), "如果當初": money(cf.alternative.net_worth),
+                 "差額": f"{cf.diff['net_worth']:+,} 元"})
+    rows.append({"指標": "參考等第", "原本": cf.original.reference_grade, "如果當初": cf.alternative.reference_grade,
+                 "差額": "不同" if cf.diff["grade_changed"] else "相同"})
+    st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+    st.markdown(f"- 改選之後，有 **{len(cf.diverged_days)} 天**的事件因此不同")
+    if cf.defaults_used:
+        with st.expander(f"這些日子用了預設選項（{len(cf.defaults_used)} 天）"):
+            st.markdown("  \n".join(f"- 第 {d.day} 天・{d.title}：{d.option_label}" for d in cf.defaults_used))
+    if cf.skipped:
+        with st.expander(f"這些操作被跳過（{len(cf.skipped)} 筆）"):
+            st.markdown("  \n".join(f"- 第 {k.day} 天：{k.text}（{k.reason}）" for k in cf.skipped))
+    if reply is not None:
+        st.markdown("**教練解釋**")
+        from ui.plan_page import _coach_message, _render_message
+
+        _render_message(_coach_message(reply))
 
 
 def _ai_review(pid: str, rerun: bool = False) -> dict | None:

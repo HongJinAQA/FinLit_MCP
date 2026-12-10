@@ -9,7 +9,7 @@ Verification Log 只收批次測試中成功的紀錄（test_case_id 有值、er
 判定欄位取 judgments 最新一筆；輸出 UTF-8 BOM 的 CSV，Excel 開啟中文才不會亂碼。
 用量統計把 turns 的每一筆算成 llm_calls 次呼叫（S2 有記錄；沒有時算 1 次，含失敗），
 預估 Neurons = 呼叫次數 × neurons_per_call_estimate（S2 用 s2_neurons_per_call_estimate）。
-標準答案與依據同時查 config 的測試集與 tests/regression_s2.csv。
+標準答案與依據同時查 config 的測試集、tests/regression_s2.csv 與 tests/regression_life.csv。
 """
 
 import argparse
@@ -29,6 +29,7 @@ from shared.testset import EvalCase, load_testset
 
 LOG_FILE = "verification_log_v1.csv"
 REGRESSION_PATH = PROJECT_ROOT / "tests" / "regression_s2.csv"
+REGRESSION_LIFE_PATH = PROJECT_ROOT / "tests" / "regression_life.csv"   # 平行人生 CF01（architecture_daily.md 第 17.9 節）
 LOG_COLUMNS = [
     "編號", "日期", "版本", "輸入", "輸出", "錯誤類型", "是否正確",
     "標準答案與依據", "可能原因", "模型", "提示詞版本", "耗時",
@@ -83,8 +84,9 @@ def export_log(path: Path, system: str | None = None) -> int:
     cfg = load_config()
     testset = PROJECT_ROOT / cfg.paths.testset
     cases = load_testset(testset) if testset.exists() else []
-    if REGRESSION_PATH.exists():
-        cases += load_testset(REGRESSION_PATH)
+    for extra in (REGRESSION_PATH, REGRESSION_LIFE_PATH):
+        if extra.exists():
+            cases += load_testset(extra)
     results = [r for r in db.list_case_results() if system is None or r.system == system]
     rows = build_log_rows(results, cases)
 

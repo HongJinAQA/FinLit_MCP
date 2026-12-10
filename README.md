@@ -171,10 +171,17 @@ $env:FINLIT_LIVE_MODEL = "@cf/zai-org/glm-4.7-flash"
 - **📈 下單買賣／暫停並調整**：買賣 8 檔 ETF 與股票，可以**依金額**（輸入要投入或拿回多少錢，系統換算成零股）或依股數下單（交易日以當天收盤價成交；休市日送出預約單，下一個交易日以收盤價成交，可以取消；含手續費與證交稅試算、最多可買股數與走勢圖）、多存到目標儲蓄或領出、額外還款、修改之後每月的分配、改三餐（可設成之後都這樣吃）、選付款帳戶（現金或目標儲蓄；三餐、帳單與事件的支出都適用，選擇事件也可以只改那一次）。金額輸入都有千分位。也可以「快轉到下一個事件」。
 - **角色與物價**：三位練習角色有職業、城市、通勤方式、發薪日與三節獎金（`exercises/life/people.yaml`），開始頁可以調整城市、通勤與三節獎金；自己的數字在開始頁選城市、通勤、工作型態與三節獎金。第 2 步填的生活支出會拆成固定帳單、三餐、日用品與其他日常，預設的三餐習慣依餐飲預算校準，所以照習慣生活時每月花費和規劃一致（`exercises/life/daily_env.yaml`）。
 - **年終資產盤點**：月底仍會產生月結紀錄，所以盤點方式不變。流動性、儲蓄紀律、負債健康、計畫執行、詐騙辨識五項各自亮燈（不使用權重）；投資行為只列出出現的月份，不亮燈，依紅黃燈個數得到參考等第；AI 評審在參考等第的上下一級內給評等與行為建議，通過程式檢查才顯示，否則改用模板。最後揭曉真實標的與期間，加上「這一年」回顧（三餐花費與外食次數、發票中獎、選擇與自己寫的次數），可下載完整規劃書。
-- **AI 教練**：右側面板；只用代稱回答，真實名稱與年份會被遮罩。教練預設只拿到比例與月數，使用者同意後才拿到金額。
+- **🔀 如果當初…（平行人生）**：年終盤點下方，選一個做過的選擇事件和另一個選項，按「重跑這一年」：系統用同一段行情、同樣的機率從第 0 天重跑，畫出兩條資產曲線，列出五項指標與年底淨值的差額、有幾天的事件因此不同、用了預設選項的事件，以及因為現金或持股不足被跳過的操作。教練只解釋重跑的結果，回答中的數字由 Audit 對照工具結果查核。規格見 `docs/spec/architecture_daily.md` 第 17 節。
+- **AI 教練**：右側面板；只用代稱回答，真實名稱與年份會被遮罩。教練預設只拿到比例與月數，使用者同意後才拿到金額。過完一年後可以呼叫 `replay_counterfactual` 回答「如果當初…」的問題。
 - **行情與走勢圖**：每檔可以看最近 120 個交易日的收盤折線，含模擬開始前約半年的真實行情（橫軸是「距今第幾個交易日」，不顯示日期）。
 - **行情資料**：`data/history/`（2021-12 至 2022-12 的月收盤與現金股利、2021-07 至 2022-12 的日收盤與除息日），由開發工具 `scripts/fetch_history.py`（`fetch`、`daily`）從 FinMind 下載；遊戲執行時不連網，也不需要匯入資料庫。
 - 設定在 `config.yaml` 的 `life` 區段；卡片在 `exercises/life/cards.yaml`，代稱在 `exercises/life/market.yaml`，燈號門檻在 `rules/life_rules_2026.yaml`。
+
+平行人生的展示（連線，會用到少量免費額度；暫存資料庫）：同一個「如果當初…」的問題跑三組——A（舊提示詞、沒有工具）、A′（新提示詞、沒有工具）、B（新提示詞、有工具），印出每組的回答與 A3 查核結果，並把三筆紀錄寫到 `logs/verification_log_cf01.csv`：
+
+```
+.venv\Scripts\python.exe scripts/demo_counterfactual.py
+```
 
 連線測試（會用到少量免費額度）：
 
@@ -240,7 +247,7 @@ $env:FINLIT_LIVE_MODEL = "@cf/zai-org/glm-4.7-flash"
 .venv\Scripts\python.exe scripts/export_log.py --usage   # 每日用量統計
 ```
 
-- Verification Log 只收批次測試中成功的紀錄，輸出 UTF-8 BOM 的 CSV，Excel 開啟中文不會亂碼。
+- Verification Log 只收批次測試中成功的紀錄，輸出 UTF-8 BOM 的 CSV，Excel 開啟中文不會亂碼。標準答案同時查 `tests/regression_s2.csv` 與平行人生的 `tests/regression_life.csv`（CF01）。
 - `--usage` 依 UTC 日期與系統印出呼叫次數、token 合計、預估 Neurons（呼叫次數 × `usage.neurons_per_call_estimate`，S2 用 `s2_neurons_per_call_estimate`；S2 的呼叫次數取 `turns.llm_calls`），以及占每日免費額度的比例。
 - 兩種用法都可加上 `--system S1|S2` 只看單一系統。
 
@@ -266,6 +273,7 @@ Cloudflare Workers AI 每天免費 10,000 Neurons，台灣時間早上 8 點重�
 ├── scripts/ingest_docs.py  # 知識庫文件 → 切段 → 向量庫
 ├── scripts/export_log.py   # 匯出 Verification Log、統計每日用量
 ├── scripts/kpi_report.py   # S1／S2 KPI 比較表 → logs/kpi_compare.md、.csv
+├── scripts/demo_counterfactual.py  # 平行人生的展示：有沒有 replay_counterfactual 的比較 → logs/verification_log_cf01.csv
 ├── data/docs/              # 知識庫文件（Markdown）
 ├── tests/                  # 單元測試、連線測試、批次測試 run_tests.py 與測試集
 └── docs/                   # 系統架構書
