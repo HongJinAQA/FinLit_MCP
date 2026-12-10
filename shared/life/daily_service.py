@@ -324,6 +324,27 @@ def fast_forward(profile_id: str, expected_day: int, idem_key: str, max_days: in
     return moved
 
 
+def advance(profile_id: str, expected_day: int, idem_key: str, skip_quiet: bool | None = None) -> int:
+    """自動前進的一步（D-94）：前進一天；skip_quiet 時連續帶過平淡的日子，停在有事的日子、
+    出現選擇事件、過完全部天數或帶過 quiet_max_days 天；回傳前進的天數。"""
+    settings = _settings()
+    skip = settings.skip_quiet_days if skip_quiet is None else skip_quiet
+    limit = settings.quiet_max_days if skip else 1
+    ctx = context(profile_id)
+    moved = 0
+    day = expected_day
+    while moved < limit:
+        log = next_day(profile_id, day, f"{idem_key}:{moved}")
+        if log is None:
+            break
+        moved += 1
+        day += 1
+        state, _, _ = _latest(profile_id)
+        if state.day >= ctx.days or days.is_notable(log, state):
+            break
+    return moved
+
+
 def feed(profile_id: str, n: int | None = None) -> list[DayLog]:
     """最近 n 天的紀錄（新的在前）。"""
     count = n if n is not None else _settings().feed_days
@@ -345,6 +366,17 @@ def max_shares(profile_id: str, code: str) -> int:
     ctx = context(profile_id)
     state, _, _ = _latest(profile_id)
     return days.shares_for_budget(code, max(state.life.cash, 0), max(state.day, 1), ctx)
+
+
+def shares_for_amount(profile_id: str, code: str, side: str, amount: int) -> int:
+    """依金額下單（D-97）：買進為 amount 元（含手續費）最多可以買的股數；
+    賣出為拿到至少 amount 元（扣手續費與證交稅）需要賣的股數，不超過持股。以今天或最近交易日的收盤換算。"""
+    ctx = context(profile_id)
+    state, _, _ = _latest(profile_id)
+    day = max(state.day, 1)
+    if side == "buy":
+        return days.shares_for_budget(code, max(amount, 0), day, ctx)
+    return days.shares_to_raise(code, amount, state.life.shares(code), day, ctx)
 
 
 def quote(profile_id: str, order: OrderInput) -> TradeResult:

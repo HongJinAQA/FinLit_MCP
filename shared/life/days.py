@@ -187,6 +187,14 @@ class Stats(BaseModel):
     events: dict[str, int] = {}
 
 
+class Followup(BaseModel):
+    """排定的連鎖事件（D-96）：第 day 天（之後第一個沒有其他選擇的日子）出現事件 event。"""
+
+    day: int = Field(ge=1)
+    event: str
+    origin: str = ""              # 觸發它的事件 id
+
+
 class DayState(BaseModel):
     """每日的帳面與進度；day 為已處理的天數（0 為開始前）。"""
 
@@ -204,6 +212,8 @@ class DayState(BaseModel):
     stats: Stats = Stats()
     orders: list[OrderInput] = []     # 休市日送出的預約單：下一個交易日以收盤價成交（Y4）
     pay_from: PayFrom = "cash"        # 付款帳戶（Y5，第 16.5 節）：cash 現金（含預備金）或 goal 目標儲蓄
+    followups: list[Followup] = []    # 排定的連鎖事件（D-96）
+    recurring: dict[str, int] = {}    # 事件 id → 該事件加上的每月持續性支出（取消時用，D-96）
 
 
 class DayResult(BaseModel):
@@ -349,6 +359,17 @@ def shares_for_budget(code: str, budget: int, day: int, ctx: DayContext) -> int:
     """budget 元（含手續費）在第 day 天最多可以買幾股（零股）。"""
     c = ctx.engine.costs
     return costs.shares_for_amount(ctx.market.close(code, day), budget, c.fee_rate, c.fee_discount, c.fee_min)
+
+
+def shares_to_raise(code: str, amount: int, held: int, day: int, ctx: DayContext) -> int:
+    """賣出後（扣手續費與證交稅）至少拿到 amount 元需要賣幾股；持股不夠時回傳全部持股（D-97）。"""
+    if amount <= 0 or held <= 0:
+        return 0
+    price = ctx.market.close(code, day)
+    shares = min(held, max(1, int(amount // price)))
+    while shares < held and quote_day(code, "sell", shares, day, ctx).cash_change < amount:
+        shares += 1
+    return shares
 
 
 def _behavior(state: DayState, bid: str, month: int, detail: dict) -> None:
@@ -608,17 +629,31 @@ def event_text(event: RandomEvent, ctx: DayContext, day: int) -> str:
     return pool[int(_rand(ctx, day, f"text:{event.id}") * len(pool)) % len(pool)]
 
 
+def _due_followup(state: DayState, ctx: DayContext, day: int) -> None:
+    """到期的連鎖事件（D-96）：取最早到期的一個變成今天的選擇；其他的留到之後的日子。"""
+    due = sorted((f for f in state.followups if f.day <= day), key=lambda f: f.day)
+    if not due:
+        return
+    follow = due[0]
+    state.followups.remove(follow)
+    event = next(e for e in ctx.env.random_events if e.id == follow.event)
+    state.pending = _pending_from_options("random", event.id, event.title, event_text(event, ctx, day),
+                                          event.options, ctx)
+
+
 def _random_event(state: DayState, ctx: DayContext, day: int) -> RandomEvent | None:
     """依機率與權重抽出當天的隨機選擇事件（不和上一個隨機事件相同）。
 
     大盤大漲大跌的交易日，先以 market_event_rate 的機率抽「股市大漲／大跌」事件（Y4）。
     """
-    market = [e for e in ctx.env.random_events if e.when.market is not None and _eligible(e, state, ctx, day)]
+    market = [e for e in ctx.env.random_events
+              if not e.chain and e.when.market is not None and _eligible(e, state, ctx, day)]
     if market and _rand(ctx, day, "market_event") < ctx.env.market_event_rate:
         return market[int(_rand(ctx, day, "market_pick") * len(market)) % len(market)]
     if _rand(ctx, day, "event") >= ctx.event_rate:
         return None
-    pool = [e for e in ctx.env.random_events if _eligible(e, state, ctx, day) and e.id != state.last_event]
+    pool = [e for e in ctx.env.random_events
+            if not e.chain and _eligible(e, state, ctx, day) and e.id != state.last_event]
     if not pool:
         return None
     total = sum(e.weight for e in pool)
@@ -665,6 +700,8 @@ def _events(state: DayState, log: DayLog, ctx: DayContext) -> None:
             options = view.options + [{"id": FREE_OPTION, "label": FREE_LABEL}]
             state.pending = PendingChoice(source="card", id=card.id, title=view.title, text=view.text,
                                           options=options, amount=amount, category=view.category_label)
+    if state.pending is None:
+        _due_followup(state, ctx, day)
     if state.pending is None and day >= state.goods_next_day:
         goods = ctx.env.goods
         factor = ctx.env.city(ctx.person.city).factor
@@ -702,6 +739,16 @@ def _settle_negative(state: DayState, log: DayLog, ctx: DayContext) -> None:
     state.acc.revolving_added += short
     log.lines.append(DayLine(text=f"現金不夠，{_money(short)}變成信用卡循環（年利率 "
                                   f"{ctx.engine.rules.revolving_rate * 100:g}%）", kind="debt"))
+
+
+NOTABLE_KINDS = {"income", "event", "invest", "debt", "market", "action"}
+
+
+def is_notable(log: DayLog, state: DayState) -> bool:
+    """有事的日子（D-94）：有選擇事件、國定假日，或有收入、事件、投資、負債、行情、調整的明細；
+    只有三餐、帳單與日常花費的日子是平淡的日子，自動前進時一次帶過。"""
+    return state.pending is not None or log.holiday is not None or any(
+        line.kind in NOTABLE_KINDS for line in log.lines)
 
 
 def headline(log: DayLog, ctx: DayContext) -> str:
@@ -897,7 +944,15 @@ def resolve_choice(state: DayState, log: DayLog, choice: ChoiceInput, ctx: DayCo
         if option.monthly:
             monthly = option_scaled(ctx.env, option, option.monthly, ctx.person)
             state.life.living_delta += monthly
+            state.recurring[pending.id] = state.recurring.get(pending.id, 0) + monthly
             _spend(state, log, monthly, f"之後每月多 {_money(monthly)}（本月先扣一次）", "bill", "living")
+        if option.cancel_monthly:
+            cancel = min(state.recurring.pop(option.cancel_monthly, 0), state.life.living_delta)
+            if cancel > 0:
+                state.life.living_delta -= cancel
+                log.lines.append(DayLine(text=f"取消之後每月 {_money(cancel)}的扣款", kind="action"))
+        if option.follow:
+            state.followups.append(Followup(day=log.day + option.follow_days, event=option.follow, origin=pending.id))
         if option.invoice:
             state.invoices += 1
             state.stats.invoices += 1

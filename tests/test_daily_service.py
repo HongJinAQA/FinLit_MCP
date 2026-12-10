@@ -7,10 +7,11 @@ import pytest
 
 from shared import db
 from shared.config import load_config
-from shared.life import daily_env
+from shared.life import daily_env, days
 from shared.life import daily_service as daily
 from shared.life import service as life
 from shared.life.days import ChoiceInput, DayAction
+from shared.life.models import OrderInput
 from shared.plan import service as plan_service
 from shared.plan.models import PlanProfile
 from tests.fakes import use_temp_config
@@ -157,3 +158,27 @@ def test_persona_setup_can_be_adjusted() -> None:
     assert moved.intro == "" and moved.occupation == base.occupation and moved.payday == base.payday
     daily.start_daily(pid, None, daily.DailySetup(city="taipei"))
     assert daily.today(pid).person.city == "taipei"
+
+
+def test_advance_skips_quiet_days() -> None:
+    """自動前進一步（D-94）：帶過平淡的日子，停在有事的日子或選擇事件；不跳過時只走一天；依金額換算股數。"""
+    pid = _started()
+    assert daily.advance(pid, 0, "a0", skip_quiet=False) == 1
+    for _ in range(15):
+        view = daily.today(pid)
+        if view.state.pending is not None:
+            daily.choose(pid, view.state.day, view.version, ChoiceInput(option_id=view.state.pending.options[-2]["id"]))
+            continue
+        before = view.state.day
+        moved = daily.advance(pid, before, f"a{before}", skip_quiet=True)
+        after = daily.today(pid)
+        assert 1 <= moved <= daily._settings().quiet_max_days and after.state.day == before + moved
+        last = daily.feed(pid, 1)[0]
+        assert moved == daily._settings().quiet_max_days or days.is_notable(last, after.state)
+        for log in daily.feed(pid, moved)[1:]:
+            assert not days.is_notable(log, after.state.model_copy(update={"pending": None}))
+    shares = daily.shares_for_amount(pid, "0050", "buy", 5000)
+    assert shares > 0 and daily.quote(pid, OrderInput(code="0050", side="buy", shares=shares)).cash_change >= -5000
+    held = daily.today(pid).state.life
+    empty = next(code for code in ("2330", "2609", "2618", "2303", "00679B") if held.shares(code) == 0)
+    assert daily.shares_for_amount(pid, empty, "sell", 5000) == 0

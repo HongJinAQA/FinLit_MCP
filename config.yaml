@@ -146,9 +146,11 @@ life:
   # 每日人生（docs/spec/architecture_daily.md 第 12 節）
   daily_env_file: "exercises/life/daily_env.yaml"   # 台灣生活環境：城市物價、三餐、日用品、節日、發票、事件
   people_file: "exercises/life/people.yaml"         # 練習角色的職業、城市、通勤、發薪日、三節獎金
-  day_seconds: 3                        # 自動前進時每天的預設秒數（Y4：沒有選擇的日子 3 秒換下一天）
-  day_seconds_options: [1, 2, 3, 5, 10]
-  daily_event_rate: 0.25                # 每天出現隨機選擇事件的機率
+  day_seconds: 2                        # 自動前進時每一步的預設秒數（D-94：平淡的日子一次帶過，每一步停在有事的日子）
+  day_seconds_options: [0.5, 1, 2, 3, 5]
+  daily_event_rate: 0.35                # 每天出現隨機選擇事件的機率（D-95）
+  skip_quiet_days: true                 # 自動前進時一次帶過平淡的日子（只有三餐與帳單），停在有事的日子
+  quiet_max_days: 7                     # 一次最多帶過幾天
   fast_forward_max_days: 31             # 「快轉到下一個事件」最多前進幾天
   feed_days: 60                         # 流水帳（捲簾）顯示最近幾天
   chart_days: 120                       # 走勢圖顯示最近幾個交易日（含第 1 天以前的前導行情）
