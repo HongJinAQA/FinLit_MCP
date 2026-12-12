@@ -1,11 +1,10 @@
 ---
-id: F-02-verify-licensed-firms
+doc_id: F-02-verify-licensed-firms
 title: 查證合法業者
 unit: F
 source_url: https://www.sfb.gov.tw/ch/home.jsp?id=775&parentpath=0%2C5
 other_sources:
   - https://news.cnyes.com/news/id/5384442
-  - 
   - https://money.udn.com/money/story/5613/9333088
   - https://www.ctee.com.tw/news/20250116700234-430201
   - https://www.sfipc.org.tw/News_Content.aspx?n=7542&s=12800
@@ -16,6 +15,8 @@ other_sources:
   - https://www.fsc.gov.tw/ch/home.jsp?id=96&parentpath=0,2&mcustomize=news_view.jsp&dataserno=202509220001&dtable=News
   - https://findbiz.nat.gov.tw/fts/company/16750746
 updated: 2026-10-31
+version_date: 2026-10-31
+risk_level: medium
 ---
 
 ## 投資前先查證對方是否為合法業者

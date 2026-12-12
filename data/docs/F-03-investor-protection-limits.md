@@ -1,5 +1,5 @@
 ---
-id: F-03-investor-protection-limits
+doc_id: F-03-investor-protection-limits
 title: 投資保障的界線
 unit: F
 source_url: https://law.moj.gov.tw/LawClass/LawAll.aspx?pcode=G0400038
@@ -16,6 +16,8 @@ other_sources:
   - https://www.sfipc.org.tw/
   - https://www.airitilibrary.com/Article/Detail/P20150728001-202012-202103100026-202103100026-24-28
 updated: 2026-10-31
+version_date: 2026-10-31
+risk_level: medium
 ---
 
 ## 沒有任何制度保障投資不虧損
