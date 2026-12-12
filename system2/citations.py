@@ -54,6 +54,10 @@ _MARKET_TITLES: dict[str, str] = {
     "get_policy_rate": "中央銀行 政策利率",
 }
 SIM_TITLE = "模擬引擎試算"
+# 說明「查不到」的用語：查詢失敗的市場資料只能引用在這種句子（A1 與 FINALIZE 共用，D-120）
+UNAVAILABLE = re.compile("無法(?:取得|查詢|查到|提供|得知)|暫時無法|取得失敗|查不到|查無|不含|不包含"
+                         "|不在.{0,12}範圍|沒有.{0,8}資料")
+_SENTENCE_END = "。！？!?\n"
 # 不可被引用的工具（PREPARE 呼叫 get_profile 只給 A9 與 Context 用）
 UNCITABLE_TOOLS = {"get_profile", "update_profile", "log_attempt"}
 
@@ -92,12 +96,35 @@ def record_kind(rec: ToolCallRecord) -> Kind:
     return "market"
 
 
+def _empty_kb(rec: ToolCallRecord) -> bool:
+    """知識庫結果沒有任何段落（search_docs 的 chunks 為空，或 check_claim 沒有證據）。
+
+    這種結果沒有內容可以佐證任何句子，引用它只會顯示成空的標題「kb:」（D-120）。
+    """
+    if record_kind(rec) != "kb" or not isinstance(rec.result.data, dict):
+        return False
+    data = rec.result.data
+    if "chunks" in data:
+        return not data["chunks"]
+    if rec.tool == "check_claim":
+        return not data.get("evidence")
+    return False
+
+
 def citable_refs(records: list[ToolCallRecord]) -> set[int]:
-    """可引用集合：status 為 ok 或 snapshot、且不是學習者檔案工具的 ref。"""
+    """可引用集合：status 為 ok 或 snapshot、不是學習者檔案工具、且不是沒有段落的知識庫結果。"""
     return {
         r.ref for r in records
         if r.result.status in ("ok", "snapshot") and r.tool not in UNCITABLE_TOOLS
-        and record_kind(r) != "learner"
+        and record_kind(r) != "learner" and not _empty_kb(r)
+    }
+
+
+def failed_market_refs(records: list[ToolCallRecord]) -> set[int]:
+    """查詢失敗的市場資料（不含 resolve_name）：只能用在說明「查不到」的句子（A1 檢查，D-120）。"""
+    return {
+        r.ref for r in records
+        if r.result.status == "failed" and record_kind(r) == "market" and r.tool != "resolve_name" and r.ref > 0
     }
 
 
@@ -192,9 +219,18 @@ def citation_for(rec: ToolCallRecord, no: int) -> Citation:
         note.append(f"資料日期 {result.data_date}")
     if result.status == "snapshot":
         note.append("離線快照")
+    if result.status == "failed":
+        note.append("查無資料")
     title = f"{base}（{'，'.join(note)}）" if note else base
     return Citation(no=no, ref=rec.ref, kind="market", title=title, chunk_id=None,
                     source_url=None, version_date=None, data_date=result.data_date)
+
+
+def _sentence_at(text: str, pos: int) -> str:
+    """pos 所在的句子（以句號、問號、驚嘆號與換行分句；標記緊接在句號後時算前一句）。"""
+    start = max(text.rfind(ch, 0, max(pos - 1, 0)) for ch in _SENTENCE_END) + 1
+    ends = [i for i in (text.find(ch, pos) for ch in _SENTENCE_END) if i >= 0]
+    return text[start:min(ends) if ends else len(text)]
 
 
 def _merge_key(rec: ToolCallRecord) -> tuple:
@@ -218,9 +254,11 @@ def finalize_detailed(text: str, records: list[ToolCallRecord]) -> FinalizeResul
     """移除未知編號與自寫來源，依第一次出現的順序重新編號，產生 Citation 清單。"""
     by_ref = {r.ref: r for r in records}
     citable = citable_refs(records)
+    failed = failed_market_refs(records)
     removed_sources = find_self_sources(text)
     for source in removed_sources:
         text = text.replace(source, "", 1)
+    source_text = text
 
     removed_refs: list[int] = []
     key_to_no: dict[tuple, int] = {}
@@ -231,7 +269,9 @@ def finalize_detailed(text: str, records: list[ToolCallRecord]) -> FinalizeResul
         nos: list[int] = []
         for raw in re.split(r"\s*[,，、]\s*", m.group(1)):
             ref = int(raw)
-            if ref not in citable:
+            # 查詢失敗的結果只在說明查不到的句子保留（D-120）
+            usable = ref in citable or (ref in failed and UNAVAILABLE.search(_sentence_at(source_text, m.start())))
+            if not usable:
                 if ref not in removed_refs:
                     removed_refs.append(ref)
                 continue

@@ -14,6 +14,7 @@ from shared.llm_client import QuotaExceededError
 from shared.schemas import AnswerResult, CoachResult
 from shared.sim.models import Order
 from system2.coordinator import SYSTEM_ERROR_TEXT
+from system2.fallback import HEAD_QUOTA
 from tests.fakes import FakeLLM, llm_reply, tool_call
 from tests.s2_helpers import caller, make_account, setup_s2, teardown_s2
 from tests.test_coordinator import D7, D7_CALL, D7_GOOD
@@ -74,11 +75,13 @@ def test_answer_off_topic_logs_without_llm(s2env: pytest.MonkeyPatch) -> None:
 
 
 def test_answer_quota_error_never_raises(s2env: pytest.MonkeyPatch) -> None:
-    """額度用完：不丟例外，error 為 QuotaExceededError: …，text 為固定訊息，turns 與步驟紀錄仍寫入。"""
+    """額度用完：不丟例外，error 為 QuotaExceededError: …；text 說明額度用完並列出已算好的工具結果（D-122），
+    turns 與步驟紀錄仍寫入。"""
     use_llm(s2env, FakeLLM([QuotaExceededError("Cloudflare 免費額度已用完")]))
     result = s2.answer("u1", D7, [], "sess")
     assert result.error is not None and result.error.startswith("QuotaExceededError:")
-    assert result.text == SYSTEM_ERROR_TEXT
+    assert result.text.startswith(HEAD_QUOTA) and "185,351 元" in result.text and result.text != SYSTEM_ERROR_TEXT
+    assert [c.kind for c in result.citations] == ["sim"]
     row = db.get_turn(result.turn_id)
     assert row is not None and row.error == result.error and row.system == "S2"
     assert any(e["rule"] == "ERROR" for e in db.list_audit_events(result.turn_id))

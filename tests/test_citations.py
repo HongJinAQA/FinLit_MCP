@@ -50,6 +50,25 @@ def test_citable_refs() -> None:
     assert citable_refs([kb(1, "D-02", "D-02#1"), QUOTE, FAILED_RATE, FV, PROFILE]) == {1, 3, 5}
 
 
+def test_empty_kb_not_citable() -> None:
+    """D-120：沒有段落的 search_docs、沒有證據的 check_claim 不可引用（原本顯示成空標題「kb:」）。"""
+    empty = rec(1, "search_docs", "finlit-knowledge", {"chunks": [], "dropped": 3}, source="kb:")
+    no_basis = rec(2, "check_claim", "finlit-knowledge", {"verdict": "no_basis", "evidence": []}, source="kb:")
+    assert citable_refs([empty, no_basis, kb(3, "D-02", "D-02#1")]) == {3}
+    result = finalize_detailed("證交稅只在賣出時收取 [1]。", [empty])
+    assert result.text == "證交稅只在賣出時收取。" and result.citations == [] and result.removed_refs == [1]
+
+
+def test_failed_market_kept_only_when_unavailable() -> None:
+    """D-120：查詢失敗的市場結果只在說明查不到的句子保留引用，標題註明「查無資料」。"""
+    val = rec(7, "get_valuation", "finlit-market", {}, status="failed", source="twse:BWIBBU_ALL",
+              error="NOT_COVERED: BWIBBU_ALL 不含 ETF", args={"code": "0050"})
+    result = finalize_detailed("0050 查不到本益比（資料庫不含 ETF）[7]。", [val])
+    assert result.text == "0050 查不到本益比（資料庫不含 ETF）[1]。" and result.removed_refs == []
+    assert result.citations[0].title == "證交所 本益比、殖利率及股價淨值比 0050（查無資料）"
+    assert finalize_detailed("0050 本益比 25 [7]。", [val]).removed_refs == [7]
+
+
 def test_markers_and_self_sources() -> None:
     """抓出 [n]、全形與多編號；抓出自寫來源。"""
     assert [m.refs for m in find_markers("a [1] b ［2］ c [1, 3]")] == [[1], [2], [1, 3]]

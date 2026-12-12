@@ -58,11 +58,26 @@ def test_a1_pass_and_no_citation() -> None:
 
 
 def test_a1_unknown_and_failed_ref() -> None:
-    """[3] 但只有 2 筆 → 失敗；[2] 指向 failed 的 get_policy_rate → 失敗。"""
+    """[3] 但只有 2 筆 → 失敗；[2] 指向 failed 的 get_policy_rate 卻寫出數值 → 失敗。"""
     assert not a1_citation_exists(inp("內容 [3]", [DEPOSIT, TAX_DOC])).passed
     result = a1_citation_exists(inp("重貼現率 2% [2]", [FV, FAILED_RATE]))
     assert not result.passed
-    assert result.detail["unknown_refs"] == [2]
+    assert result.detail["failed_refs_misused"] == [2] and result.detail["unknown_refs"] == []
+
+
+def test_a1_failed_ref_in_unavailable_sentence() -> None:
+    """D-120：查詢失敗的市場結果可以引用在說明查不到的句子（案例三：0050 不在估值資料集）。"""
+    draft = "台積電本益比 20.46 [1]；元大台灣50無法查到本益比與股價淨值比（該資料庫不含 ETF）[2]。"
+    assert a1_citation_exists(inp(draft, [QUOTE_0050, VAL_0050])).passed
+    assert a1_citation_exists(inp("目前無法取得央行利率 [2]。", [FV, FAILED_RATE])).passed
+    assert a1_citation_exists(inp("元大台灣50則無法查詢本益比等估值資料 [2]。", [QUOTE_0050, VAL_0050])).passed
+
+
+def test_a1_empty_search_not_citable() -> None:
+    """D-120：search_docs 沒有任何段落時不可引用（原本會顯示成空標題「kb:」）。"""
+    empty = rec(1, "search_docs", "finlit-knowledge", {"chunks": [], "dropped": 3}, source="kb:")
+    result = a1_citation_exists(inp("證交稅只在賣出時收取 [1]。", [empty]))
+    assert not result.passed and result.detail["unknown_refs"] == [1]
 
 
 def test_a1_d1_fabricated_title() -> None:
@@ -90,6 +105,18 @@ def test_a2_d2_fake_reference_data() -> None:
 def test_a2_known_limitation_chinese_numbers() -> None:
     """已知限制：「ETF 證交稅 0.1% [1]」段落只寫「千分之一」→ 失敗。"""
     assert not a2_citation_matches(inp("ETF 證交稅 0.1% [2]", [TAX_DOC])).passed
+
+
+def test_a2_accepts_tool_arguments() -> None:
+    """D-120（案例一的誤擋）：引用計算結果的句子寫出輸入條件「5,000 元、2%」→ 通過，因為它們是工具參數。
+
+    使用者自己說、但不是工具參數的數字仍不算（例如夾帶的 1,000 萬元，見 test_a2_d2_fake_reference_data）。
+    """
+    fv = FV.model_copy(update={"args": {"payment": 5000, "annual_rate": 0.02, "years": 3}})
+    draft = "每月月底存 5,000 元，年利率 2%、存 3 年後，期末金額約 185,351 元 [1]。"
+    assert not a2_citation_matches(inp(draft, [FV], D1_Q)).passed      # 沒有參數時：原本的誤擋
+    assert a2_citation_matches(inp(draft, [fv], D1_Q)).passed
+    assert not a2_citation_matches(inp("每月存 6,000 元，期末約 185,351 元 [1]。", [fv], D1_Q)).passed
 
 
 def test_a2_no_numbers() -> None:
@@ -150,6 +177,21 @@ def test_a4_etf_valuation() -> None:
     assert not a4_market_scope(inp("0050 殖利率 3.2%，資料日期 2026-10-22。", [QUOTE_0050, VAL_0050])).passed
     assert not a4_market_scope(inp("元大台灣50 的殖利率約 3.2%。", [QUOTE_0050])).passed
     assert a4_market_scope(inp("證交所的殖利率資料不含 0050 這類 ETF。", [QUOTE_0050, VAL_0050])).passed
+
+
+def test_a4_number_belongs_to_nearest_code() -> None:
+    """D-120：同一句並列兩檔時，估值數字算在前面最近的代號；0050 只說查不到 → 通過（案例三的誤擋）。"""
+    val_2330 = rec(3, "get_valuation", "finlit-market",
+                   {"code": "2330", "name": "台積電", "pe_ratio": 20.46, "dividend_yield": 1.09, "pb_ratio": 7.45},
+                   source="twse:BWIBBU_ALL", data_date="2026-10-22", args={"code": "2330"})
+    ok = ("可以比較：台積電本益比 20.46、殖利率 1.09%、股價淨值比 7.45（資料日期 2026-10-22）[3]；"
+          "元大台灣50無法查到本益比與股價淨值比（該資料庫不含 ETF）[2]。")
+    assert a4_market_scope(inp(ok, [QUOTE_0050, VAL_0050, val_2330])).passed
+    bad = "台積電本益比 20.46（資料日期 2026-10-22）[3]，元大台灣50 殖利率約 3.2%。"
+    result = a4_market_scope(inp(bad, [QUOTE_0050, VAL_0050, val_2330]))
+    assert not result.passed and any("0050" in r for r in result.reasons)
+    assert not a4_market_scope(inp("殖利率 3.2% 的 0050 很穩定。", [QUOTE_0050, VAL_0050])).passed
+    assert a4_market_scope(inp("0050 在 2026-10-22 收盤 190.5 元 [1]，本益比查不到。", [QUOTE_0050, VAL_0050])).passed
 
 
 def test_a4_failure_disclosed() -> None:

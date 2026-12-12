@@ -17,14 +17,14 @@ from pydantic import BaseModel
 
 from shared.config import PROJECT_ROOT
 from shared.db import AuditEventRecord
-from shared.llm_client import LLMFn, LLMUsage
+from shared.llm_client import LLMError, LLMFn, LLMUsage, QuotaExceededError
 from shared.schemas import AuditSummary, Citation, ToolCallRecord, Turn
 from shared.plan import capability
 from shared.sim.models import Order
-from system2 import guardrails, plan_prepare
+from system2 import calc_intent, fallback as fb, guardrails, plan_prepare
 from system2.agents import judge, tutor
 from system2.audit import AuditInput, AuditParams, AuditReport, fallback_reason, run_audit
-from system2.citations import codes_and_names, finalize_detailed, record_kind
+from system2.citations import citable_refs, codes_and_names, failed_market_refs, finalize_detailed, record_kind
 from system2.context import ContextBudgetError, ContextParams, build_messages
 from system2.guardrails import GuardFlags, GuardParams, config_section
 from system2.mcp_client import ToolCaller, call_record
@@ -33,7 +33,6 @@ Mode = Literal["qa", "coach", "plan"]
 Trigger = Literal["chat", "pre_trade", "round_review", "step_opening", "step_feedback", "counterfactual"]
 
 SYSTEM_ERROR_TEXT = "系統暫時無法回答，請稍後再試。"
-FALLBACK_TEMPLATE = "我無法確認這個答案（原因：{reason}），建議查詢官方資料。"
 BUDGET_REASON = "資料量超過上限"
 EMPTY_REASON = "沒有產生回答"
 DEFAULT_MESSAGES = {"pre_trade": "（試算）", "round_review": "（回合回顧）"}
@@ -265,6 +264,9 @@ def prepare_qa(run: _Run, message: str) -> AnswerSheet:
     if profile.result.status != "failed":
         sheet.profile = dict(profile.result.data.get("profile", profile.result.data))
     sheet.records.append(run.tool("search_docs", {"query": message, "k": run.settings.top_k}))
+    # 計算題先由 Coordinator 用工具算好（先查證、再引導；D-119），不靠 Agent 決定要不要呼叫
+    for tool, args in calc_intent.detect_calcs(message):
+        sheet.records.append(run.tool(tool, args))
 
     codes = find_codes(message)
     # resolve_name 只有找到名稱時才放進答案卷（沒有結果或失敗時不影響 A4 的「無法取得」判斷）
@@ -443,12 +445,32 @@ def _audit(run: _Run, sheet: AnswerSheet, flags: GuardFlags, message: str, draft
     return report
 
 
-def _fallback_text(reason: str, flags: GuardFlags) -> str:
-    """FALLBACK 的固定文字；有詐騙情境時附上 165 轉介。"""
-    text = FALLBACK_TEMPLATE.format(reason=reason)
-    if flags.fraud_context:
-        text = f"{text}\n\n{guardrails.FRAUD_REFERRAL}"
-    return text
+CALC_HINT = ("A3：數字必須來自計算工具。請先呼叫合適的計算工具（例如 fv_monthly、recovery_gain、"
+             "annualized_return、trade_cost），再照工具結果寫出數字並標上它的編號。")
+COPY_HINT = "A3：請直接照抄工具結果中的數字，不要自己重算或改寫成其他數字。"
+
+
+def _retry_hints(mode: Mode, report: AuditReport, records: list[ToolCallRecord]) -> tuple[list[str], bool]:
+    """qa 重寫時附加的可執行指示，以及是否再開放工具（D-121）；其他模式維持原本的回饋。
+
+    - A3 不通過且本輪沒有任何計算結果：要求先呼叫計算工具，並開放工具。
+    - A3 不通過但已有計算結果：要求照抄工具結果的數字。
+    - A1 不通過：列出可以引用的編號。
+    """
+    if mode != "qa":
+        return [], False
+    failed = set(report.failed_rules)
+    hints: list[str] = []
+    tools = False
+    if "A3" in failed:
+        has_calc = any(record_kind(r) == "sim" and r.result.status in ("ok", "snapshot") for r in records)
+        hints.append(COPY_HINT if has_calc else CALC_HINT)
+        tools = not has_calc
+    if "A1" in failed:
+        refs = sorted(citable_refs(records) | failed_market_refs(records))
+        listed = "、".join(f"[{r}]" for r in refs) or "（沒有）"
+        hints.append(f"A1：可以引用的編號只有 {listed}；沒有工具結果支持的句子不要加編號。")
+    return hints, tools
 
 
 def _search_chunk_ids(records: list[ToolCallRecord]) -> list[str]:
@@ -486,15 +508,25 @@ def run_turn(req: TurnRequest, caller: ToolCaller, llm: LLMFn, settings: TurnSet
         return _run_turn(run, message)
     except Exception as exc:  # noqa: BLE001 — 包含 QuotaExceededError
         run.event("fallback", rule="ERROR", passed=False, detail={"error": _describe(exc)})
+        text, citations = _error_reply(req.mode, exc, run.records_snapshot)
         return TurnOutcome(
             masked_message=run.masked_message,
-            text=SYSTEM_ERROR_TEXT,
+            text=text, citations=citations,
             audit=AuditSummary(passed=False, failed_rules=[], retries=0, fallback=True,
                                llm_calls=run.usage.calls, guard_flags=run.flags_list),
             records=run.records_snapshot, aux_records=run.aux_snapshot, events=run.events,
             llm=run.usage, error=_describe(exc),
             retrieved_chunks=_search_chunk_ids(run.records_snapshot), round_no=run.round_no,
         )
+
+
+def _error_reply(mode: Mode, exc: BaseException, records: list[ToolCallRecord]) -> tuple[str, list[Citation]]:
+    """例外時的回覆（D-122）：qa 遇到 LLM 無法使用時，仍列出已取得的工具結果；其他情況為系統錯誤訊息。"""
+    if mode != "qa" or not isinstance(exc, LLMError):
+        return SYSTEM_ERROR_TEXT, []
+    text = fb.error_text("quota" if isinstance(exc, QuotaExceededError) else "llm", records)
+    final = finalize_detailed(text, records)
+    return final.text, final.citations
 
 
 def _run_turn(run: _Run, message: str) -> TurnOutcome:
@@ -582,26 +614,32 @@ def _run_turn(run: _Run, message: str) -> TurnOutcome:
         if run.cap is not None:
             agent_bound["cap"] = run.cap
         attempt = 0
+        hints: list[str] = []
+        retry_tools = False
         while True:
             if run.calls_left <= 0:
                 fallback, reason = True, fallback_reason(failed_rules) if failed_rules else "LLM 呼叫次數已達上限"
                 break
             t0 = time.perf_counter()
-            feedback = report.feedback() if report is not None else None
+            feedback = report.feedback() + hints if report is not None else None
             if feedback is not None and not feedback and not text.strip():
                 feedback = [f"EMPTY：{EMPTY_REASON}"]
+            previous = text
             state = tutor.draft(base, req.mode, run.caller, run._llm, agent_bound,
                                 next_ref=run.next_ref + len(agent_records), feedback=feedback, prior=state,
                                 max_tool_rounds=settings.max_tool_rounds,
-                                calls_left=run.calls_left, allowed_tools=sheet.allowed_tools)
+                                calls_left=run.calls_left, allowed_tools=sheet.allowed_tools,
+                                retry_tools=retry_tools)
             run.usage.merge(state.usage)
             for rec in state.new_records:
                 run.tool_event(rec, attempt=attempt)
             agent_records = list(state.records)
             text = state.text
+            unchanged = attempt > 0 and text.strip() == previous.strip()
             run.event("draft", attempt=attempt, passed=bool(text.strip()), latency_ms=_ms(t0), detail={
                 "text": text, "llm_calls": state.calls, "tool_rounds": state.tool_rounds,
                 "agent_refs": [r.ref for r in state.new_records], "feedback": feedback or [],
+                "unchanged": unchanged,
             })
             all_records = sheet.records + agent_records
             run.records_snapshot = all_records
@@ -615,10 +653,13 @@ def _run_turn(run: _Run, message: str) -> TurnOutcome:
             if report.passed:
                 break
             max_retries = settings.plan_max_retries if req.mode == "plan" else settings.max_retries
-            if attempt >= max_retries or run.calls_left <= 0:
+            # qa：重寫後與上一版一字不差，代表回饋沒有作用，不再浪費呼叫（D-121）
+            stale = unchanged and req.mode == "qa"
+            if attempt >= max_retries or run.calls_left <= 0 or stale:
                 fallback = True
                 reason = EMPTY_REASON if failed_rules == ["EMPTY"] else fallback_reason(failed_rules)
                 break
+            hints, retry_tools = _retry_hints(req.mode, report, all_records)
             attempt += 1
             retries += 1
         if fallback:
@@ -626,9 +667,14 @@ def _run_turn(run: _Run, message: str) -> TurnOutcome:
 
     records = sheet.records + agent_records
     if fallback:
-        text = plan_prepare.fallback_text(records) if req.mode == "plan" else _fallback_text(reason, flags)
-        if req.mode == "plan" and flags.fraud_context:
-            text = f"{text}\n\n{guardrails.FRAUD_REFERRAL}"
+        if req.mode == "plan":
+            text = plan_prepare.fallback_text(records)
+            if flags.fraud_context:
+                text = f"{text}\n\n{guardrails.FRAUD_REFERRAL}"
+        elif req.mode == "qa":
+            text = fb.qa_text(records, flags)
+        else:
+            text = fb.coach_text(flags)
 
     # OUTPUT_GUARD
     names = codes_and_names(records)[1]

@@ -160,7 +160,8 @@ def answer(
     except Exception as exc:  # noqa: BLE001
         error = _describe(exc)
     latency_ms = int((time.perf_counter() - start) * 1000)
-    text = outcome.text if outcome is not None and outcome.error is None else SYSTEM_ERROR_TEXT
+    # LLM 無法使用時 outcome.text 是列出工具結果的降級回覆（D-122）；其他錯誤時就是 SYSTEM_ERROR_TEXT
+    text = outcome.text if outcome is not None else SYSTEM_ERROR_TEXT
     records = outcome.records if outcome else []
     codes, market_error = market_info(records)
     model = _model(outcome, model)
