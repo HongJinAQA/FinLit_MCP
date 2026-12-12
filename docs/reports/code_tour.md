@@ -690,3 +690,11 @@ AI 的方案的流程：第 4 步按「存好我的方案」→ `flow.save_scena
 6. `ui/life_page.py` 的 `_what_if`：選一天 → 改選 → 「重跑這一年」→ `_what_if_result`（vega-lite 兩條曲線＋改選那天的垂直線、對照表、分歧與跳過的操作、教練解釋）。結果存在 session_state，重新整理不用重跑。
 7. `scripts/demo_counterfactual.py`：暫存資料庫；三組設定靠改寫暫存 config（提示詞、counterfactual_tool、prompt_version）；`tests/regression_life.csv` 是 CF01 的標準答案，`scripts/export_log.py`、`kpi_report.py` 一起查。
 8. 測試：`tests/test_counterfactual_tool.py`（工具、允許清單、預先呼叫、A3）、`tests/test_life_app.py` 的 `test_what_if_panel_shows_two_curves_table_and_coach`、`tests/test_life_live.py` 的 `test_live_counterfactual_passes_a3`。
+
+## 修正：平行人生預先呼叫逾時（D-117，分支 fix-cf-prefetch-timeout）
+
+1. `system2/plan_prepare.py` 的 `run_specs` 多一個 `budgets`：個別工具的時間預算，沒有指定的照舊（search_docs 用 search_timeout_s，其他用 tool_timeout_s）。
+2. `system2/life_prepare.py`：`counterfactual_timeout()` 讀 `life.counterfactual_timeout_s`；`prepare_life` 呼叫 `run_specs` 時給 replay_counterfactual 這個預算。
+3. `config.yaml`、`shared/config.py`：新增 `life.counterfactual_timeout_s: 10.0`。
+4. 測試：`tests/test_counterfactual_tool.py` 的 `test_replay_prefetch_has_own_budget`（假的慢工具：沒有個別預算時略過，有時保留）。
+

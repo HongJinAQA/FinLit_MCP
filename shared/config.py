@@ -242,6 +242,7 @@ class LifeSettings(BaseModel):
     rules_file: str = "rules/life_rules_2026.yaml"
     coach_prompt_file: str = "system2/prompts/life_coach_v2.md"
     counterfactual_tool: bool = True      # 平行人生（docs/spec/architecture_daily.md 第 17.6 節）
+    counterfactual_timeout_s: float = 10.0  # 預先呼叫 replay_counterfactual 的時間預算（重跑兩條路線，D-117）
     review_prompt_file: str = "system2/prompts/life_review_v2.md"
     review_max_reruns: int = 3
     daily_env_file: str = "exercises/life/daily_env.yaml"
