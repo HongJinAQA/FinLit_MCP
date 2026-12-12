@@ -189,8 +189,8 @@ def test_prepare_runs_tools_concurrently() -> None:
     ctx = plan_prepare.prepare_plan(Slow(0), pid, 5, "（進入這一步）", "step_opening", cap, ["D", "W"], 1,
                                     tool_timeout_s=5, search_timeout_s=5)
     assert len(ctx.records) == 3      # 摘要、方案比較、選定方案的試算
-    # 並行時只多約 0.3 秒；依序執行會多 0.9 秒
-    assert time.perf_counter() - t0 < base + 0.6
+    # 並行時只多約 0.3 秒；依序執行至少多 0.9 秒。門檻放在 0.75：機器忙時並行也曾多到 0.64 秒（0.6 會偶爾失敗）
+    assert time.perf_counter() - t0 < base + 0.75
 
 
 # ---------------------------------------------------------------- 保護元件
