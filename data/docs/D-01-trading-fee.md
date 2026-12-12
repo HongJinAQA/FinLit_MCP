@@ -1,5 +1,5 @@
 ---
-id: D-01-trading-fee
+doc_id: D-01-trading-fee
 title: 交易手續費
 unit: D
 source_url: https://www.twse.com.tw/market_insights/zh/detail/8a8216d6933460a401936c53f6d9018e
@@ -10,6 +10,8 @@ other_sources:
   - https://www.sinotrade.com.tw/richclub/primary/%E7%9B%A4%E4%B8%AD%E9%9B%B6%E8%82%A1%E6%96%B0%E5%88%B6%E4%B8%8A%E7%B7%9A-%E6%92%AE%E5%90%88%E6%99%82%E9%96%93%E7%B8%AE%E8%87%B35%E7%A7%92-%E6%8A%95%E8%B3%87%E4%BA%BA%E8%A9%B2%E6%B3%A8%E6%84%8F%E4%BB%80%E9%BA%BC-%E5%8F%AF%E4%BB%A5%E7%95%B6%E5%A4%A9%E8%B2%B7%E8%B3%A3%E5%97%8E-%E4%B8%80%E5%BC%B5%E5%9C%96%E7%A7%92%E9%9B%B6%E8%82%A1%E4%BA%A4%E6%98%93%E6%96%B0%E8%88%8A%E5%88%B6%E5%B7%AE%E7%95%B0-673c39feda223236281b8928
 updated: 2026-10-31
 effective_date: 2024-12-02
+version_date: 2024-12-02
+risk_level: medium
 ---
 
 ## 交易手續費是什麼

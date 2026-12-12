@@ -1,18 +1,17 @@
 ---
-id: A-01-emergency-fund
+doc_id: A-01-emergency-fund
 title: 投資前的財務準備
 unit: A
-source_url: 
-- https://moneywise.fsc.gov.tw/index.jsp  
-- https://moneywise.fsc.gov.tw/home.jsp?id=24&parentpath=0
-- https://moneywise.fsc.gov.tw/home.jsp?id=1&parentpath=0
-- https://moneywise.fsc.gov.tw/home.jsp?id=3&parentpath=0
-
+source_url: https://moneywise.fsc.gov.tw/index.jsp
 other_sources:
-  - https://law.banking.gov.tw/Chi/FLAW/FLAWDOC01.aspx?lsid=FL006378&lno=47-1 
-   # 銀行法（第 47-1 條，信用卡循環利率上限）
+  - https://moneywise.fsc.gov.tw/home.jsp?id=24&parentpath=0
+  - https://moneywise.fsc.gov.tw/home.jsp?id=1&parentpath=0
+  - https://moneywise.fsc.gov.tw/home.jsp?id=3&parentpath=0
+  - https://law.banking.gov.tw/Chi/FLAW/FLAWDOC01.aspx?lsid=FL006378&lno=47-1   # 銀行法（第 47-1 條，信用卡循環利率上限）
 updated: 2026-10-30
 topic: 金融素養與理財教育
+version_date: 2026-10-30
+risk_level: medium
 ---
 
 ## 緊急預備金的用途

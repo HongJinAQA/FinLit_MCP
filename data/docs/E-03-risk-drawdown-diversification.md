@@ -1,5 +1,5 @@
 ---
-id: E-03-risk-drawdown-diversification
+doc_id: E-03-risk-drawdown-diversification
 title: 風險、最大跌幅與分散
 unit: E
 source_url: https://shl.twse.com.tw/page/library/trade/6.html
@@ -9,6 +9,8 @@ other_sources:
   - https://buffettonlineschool.com.tw/max-drawdown/
   - https://www.skis.com.tw/Report/education/KNW20260922-3.html
 updated: 2026-10-31
+version_date: 2026-10-31
+risk_level: low
 ---
 
 ## 投資風險是結果的不確定性
