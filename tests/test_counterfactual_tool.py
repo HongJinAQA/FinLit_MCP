@@ -179,7 +179,10 @@ def test_a3_passes_with_tool_numbers_and_blocks_made_up_numbers() -> None:
     reply = plan_answer.plan_reply(pid, "s1", LIFE_STEP, "counterfactual", "如果當初", [], caller=caller(), llm=good,
                                    counterfactual={"day": day, "option_id": option})
     assert reply.audit is not None and "A3" not in reply.audit.failed_rules and not reply.fallback, reply.audit
-    made_up = f"改選之後{fake}，淨值多了 123,457 元。你覺得呢？"
+    # 多放幾個罕見的數字：A3 允許「兩個工具數字四則運算」得到的值，單一個一位小數偶爾會碰巧對上；
+    # 只要有一個對不上就會被擋下，四個同時碰巧對上的機率可以忽略
+    made_up = (f"改選之後{fake}，平均儲蓄率相差 83.19%，淨值多了 123,457,891 元，"
+               "全年利息少了 98,761 元。你覺得呢？")
     bad = FakeLLM([made_up] * 5)
     blocked = plan_answer.plan_reply(pid, "s2", LIFE_STEP, "chat", "如果當初改選會差多少？", [], caller=caller(),
                                      llm=bad)
