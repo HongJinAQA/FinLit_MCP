@@ -1,13 +1,13 @@
 ---
-id: F-01-investment-scam-red-flags
+doc_id: F-01-investment-scam-red-flags
 title: 常見投資詐騙與警訊
 unit: F
 source_url: https://www.cib.npa.gov.tw/ch/app/data/view?module=wg116&id=1909&serno=a4f8d5ab-3d53-4d22-9411-031fddde7a4e
+other_sources:
   - https://moneywise.fsc.gov.tw/home.jsp?id=24&parentpath=0&type=1
   - https://moneywise.fsc.gov.tw/home.jsp?id=24&parentpath=0&type=2
   - https://moneywise.fsc.gov.tw/home.jsp?id=24&parentpath=0&type=4
   - https://moneywise.fsc.gov.tw/home.jsp?id=37&parentpath=0&type=3
-other_sources:
   - https://news.cnyes.com/news/id/6005545
   - https://uanalyze.com.tw/articles/8527439275
   - https://finance.technews.tw/2024/11/08/new-stock-scam/
@@ -16,8 +16,9 @@ other_sources:
   - https://www.luzhou.police.ntpc.gov.tw/cp-1087-104054-23.html
   - https://moneyplain.io/investment-scam-warning-signs/
   - https://www.tnnorth.gov.tw/News_Content.aspx?n=7960&s=8780518
-  - 
 updated: 2026-10-31
+version_date: 2026-10-31
+risk_level: low
 ---
 
 ## 投資詐騙通常從社群廣告或陌生邀約開始

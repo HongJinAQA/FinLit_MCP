@@ -1,15 +1,16 @@
 ---
-id: A-02-risk-tolerance
+doc_id: A-02-risk-tolerance
 title: 風險承受度與投資期限
 unit: A
-source_url:
-- https://moneywise.fsc.gov.tw/  
-- https://moneywise.fsc.gov.tw/home.jsp?id=3&parentpath=0  
--  https://moneywise.fsc.gov.tw/home.jsp?id=1&parentpath=0&mcustomize=financeroom_list.jsp&mserno=201804070003     
+source_url: https://moneywise.fsc.gov.tw/
 other_sources:
-  - https://investoredu.twse.com.tw/                # 證交所投資人知識網（請換成實際頁面）
+  - https://moneywise.fsc.gov.tw/home.jsp?id=3&parentpath=0
+  - https://moneywise.fsc.gov.tw/home.jsp?id=1&parentpath=0&mcustomize=financeroom_list.jsp&mserno=201804070003
+  - https://investoredu.twse.com.tw/                # 證交所投資人知識網首頁（具體頁面待補）
 updated: 2026-10-30
 topic: 個人理財規劃與投資風險管理
+version_date: 2026-10-30
+risk_level: low
 ---
 
 ## 風險屬性的意義
