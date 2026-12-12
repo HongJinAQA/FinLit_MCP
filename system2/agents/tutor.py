@@ -4,7 +4,8 @@
   MAX_TOOL_CALLS_PER_ROUND 個），結果以原生 tool 訊息加入；工具輪數用完（max_tool_rounds）後以
   tool_choice="none" 再呼叫一次產生文字。
 - 重試：沿用上一版的訊息與工具結果，加上一則系統區訊息「上一版草稿未通過檢查：……請修正」，
-  tool_choice="none"，只呼叫 1 次。回饋只包含規則代號與程式產生的原因，不轉貼使用者內容。
+  tool_choice="none"，只呼叫 1 次（Coordinator 要求時改為再開放一輪工具，D-121）。
+  回饋只包含規則代號與程式產生的原因，不轉貼使用者內容。
 - 每次 Agent 工具呼叫得到新的 ref，接在答案卷之後編號。
 
 訊息（資料區、歷史、學生訊息）由 Coordinator 以 system2/context.py 組好再交給這裡；
@@ -96,27 +97,49 @@ def run_tool_calls(calls: list[ToolCall], allowed: list[str], caller: ToolCaller
     return records, messages
 
 
+def _retry_with_tools(convo: list[dict], prior: DraftState, allowed: list[str], caller: ToolCaller, llm: LLMFn,
+                      bound: dict, next_ref: int, usage: LLMUsage) -> DraftState:
+    """重試時再開放一輪工具（決策 D-121）：先 tool_choice="auto"，有工具請求就執行後再寫文字。"""
+    tools = caller.openai_tools(allowed)
+    result = llm(convo, tools, "auto")
+    usage.add(result)
+    calls, rounds = 1, prior.tool_rounds
+    new: list[ToolCallRecord] = []
+    if result.tool_calls:
+        new, tool_messages = run_tool_calls(result.tool_calls, allowed, caller, bound, next_ref)
+        convo = [*convo, _assistant_tool_message(result, result.tool_calls), *tool_messages]
+        result = llm(convo, tools, "none")
+        usage.add(result)
+        calls, rounds = 2, rounds + 1
+    return DraftState(messages=convo, tools=tools, text=result.text, attempt=prior.attempt + 1,
+                      records=[*prior.records, *new], new_records=new, calls=calls, usage=usage,
+                      tool_rounds=rounds)
+
+
 def draft(messages: list[dict], mode: Mode, caller: ToolCaller, llm: LLMFn, bound: dict, next_ref: int,
           feedback: list[str] | None = None, prior: DraftState | None = None, max_tool_rounds: int = 1,
-          calls_left: int = 2, allowed_tools: list[str] | None = None) -> DraftState:
+          calls_left: int = 2, allowed_tools: list[str] | None = None, retry_tools: bool = False) -> DraftState:
     """寫一版草稿。
 
     prior 為 None 時是第一版：messages 是 Coordinator 組好的訊息；開放 allowed_tools（預設依 mode），
     剩餘呼叫數至少 2 次時才開放工具（保留產生文字的那一次）。
-    prior 有值時是重試：沿用 prior 的訊息與工具結果，加上 feedback，tool_choice="none"，只呼叫 1 次。
+    prior 有值時是重試：沿用 prior 的訊息與工具結果，加上 feedback，tool_choice="none"，只呼叫 1 次；
+    retry_tools 為 True 且剩餘呼叫數至少 2 次時，改為再開放一輪工具（D-121）。
     next_ref：下一個 Agent 工具呼叫的 ref（答案卷與先前 Agent 呼叫之後）。
     """
     usage = LLMUsage()
+    allowed = MODE_TOOLS.get(mode, []) if allowed_tools is None else allowed_tools
     if prior is not None:
         convo = [*prior.messages, {"role": "assistant", "content": prior.text},
                  {"role": "system", "content": feedback_message(feedback or [])}]
+        if retry_tools and allowed and calls_left >= 2:
+            return _retry_with_tools(convo, prior, allowed, caller, llm, bound, next_ref, usage)
         result = llm(convo, prior.tools or None, "none")
         usage.add(result)
         return DraftState(messages=convo, tools=prior.tools, text=result.text, attempt=prior.attempt + 1,
                           records=list(prior.records), new_records=[], calls=1, usage=usage,
                           tool_rounds=prior.tool_rounds)
 
-    allowed = MODE_TOOLS.get(mode, []) if allowed_tools is None else allowed_tools
     tools = caller.openai_tools(allowed) if allowed and max_tool_rounds > 0 else []
     convo = list(messages)
     records: list[ToolCallRecord] = []

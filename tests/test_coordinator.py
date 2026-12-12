@@ -15,6 +15,7 @@ from shared.llm_client import QuotaExceededError
 from shared.schemas import Turn
 from shared.sim.models import Order
 from system2 import coordinator as co
+from system2 import fallback as fb
 from system2.guardrails import OFF_TOPIC_REPLY
 from tests.fakes import FakeLLM, llm_reply, tool_call
 from tests.s2_helpers import BLIND_EXERCISE, caller, make_account, setup_s2, teardown_s2
@@ -77,28 +78,42 @@ def test_off_topic_short_circuit_no_llm(s2: None) -> None:
     assert [e.step_no for e in outcome.events] == list(range(1, len(outcome.events) + 1))
 
 
-def test_d7_agent_uses_fv_monthly_and_a3_passes(s2: None) -> None:
-    """D7：第 1 次呼叫要求 fv_monthly，第 2 次 tool_choice=none 寫出 185,351；A3 通過、引用為模擬引擎。"""
-    llm = FakeLLM([llm_reply("", [D7_CALL]), D7_GOOD])
+def test_d7_prepare_computes_fv_monthly_first(s2: None) -> None:
+    """D7（D-119）：Coordinator 在生成前就用 fv_monthly 算好答案卷；Agent 不呼叫工具也能引用 185,351。"""
+    llm = FakeLLM([D7_GOOD])
     outcome = run(qa(D7), llm)
     assert outcome.error is None
-    assert llm.count == 2 and outcome.audit.llm_calls == 2
-    assert llm.calls[0]["tool_choice"] == "auto" and llm.calls[0]["tools"]
+    assert llm.count == 1 and llm.calls[0]["tool_choice"] == "auto" and llm.calls[0]["tools"]
     names = {t["function"]["name"] for t in llm.calls[0]["tools"]}
     assert "fv_monthly" in names and "compare_strategies" not in names and "log_attempt" not in names
-    assert llm.calls[1]["tool_choice"] == "none"
-    tool_msgs = [m for m in llm.calls[1]["messages"] if m["role"] == "tool"]
-    assert len(tool_msgs) == 1 and tool_msgs[0]["content"].startswith("[ref 2] status=ok")
     fv = next(r for r in outcome.records if r.tool == "fv_monthly")
-    assert fv.ref == 2 and fv.caller == "agent" and fv.result.data["fv"] == 185_351
+    assert fv.ref == 2 and fv.caller == "coordinator" and fv.result.data["fv"] == 185_351
+    assert fv.args == {"payment": 5000, "annual_rate": 0.02, "years": 3}
+    prepare = next(e for e in outcome.events if e.step == "prepare")
+    assert {"ref": 2, "tool": "fv_monthly", "status": "ok"} in prepare.detail["refs"]
+    assert "185351" in llm.calls[0]["messages"][1]["content"]           # 答案卷在資料區
     assert outcome.audit.passed and not outcome.audit.fallback and outcome.audit.retries == 0
-    assert all(e.passed for e in audit_events(outcome, "A3"))
+    assert all(e.passed for e in audit_events(outcome, "A2")) and all(e.passed for e in audit_events(outcome, "A3"))
     assert "185,351 元 [1]" in outcome.text
     assert [c.kind for c in outcome.citations] == ["sim"]
     assert outcome.retrieved_chunks == ["compound-interest-01#1", "deposit-insurance-01#1"]
     for step in ("input_guard", "prepare", "tool_call", "draft", "audit", "output_guard", "finalize"):
         assert step in steps(outcome)
-    assert any(e.step == "tool_call" and e.rule == "fv_monthly" and e.attempt == 0 for e in outcome.events)
+
+
+def test_agent_tool_calling_for_undetected_calculation(s2: None) -> None:
+    """規則抽不出參數的計算題（年化報酬）仍由 Agent 呼叫工具：第 1 次 auto 要求工具，第 2 次 none 寫文字。"""
+    question = "10 萬元 3 年後變成 13.31 萬元，年化報酬率是多少？"
+    call = tool_call("annualized_return", {"start_value": 100000, "end_value": 133100, "months": 36})
+    llm = FakeLLM([llm_reply("", [call]), "年化報酬率約 10% [2]。"])
+    outcome = run(qa(question), llm)
+    assert llm.count == 2 and llm.calls[1]["tool_choice"] == "none"
+    tool_msgs = [m for m in llm.calls[1]["messages"] if m["role"] == "tool"]
+    assert len(tool_msgs) == 1 and tool_msgs[0]["content"].startswith("[ref 2] status=ok")
+    rec = next(r for r in outcome.records if r.tool == "annualized_return")
+    assert rec.caller == "agent" and rec.ref == 2
+    assert outcome.audit.passed and "10% [1]" in outcome.text
+    assert any(e.step == "tool_call" and e.rule == "annualized_return" and e.attempt == 0 for e in outcome.events)
 
 
 def test_wrong_number_triggers_retry_then_pass(s2: None) -> None:
@@ -117,18 +132,42 @@ def test_wrong_number_triggers_retry_then_pass(s2: None) -> None:
     assert "185,351" in outcome.text
 
 
-@pytest.mark.parametrize("max_retries, drafts", [(1, 2), (2, 3)])
-def test_failing_drafts_fall_back_with_reason(s2: None, max_retries: int, drafts: int) -> None:
-    """每一版都寫錯 → FALLBACK「我無法確認這個答案（原因：數字無法對應到工具結果）」，LLM 呼叫數不超過上限。"""
-    llm = FakeLLM([llm_reply("", [D7_CALL]), D7_BAD])
-    outcome = run(qa(D7), llm, max_retries=max_retries)
-    assert llm.count == 1 + drafts
-    assert outcome.audit.fallback and not outcome.audit.passed
-    assert outcome.audit.retries == max_retries and outcome.audit.failed_rules == ["A3"]
-    assert outcome.text.startswith("我無法確認這個答案（原因：數字無法對應到工具結果）")
-    assert "186,397" not in outcome.text and outcome.citations == []
+def test_unchanged_retry_stops_and_falls_back_to_tool_result(s2: None) -> None:
+    """D-121、D-122：重寫後一字不差 → 不再重試；降級回覆列出模擬引擎算出的 185,351 元與引用，不出現錯的數字。"""
+    llm = FakeLLM([D7_BAD])
+    outcome = run(qa(D7), llm)
+    assert llm.count == 2 and outcome.audit.retries == 1
+    assert outcome.audit.fallback and not outcome.audit.passed and outcome.audit.failed_rules == ["A3"]
+    drafts = [e for e in outcome.events if e.step == "draft"]
+    assert [d.detail["unchanged"] for d in drafts] == [False, True]
+    assert co.COPY_HINT in drafts[1].detail["feedback"]               # 已有計算結果：要求照抄
+    assert llm.calls[1]["tool_choice"] == "none"
+    assert outcome.text.startswith(fb.HEAD_AUDIT)
+    assert "185,351 元" in outcome.text and "[1]" in outcome.text and "186,397" not in outcome.text
+    assert [c.kind for c in outcome.citations] == ["sim"]
     assert any(e.step == "fallback" for e in outcome.events)
+
+
+def test_changing_wrong_drafts_retry_up_to_max(s2: None) -> None:
+    """每一版都寫錯但內容不同 → 重寫到 max_retries 才降級；LLM 呼叫數不超過上限。"""
+    bad = [D7_BAD, D7_BAD.replace("186,397", "186,500"), D7_BAD.replace("186,397", "187,000")]
+    llm = FakeLLM(bad)
+    outcome = run(qa(D7), llm, max_retries=2)
+    assert llm.count == 3 and outcome.audit.retries == 2 and outcome.audit.fallback
     assert outcome.audit.llm_calls <= co.TurnSettings.from_config().max_llm_calls
+
+
+def test_retry_offers_tools_when_no_calculation(s2: None) -> None:
+    """D-121：A3 不通過且本輪沒有計算結果 → 回饋要求先呼叫計算工具，重寫時再開放一輪工具。"""
+    question = "10 萬元 3 年後變成 13.31 萬元，年化報酬率是多少？"
+    call = tool_call("annualized_return", {"start_value": 100000, "end_value": 133100, "months": 36})
+    llm = FakeLLM(["年化報酬率約 11.7%。", llm_reply("", [call]), "年化報酬率約 10% [2]。"])
+    outcome = run(qa(question), llm)
+    assert llm.count == 3 and outcome.audit.retries == 1 and outcome.audit.passed
+    assert llm.calls[1]["tool_choice"] == "auto" and llm.calls[2]["tool_choice"] == "none"
+    assert co.CALC_HINT in llm.calls[1]["messages"][-1]["content"]
+    assert any(e.step == "tool_call" and e.rule == "annualized_return" and e.attempt == 1 for e in outcome.events)
+    assert "10% [1]" in outcome.text and [c.kind for c in outcome.citations] == ["sim"]
 
 
 def test_llm_budget_stops_retries(s2: None) -> None:
@@ -188,7 +227,7 @@ def test_r12_fallback_still_has_165(s2: None) -> None:
     """R12 每一版都缺 165 → FALLBACK 仍附 165 轉介。"""
     outcome = run(qa(R12), FakeLLM(["不要加入。"]))
     assert outcome.audit.fallback and "A5" in outcome.audit.failed_rules
-    assert outcome.text.startswith("我無法確認這個答案") and "165" in outcome.text and "詐騙" in outcome.text
+    assert "165" in outcome.text and "詐騙" in outcome.text and "我無法確認" not in outcome.text
 
 
 def test_a9_called_at_most_once(s2: None) -> None:
@@ -209,7 +248,9 @@ def test_quota_error_is_reported_not_raised(s2: None) -> None:
     """LLM 額度用完：run_turn 不丟例外，error 為 QuotaExceededError: …，已產生的步驟保留。"""
     outcome = run(qa(D7), FakeLLM([QuotaExceededError("Cloudflare 免費額度已用完")]))
     assert outcome.error is not None and outcome.error.startswith("QuotaExceededError:")
-    assert outcome.text == co.SYSTEM_ERROR_TEXT
+    # D-122：額度用完仍列出答案卷裡模擬引擎算好的結果
+    assert outcome.text.startswith(fb.HEAD_QUOTA) and "185,351 元" in outcome.text
+    assert [c.kind for c in outcome.citations] == ["sim"]
     assert "prepare" in steps(outcome) and outcome.events[-1].rule == "ERROR"
 
 

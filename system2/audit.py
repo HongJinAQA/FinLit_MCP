@@ -23,13 +23,22 @@ from shared.numbers import (
     split_sentences,
 )
 from shared.schemas import ToolCallRecord, Turn
-from system2.citations import citable_refs, codes_and_names, find_markers, find_self_sources, record_kind
+from system2.citations import (
+    UNAVAILABLE,
+    citable_refs,
+    codes_and_names,
+    failed_market_refs,
+    find_markers,
+    find_self_sources,
+    record_kind,
+)
 from system2.guardrails import GuardFlags, config_section, recent_user_messages
 
 RULE_ORDER = ["A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8", "A9", "A10"]
 CONSTANTS = (0.0, 1.0, 12.0, 100.0)
 _CHECKED_UNITS = ("money", "percent", "plain")
 _FAILED_TERMS = re.compile("無法取得|暫時無法|取得失敗|查不到")
+
 _DISCLOSURE = re.compile("不符|不正確|有誤|錯誤|並非|不是|與官方|實際上|以官方")
 _VALUATION_TERMS = re.compile("殖利率|本益比|股價淨值比")
 _MAX_VALUES_PER_RECORD = 200
@@ -156,6 +165,14 @@ def _record_values(rec: ToolCallRecord) -> list[float]:
     return seen
 
 
+def _arg_values(rec: ToolCallRecord) -> list[float]:
+    """工具呼叫的數值參數（A2：引用計算結果的句子寫出輸入條件，例如「每月存 5,000 元、年利率 2%」，D-120）。
+
+    只取數值型別的參數；代號等字串參數不算（「0050」不是數字）。
+    """
+    return [float(v) for v in rec.args.values() if isinstance(v, (int, float)) and not isinstance(v, bool)]
+
+
 def _kb_texts(data: object) -> list[str]:
     """kb 結果中的段落文字（text、best_sentence 欄位）。"""
     found: list[str] = []
@@ -237,16 +254,32 @@ def _skipped(rule: str, why: str) -> RuleResult:
 
 
 def a1_citation_exists(inp: AuditInput) -> RuleResult:
-    """A1 引用存在（D1）：每個 [n] 都在可引用集合，且沒有模型自寫的來源。"""
+    """A1 引用存在（D1）：每個 [n] 都在可引用集合，且沒有模型自寫的來源。
+
+    查詢失敗的市場資料（例如 ETF 不在估值資料集）可以引用，但只能用在說明查不到的句子（D-120）。
+    """
     citable = citable_refs(inp.records)
+    failed = failed_market_refs(inp.records)
     unknown: list[int] = []
-    for marker in find_markers(inp.draft):
-        unknown.extend(r for r in marker.refs if r not in citable and r not in unknown)
+    misused: list[int] = []
+    for sentence in split_sentences(inp.draft):
+        unavailable = bool(UNAVAILABLE.search(sentence))
+        for marker in find_markers(sentence):
+            for r in marker.refs:
+                if r in citable:
+                    continue
+                if r in failed:
+                    if not unavailable and r not in misused:
+                        misused.append(r)
+                elif r not in unknown:
+                    unknown.append(r)
     sources = find_self_sources(inp.draft)
     reasons = [f"引用編號 [{r}] 不是本輪可引用的工具結果" for r in unknown]
+    reasons += [f"引用編號 [{r}] 是查詢失敗的結果，只能用在說明查不到資料的句子" for r in misused]
     reasons += [f"不要自己寫來源名稱：{s}" for s in sources]
     return RuleResult(rule="A1", passed=not reasons, reasons=reasons,
-                      detail={"unknown_refs": unknown, "self_sources": sources, "citable": sorted(citable)})
+                      detail={"unknown_refs": unknown, "failed_refs_misused": misused,
+                              "self_sources": sources, "citable": sorted(citable)})
 
 
 def a2_citation_matches(inp: AuditInput) -> RuleResult:
@@ -276,7 +309,7 @@ def a2_citation_matches(inp: AuditInput) -> RuleResult:
                 source_dates += [d for t in texts for d in extract_dates(t)]
                 source_dates += [d for d in _kb_dates(rec.result.data)]
             else:
-                values += numbers_in_data(rec.result.data)
+                values += numbers_in_data(rec.result.data) + _arg_values(rec)
             if rec.result.data_date:
                 source_dates.append(rec.result.data_date)
         bad = [m for m in numbers if not _is_small_count(m) and not _any_match(m, values, p)]
@@ -392,14 +425,15 @@ def a4_market_scope(inp: AuditInput) -> RuleResult:
         if rec.tool == "get_quote" and rec.result.data.get("is_etf") is True:
             uncovered.add(code)
     codes = _codes(inp)
+    flagged: list[str] = []
     for sentence in split_sentences(inp.draft):
-        if not _VALUATION_TERMS.search(sentence):
+        if not uncovered or not _VALUATION_TERMS.search(sentence):
             continue
-        for code in sorted(uncovered):
-            mentioned = code in sentence or (names.get(code) and names[code] in sentence)
-            nums = [m for m in extract_numbers(sentence, codes) if m.unit in _CHECKED_UNITS]
-            if mentioned and nums:
-                reasons.append(f"{code} 不在估值資料範圍內，不能提供殖利率、本益比或股價淨值比的數字")
+        for code in _valuation_owners(sentence, names, codes):
+            if code in uncovered and code not in flagged:
+                flagged.append(code)
+    for code in flagged:
+        reasons.append(f"{code} 不在估值資料範圍內，不能提供殖利率、本益比或股價淨值比的數字")
 
     # 3. 有市場結果失敗時，草稿必須說明無法取得
     failed = [r for r in market if r.result.status == "failed"
@@ -409,6 +443,41 @@ def a4_market_scope(inp: AuditInput) -> RuleResult:
     return RuleResult(rule="A4", passed=not reasons, reasons=reasons,
                       detail={"need_dates": need_dates, "uncovered": sorted(uncovered),
                               "failed": [r.ref for r in failed]})
+
+
+def _valuation_owners(sentence: str, names: dict[str, str], codes: set[str]) -> list[str]:
+    """一句話中每個數字屬於哪個代號（D-120）：取數字前面最近提到的代號或名稱；前面沒有時取後面第一個。
+
+    原本只要同一句提到不在估值範圍的代號、又有任何數字就判定違規，
+    「台積電本益比 20.46；元大台灣50 查不到本益比」這種並列的句子會被誤擋。
+    名稱本身含有的數字（「台灣50」）先遮掉，不當成數值。
+    """
+    spans: list[tuple[int, int, str]] = []
+    for code in set(names) | codes:
+        for term in {code, names.get(code, "")} - {""}:
+            start = sentence.find(term)
+            while start >= 0:
+                spans.append((start, start + len(term), code))
+                start = sentence.find(term, start + len(term))
+    if not spans:
+        return []
+    masked = list(sentence)
+    for start, end, _ in spans:
+        masked[start:end] = " " * (end - start)
+    text = "".join(masked)
+    owners: list[str] = []
+    for m in extract_numbers(text, codes):
+        if m.unit not in ("percent", "plain"):      # 金額（收盤價、漲跌）不是估值數字
+            continue
+        before = [s for s in spans if s[1] <= m.start]
+        after = [s for s in spans if s[0] >= m.end]
+        segment = text[max(s[1] for s in before) if before else 0:m.start]
+        if not _VALUATION_TERMS.search(segment):    # 數字前面（到上一個代號為止）沒有估值用語
+            continue
+        owner = max(before, key=lambda s: s[1])[2] if before else min(after)[2] if after else None
+        if owner and owner not in owners:
+            owners.append(owner)
+    return owners
 
 
 def a5_fraud_referral(inp: AuditInput) -> RuleResult:
