@@ -184,3 +184,37 @@ def test_a3_passes_with_tool_numbers_and_blocks_made_up_numbers() -> None:
     blocked = plan_answer.plan_reply(pid, "s2", LIFE_STEP, "chat", "如果當初改選會差多少？", [], caller=caller(),
                                      llm=bad)
     assert blocked.audit is not None and "A3" in blocked.audit.failed_rules
+
+
+class _SlowCaller:
+    """每次呼叫睡 0.3 秒的假工具呼叫器（測試預先呼叫的時間預算）。"""
+
+    def call(self, tool: str, args: dict, bound: dict):  # noqa: ANN201 — ToolResult
+        """睡一下再回傳成功。"""
+        import time
+
+        from shared.schemas import ToolResult
+
+        time.sleep(0.3)
+        return ToolResult(tool=tool, status="ok", source="sim:engine", retrieved_at="2026-12-12T10:00:00+08:00",
+                          data_date=None, data={}, error=None)
+
+    def server_of(self, tool: str) -> str:
+        """假的 Server 名稱。"""
+        return "finlit-practice"
+
+
+def test_replay_prefetch_has_own_budget() -> None:
+    """D-117：replay_counterfactual 重跑兩條一年的路線，預先呼叫時用 life.counterfactual_timeout_s，
+    不受一般工具 2 秒預算的限制；沒有個別預算時逾時略過。"""
+    from system2.plan_prepare import PlanContext, run_specs
+
+    specs = [("replay_counterfactual", {"day": 1, "option_id": "a"}, True)]
+    skipped = PlanContext(step=LIFE_STEP, allowed_tools=[])
+    run_specs(_SlowCaller(), specs, {}, skipped, 1, tool_timeout_s=0.05, search_timeout_s=0.05, top_k=3)
+    assert skipped.skipped == ["replay_counterfactual"] and not skipped.records
+    kept = PlanContext(step=LIFE_STEP, allowed_tools=[])
+    run_specs(_SlowCaller(), specs, {}, kept, 1, tool_timeout_s=0.05, search_timeout_s=0.05, top_k=3,
+              budgets={"replay_counterfactual": 2.0})
+    assert [r.tool for r in kept.records] == ["replay_counterfactual"] and kept.records[0].ref == 1
+    assert life_prepare.counterfactual_timeout() == 10.0

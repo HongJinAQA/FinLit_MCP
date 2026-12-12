@@ -24,6 +24,16 @@ FEEDBACK_NOTE = ("觸發方式：step_feedback。使用者剛在畫面上做了�
                  "說明這個選擇對現金、預備金與負債的影響，再問一個問題，不要評斷對錯。")
 
 
+def counterfactual_timeout() -> float:
+    """config 的 life.counterfactual_timeout_s（讀不到設定時為 10 秒，D-117）。"""
+    try:
+        from shared.config import load_config
+
+        return load_config().life.counterfactual_timeout_s
+    except Exception:  # noqa: BLE001 — 設定讀不到時用預設值
+        return 10.0
+
+
 def counterfactual_enabled() -> bool:
     """config 的 life.counterfactual_tool（讀不到設定時為 True）；false 只給展示腳本拿掉平行人生的工具（D-105）。"""
     try:
@@ -74,7 +84,8 @@ def prepare_life(caller: ToolCaller, profile_id: str, message: str, trigger: str
     if (trigger or "chat") == "chat" and len(message.strip()) >= 4:
         specs.append(("search_docs", {"query": message, "k": top_k}, True))
     bound = {"cap": cap, "caller": "coordinator", "user_id": profile_id}
-    run_specs(caller, specs, bound, ctx, next_ref, tool_timeout_s, search_timeout_s, top_k)
+    run_specs(caller, specs, bound, ctx, next_ref, tool_timeout_s, search_timeout_s, top_k,
+              budgets={"replay_counterfactual": max(tool_timeout_s, counterfactual_timeout())})
     if not started:
         ctx.notes.append(NOT_STARTED_NOTE)
     elif finished:
