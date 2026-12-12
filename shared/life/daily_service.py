@@ -64,6 +64,40 @@ class MarketRow(BaseModel):
     trend: list[float]
     shares: int = 0
     value: int = 0
+    cost: int = 0                     # 持股的買進成本（含手續費，Y6）
+    profit: int = 0                   # 目前報酬：市值 − 成本（未扣賣出的手續費與證交稅）
+    profit_rate: float | None = None  # 目前報酬率：profit / cost；沒有持股時為 None
+
+
+class LifeSummary(BaseModel):
+    """隨時可以看的總結（docs/spec/architecture_daily.md 第 18.3 節）：到今天為止的資產、收支、投資與暫定燈號。"""
+
+    day: int
+    days: int
+    date_label: str
+    months_closed: int
+    start_net_worth: int
+    net_worth: int
+    cash: int
+    goal: int
+    market_value: int
+    debt_total: int
+    high_interest_left: int
+    income_total: int
+    spending_total: int
+    emergency_months: float | None
+    emergency_target: float
+    invest_cost: int
+    invest_profit: int
+    invest_rate: float | None
+    dividends: int
+    holdings: list[MarketRow]
+    indicators: list[life_review.Indicator]
+    reference_grade: str | None
+    behaviors: list[tuple[int, str]]
+    choices: int
+    free_choices: int
+    top_events: list[dict]
 
 
 class TodayView(BaseModel):
@@ -217,10 +251,13 @@ def today(profile_id: str) -> TodayView:
     for code in ctx.market.codes():
         close = ctx.market.close(code, day)
         shares = state.life.shares(code)
+        value = calc.money(shares * close)
+        cost = sum(h.cost_total for h in state.life.holdings if h.code == code) if shares else 0
         rows.append(MarketRow(code=code, alias=ctx.market.alias(code), kind_label=ctx.market.kind_label(code),
                               close=close, change=ctx.market.day_change(code, state.day) if state.day else 0.0,
                               trend=ctx.market.recent_closes(code, day, TREND_DAYS), shares=shares,
-                              value=calc.money(shares * close)))
+                              value=value, cost=cost, profit=value - cost if shares else 0,
+                              profit_rate=calc.ratio((value - cost) / cost) if shares and cost else None))
     market_value = sum(r.value for r in rows)
     lf = state.life
     return TodayView(state=state, log=log, version=version, days=ctx.days, finished=life.finished(profile_id),
@@ -298,10 +335,8 @@ def choose(profile_id: str, day: int, version: int, choice: ChoiceInput) -> DayL
 
 
 def act(profile_id: str, day: int, version: int, action: DayAction) -> DayLog:
-    """暫停時的調整（買賣、存錢與領錢、還款、分配、三餐）。"""
+    """暫停時的調整（買賣、存錢與領錢、還款、分配、三餐）；有待選擇的事件時也可以（D-113，記在選擇之前）。"""
     ctx, state, log = _current(profile_id, day, version)
-    if state.pending is not None:
-        raise life.LifeError("請先完成今天的選擇")
     try:
         state, log = days.apply_action(state, log, action, ctx)
     except days.DayError as exc:
@@ -449,6 +484,36 @@ def year_summary(profile_id: str) -> dict:
             "invoices": s.invoices, "invoice_wins": s.invoice_wins, "invoice_prizes": s.invoice_prizes,
             "choices": s.choices, "free_choices": s.free_choices,
             "top_events": [{"title": titles.get(k, k), "count": v} for k, v in top]}
+
+
+def summary(profile_id: str) -> LifeSummary:
+    """到今天為止的總結（第 18.3 節）：資產與淨值變化、收支、投資報酬、預備金與負債、暫定燈號、行為紀錄、選擇。
+
+    暫定燈號只用已經月結的月份計算（至少一個月）；還在進行中的這個月不計入。
+    """
+    view = today(profile_id)
+    ctx = context(profile_id)
+    rows = db.list_life_days(profile_id)
+    day0 = DayState(**rows[0]["state"]).life
+    logs = [DayLog(**r["log"]) for r in rows[1:] if r["log"]]
+    months = life.history(profile_id)
+    items = life_review.indicators(months, day0, view.state.life, ctx.engine.rules) if months else []
+    held = [r for r in view.market if r.shares]
+    cost = sum(r.cost for r in held)
+    profit = sum(r.profit for r in held)
+    year = year_summary(profile_id)
+    return LifeSummary(
+        day=view.state.day, days=view.days, date_label=view.log.date_label if view.log else "開始前",
+        months_closed=len(months), start_net_worth=life_review.balance_sheet(day0, 0).net_worth,
+        net_worth=view.net_worth, cash=view.cash, goal=view.goal, market_value=view.market_value,
+        debt_total=view.debt_total, high_interest_left=view.state.life.high_interest_left,
+        income_total=sum(log.income for log in logs), spending_total=sum(log.spending for log in logs),
+        emergency_months=view.emergency_months, emergency_target=days.target_months(ctx),
+        invest_cost=cost, invest_profit=profit, invest_rate=calc.ratio(profit / cost) if cost else None,
+        dividends=view.state.life.cum_dividends, holdings=held, indicators=items,
+        reference_grade=life_review.reference_grade(items, ctx.engine.rules) if items else None,
+        behaviors=[(b.month, b.id) for m in months for b in m.behaviors],
+        choices=year["choices"], free_choices=year["free_choices"], top_events=year["top_events"])
 
 
 def replay_inputs(profile_id: str) -> tuple[DayContext, DayState, list[DayLog], DayState]:

@@ -12,6 +12,7 @@ from shared.life import daily_service as daily
 from shared.life import service as life
 from shared.life.days import ChoiceInput, DayAction
 from shared.life.models import OrderInput
+from shared.plan import calc
 from shared.plan import service as plan_service
 from shared.plan.models import PlanProfile
 from tests.fakes import use_temp_config
@@ -73,16 +74,18 @@ def test_next_day_is_idempotent_and_checks_expected_day() -> None:
 
 
 def test_choose_and_act_use_version() -> None:
-    """選擇事件與調整都要帶目前的 version；有待選擇的事件時不能前進或調整。"""
+    """選擇事件與調整都要帶目前的 version；有待選擇的事件時不能前進，但可以調整（D-113，記在選擇之前）。"""
     pid = _started()
     daily.fast_forward(pid, 0, "ff")
     view = daily.today(pid)
     assert view.state.pending is not None
     with pytest.raises(life.LifeError, match="選擇"):
         daily.next_day(pid, view.state.day, "x")
-    with pytest.raises(life.LifeError, match="選擇"):
-        daily.act(pid, view.state.day, view.version, DayAction(kind="save", amount=100))
+    daily.act(pid, view.state.day, view.version, DayAction(kind="save", amount=100))
+    view = daily.today(pid)
+    assert view.state.pending is not None and view.goal == 100
     log = daily.choose(pid, view.state.day, view.version, ChoiceInput(option_id=view.state.pending.options[-2]["id"]))
+    assert [i.kind for i in log.inputs] == ["action", "choice"]
     assert log.event is not None
     with pytest.raises(daily.VersionConflict):
         daily.act(pid, view.state.day, view.version, DayAction(kind="save", amount=100))
@@ -182,3 +185,35 @@ def test_advance_skips_quiet_days() -> None:
     held = daily.today(pid).state.life
     empty = next(code for code in ("2330", "2609", "2618", "2303", "00679B") if held.shares(code) == 0)
     assert daily.shares_for_amount(pid, empty, "sell", 5000) == 0
+
+
+def test_summary_matches_days_and_holdings() -> None:
+    """隨時的總結（第 18.3 節）：收入、支出是每天紀錄的合計；淨資產與今天一致；投資報酬 = 市值 − 成本；
+    第一個月過完之前沒有暫定燈號，之後有五項燈號與暫定等第。"""
+    pid = _started()
+    daily.next_day(pid, 0, "d0")
+    s = daily.summary(pid)
+    assert s.day == 1 and s.months_closed == 0 and s.indicators == [] and s.reference_grade is None
+    assert s.invest_rate is None and s.holdings == []
+    while daily.today(pid).state.day < 45:
+        view = daily.today(pid)
+        if view.state.pending is not None:
+            daily.choose(pid, view.state.day, view.version, ChoiceInput(option_id=view.state.pending.options[-2]["id"]))
+            continue
+        if view.log.trading and not view.state.life.holdings:
+            daily.act(pid, view.state.day, view.version,
+                      DayAction(kind="trade", order=OrderInput(code="0050", side="buy", shares=20)))
+        daily.next_day(pid, view.state.day, f"d{view.state.day}")
+    view = daily.today(pid)
+    s = daily.summary(pid)
+    logs = [db.list_life_days(pid, d, d)[0]["log"] for d in range(1, view.state.day + 1)]
+    assert s.income_total == sum(log["income"] for log in logs) > 0
+    assert s.spending_total == sum(log["spending"] for log in logs) > 0
+    assert s.net_worth == view.net_worth and s.start_net_worth == 50000 - sum(
+        d["balance"] for d in db.list_life_days(pid, 0, 0)[0]["state"]["life"]["debts"])
+    assert s.months_closed == 1 and len(s.indicators) == 5 and s.reference_grade
+    held = [r for r in view.market if r.shares]
+    assert held
+    for r in held:
+        assert r.profit == r.value - r.cost and r.profit_rate == calc.ratio(r.profit / r.cost)
+    assert s.invest_profit == sum(r.profit for r in held) and s.market_value == view.market_value

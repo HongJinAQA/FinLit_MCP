@@ -135,6 +135,20 @@ def recorded_inputs(log: DayLog) -> tuple[ChoiceInput | None, list[DayInput]]:
     return _legacy_choice(log), []
 
 
+def split_actions(log: DayLog) -> tuple[list[DayInput], list[DayInput]]:
+    """原本那天的調整分成（選擇之前, 選擇之後）兩段（D-113：有待選擇的事件時也可以下單與調整）。
+
+    沒有選擇或舊紀錄時全部算在選擇之後。
+    """
+    _, actions = recorded_inputs(log)
+    kinds = [i.kind for i in log.inputs] if log.inputs_recorded else []
+    if "choice" not in kinds:
+        return [], actions
+    cut = kinds.index("choice")
+    before = [i for i in log.inputs[:cut] if i.kind == "action"]
+    return before, actions[len(before):]
+
+
 # ---------------------------------------------------------------- 重跑
 
 
@@ -192,6 +206,19 @@ def _failed_orders(log: DayLog) -> list[str]:
     return [a.text for a in log.actions if a.kind == "order_failed"]
 
 
+def _apply_inputs(state: DayState, log: DayLog, ctx: DayContext, inputs: list[DayInput],
+                  notes: ReplayNotes) -> tuple[DayState, DayLog]:
+    """依序重做原本的調整；不合法的跳過並記在 notes。"""
+    for day_input in inputs:
+        assert day_input.action is not None
+        try:
+            state, log = days.apply_action(state, log, day_input.action, ctx)
+        except DayError as exc:
+            notes.skipped.append(SkippedInput(day=log.day, kind=day_input.action.kind,
+                                              text=_action_text(day_input, ctx), reason=str(exc)))
+    return state, log
+
+
 def replay(ctx: DayContext, day0: DayState, logs: list[DayLog], change: tuple[int, str] | None = None) -> Route:
     """從第 0 天重跑全部的天數（第 17.4.1 節）。
 
@@ -210,17 +237,13 @@ def replay(ctx: DayContext, day0: DayState, logs: list[DayLog], change: tuple[in
         if result.month_log is not None:
             months.append(result.month_log)
         original = originals.get(log.day)
+        before, after = split_actions(original) if original is not None else ([], [])
+        state, log = _apply_inputs(state, log, ctx, before, notes)
         if state.pending is not None:
             state, log = _choose(state, log, ctx, original, change, notes)
         elif original is not None and original.event is not None and change is not None and log.day > change[0]:
             notes.diverged_days.append(log.day)
-        for day_input in (recorded_inputs(original)[1] if original is not None else []):
-            assert day_input.action is not None
-            try:
-                state, log = days.apply_action(state, log, day_input.action, ctx)
-            except DayError as exc:
-                notes.skipped.append(SkippedInput(day=log.day, kind=day_input.action.kind,
-                                                  text=_action_text(day_input, ctx), reason=str(exc)))
+        state, log = _apply_inputs(state, log, ctx, after, notes)
         before = _failed_orders(original) if original is not None else []
         for text in _failed_orders(log):
             if text in before:

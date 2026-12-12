@@ -698,3 +698,22 @@ AI 的方案的流程：第 4 步按「存好我的方案」→ `flow.save_scena
 3. `config.yaml`、`shared/config.py`：新增 `life.counterfactual_timeout_s: 10.0`。
 4. 測試：`tests/test_counterfactual_tool.py` 的 `test_replay_prefetch_has_own_budget`（假的慢工具：沒有個別預算時略過，有時保留）。
 
+## Y6：第三輪試玩回饋（D-113 至 D-116，分支 life-y6-feedback）
+
+讀程式的順序：
+
+1. `ui/widgets.py` 的 `stat_cards`：一段 `<style>` 加一個 CSS 格線，每張卡是（名稱, 數值, 小字, 滑鼠提示）。不用 `st.metric` 是因為它會把數字截成「…」（D-114）；格線 `auto-fit` 讓卡片在窄視窗自動排成多列，`overflow-wrap: anywhere` 保證放不下時換行而不是截斷。文字都先 `html.escape`。
+2. `shared/life/daily_service.py`
+   - `MarketRow.cost`、`profit`、`profit_rate`：`today()` 從 `Holding.cost_total` 算出目前報酬（D-116）。
+   - `act`：拿掉「請先完成今天的選擇」的檢查（D-113）；`next_day`、`fast_forward` 仍然擋。
+   - `summary` → `LifeSummary`：讀全部的天，加總 `income`、`spending`；第 0 天的帳面當起點；已月結的月份算暫定燈號（`review.indicators`），沒有月份時是空清單（D-115）。
+3. `shared/life/replay.py`：`split_actions` 依 `inputs` 中 choice 的位置把調整分成前後兩段；`replay` 改成「前段調整 → 選擇 → 後段調整」，`_apply_inputs` 是原本那段迴圈抽出來的。
+4. `ui/life_page.py`
+   - `_status`：六張指標卡，投資市值的小字是目前報酬。
+   - `_controls`：「📈 下單買賣」在有選擇事件時也可以按；新增「📋 目前總結」（暫停、打開 `SUMMARY_KEY`）；「▶ 自動前進」會關掉總結。
+   - `_day_body`：暫停時一律顯示 `_adjust`（不再要求沒有待選擇的事件）。
+   - `_summary`、`holding_row`：總結面板與持股表；「請教練幫我總結」用 `ask_coach("step_feedback", …)`。
+   - `_market`、`_trade_tab`：行情表多三欄（平均成本、目前報酬、報酬率），買賣分頁的持股說明加上目前報酬。
+   - `year_end_page`：五個燈號改用 `stat_cards`。
+5. 測試：`tests/test_daily_service.py` 的 `test_choose_and_act_use_version`（改）、`test_summary_matches_days_and_holdings`；`tests/test_replay.py` 的 `_play_year` 每 4 個選擇有 1 個先存 200 元再選；`tests/test_life_app.py` 的 `test_cards_trade_during_choice_summary_and_profit`。
+

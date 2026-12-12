@@ -1,8 +1,10 @@
 """畫面共用的輸入元件（docs/spec/architecture_daily.md 第 16.2 節）；只負責畫面。
 
 - money_input：顯示千分位的金額輸入框。st.number_input 不支援千分位格式，所以改用 st.text_input（決策 D-90）。
+- stat_cards：數字一定完整顯示的指標卡（第 18.1 節，決策 D-114）。st.metric 在欄位變窄時會把數字截成「52,623…」。
 """
 
+import html
 import re
 
 import streamlit as st
@@ -42,3 +44,34 @@ def money_input(label: str, value: int, key: str, min_value: int = 0, max_value:
         st.error(f"「{label}」{bound}")
         return int(value)
     return parsed
+
+
+STAT_CSS = """<style>
+.fl-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); gap: 0.6rem 1.2rem;
+            margin: 0.2rem 0 0.8rem; }
+.fl-stat { min-width: 0; }
+.fl-stat .fl-label { font-size: 0.875rem; opacity: 0.75; }
+.fl-stat .fl-value { font-size: clamp(1.25rem, 2.1vw, 1.9rem); font-weight: 600; line-height: 1.25;
+                     white-space: normal; overflow-wrap: anywhere; }
+.fl-stat .fl-sub { font-size: 0.8rem; opacity: 0.75; overflow-wrap: anywhere; }
+</style>"""
+
+
+def stat_card_html(label: str, value: str, sub: str | None = None, tip: str | None = None) -> str:
+    """一張指標卡的 HTML（全部文字先跳脫）。"""
+    title = f' title="{html.escape(tip)}"' if tip else ""
+    mark = " ⓘ" if tip else ""
+    sub_html = f'<div class="fl-sub">{html.escape(sub)}</div>' if sub else ""
+    return (f'<div class="fl-stat"{title}><div class="fl-label">{html.escape(label)}{mark}</div>'
+            f'<div class="fl-value">{html.escape(value)}</div>{sub_html}</div>')
+
+
+def stat_cards(items: list[tuple[str, str] | tuple[str, str, str | None] | tuple[str, str, str | None, str | None]]
+               ) -> None:
+    """一排指標卡：（名稱, 數值[, 小字說明[, 滑鼠提示]]）。
+
+    不用 st.metric：它在欄位變窄時把數字截斷成「…」。這裡用自動換行的格線，視窗變窄時卡片自動排成多列，
+    數字先在單位前換行，仍放不下時才在數字中間換行，任何寬度都看得到完整的數字（D-114）。
+    """
+    cards = "".join(stat_card_html(*item) for item in items)
+    st.markdown(f'{STAT_CSS}<div class="fl-stats">{cards}</div>', unsafe_allow_html=True)
