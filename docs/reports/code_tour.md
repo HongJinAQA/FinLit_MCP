@@ -725,3 +725,25 @@ AI 的方案的流程：第 4 步按「存好我的方案」→ `flow.save_scena
 1. `scripts/ingest_docs.py` 的 `REQUIRED_FIELDS`：doc_id、title、source_url、version_date、risk_level 缺一就跳過整份文件，只印一行原因。A-01、D、E 原本用 id、updated、effective_date，因此一直沒有進入向量庫。
 2. `data/docs/A-01-emergency-fund.md`、`D-01`–`D-03`、`E-01`–`E-03`：只改檔頭（id → doc_id、補 version_date 與 risk_level；A-01 的 source_url 改為單一網址），內文不動。
 3. 重新匯入：`.venv\Scripts\python.exe scripts/ingest_docs.py` → 文件數 10、段落數 71。`data/chroma/` 不進 Git，其他電腦拉下這個修正後也要各自重新匯入一次（README 安裝步驟第 4 步）。
+
+## 修正：計算題先算、查核誤擋、重寫閉環、優雅降級（D-119 至 D-122，分支 fix-s2-verify-fallback）
+
+讀程式的順序（都在 qa 模式的 `system2/coordinator.py` 流程上）：
+
+1. `system2/calc_intent.py` 的 `detect_calcs`：用正規表示式從訊息抽出 `fv_monthly`（每月金額、利率、年數或月數、月初／月底）或 `recovery_gain`（跌幅、問回本）的參數；缺一項就回傳空清單。`coordinator.prepare_qa` 在 `search_docs` 之後呼叫它，抽到參數就由 Coordinator 先呼叫工具，結果放進答案卷（D-119）。
+2. `system2/citations.py`
+   - `_empty_kb`、`citable_refs`：沒有段落的知識庫結果不可引用。
+   - `failed_market_refs`、`UNAVAILABLE`、`_sentence_at`：查詢失敗的市場結果只在說明查不到的句子保留引用，`citation_for` 在標題加「查無資料」（D-120）。
+3. `system2/audit.py`
+   - `a1_citation_exists`：逐句檢查，失敗的結果用在不是「查不到」的句子時回報 `failed_refs_misused`。
+   - `_arg_values`：A2 把被引用計算結果的數值參數也算進來。
+   - `_valuation_owners`：A4 先遮掉代號與名稱，再把每個估值數字歸給前面最近的代號；數字前面沒有估值用語、或單位是金額時不算。
+4. `system2/coordinator.py` 的重寫迴圈
+   - `_retry_hints`：依失敗規則附加可執行的指示（`CALC_HINT`、`COPY_HINT`、A1 的可引用編號），並決定重寫時要不要再開放工具（D-121）。
+   - `unchanged`：重寫後與上一版相同就不再重試；寫在 draft 事件的 detail。
+   - 降級：qa 用 `fallback.qa_text`，coach 用 `fallback.coach_text`，plan 照舊。
+   - `_error_reply`：LLM 例外時（額度用完或沒有回應），qa 仍列出已取得的工具結果並經過 FINALIZE。
+5. `system2/agents/tutor.py` 的 `_retry_with_tools`：重寫時先以 `tool_choice="auto"` 呼叫一次，有工具請求就執行，再以 `"none"` 寫文字。
+6. `system2/fallback.py`：`data_items` 依答案卷順序把計算結果、矛盾判定、知識庫摘錄、市場資料轉成一行行文字（最多 5 行），`qa_text`、`coach_text`、`error_text` 組成回覆（D-122）。
+7. `system2/answer.py`：有 outcome 時一律用 `outcome.text`，讓額度用完的降級回覆送得到使用者。
+8. 測試：`tests/test_calc_intent.py`、`tests/test_fallback.py`（新）；`tests/test_audit.py`（A1 查不到、空檢索、A2 參數、A4 歸屬）、`tests/test_citations.py`、`tests/test_coordinator.py`（先算答案卷、Agent 自己呼叫工具、重寫相同就停、重寫時開放工具、降級列出工具結果、額度用完）、`tests/test_system2_answer.py`。
