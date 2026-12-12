@@ -1,5 +1,5 @@
 ---
-id: E-02-dca-vs-lump-sum
+doc_id: E-02-dca-vs-lump-sum
 title: 定期定額與單筆投入
 unit: E
 source_url: https://shl.twse.com.tw/page/library/trade/6.html
@@ -11,6 +11,8 @@ other_sources:
   - https://bank.sinopac.com/sinopacBT/webevents/ibrain/blogs_detail_035.html
 updated: 2026-10-31
 effective_date: 2017-01-01
+version_date: 2017-01-01
+risk_level: low
 ---
 
 ## 定期定額是每隔固定期間用固定金額買進

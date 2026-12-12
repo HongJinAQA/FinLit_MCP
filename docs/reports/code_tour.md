@@ -717,3 +717,11 @@ AI 的方案的流程：第 4 步按「存好我的方案」→ `flow.save_scena
    - `year_end_page`：五個燈號改用 `stat_cards`。
 5. 測試：`tests/test_daily_service.py` 的 `test_choose_and_act_use_version`（改）、`test_summary_matches_days_and_holdings`；`tests/test_replay.py` 的 `_play_year` 每 4 個選擇有 1 個先存 200 元再選；`tests/test_life_app.py` 的 `test_cards_trade_during_choice_summary_and_profit`。
 
+
+## 修正：知識庫文件的檔頭（D-118，分支 fix-kb-front-matter）
+
+沒有改程式，只改資料。讀的順序：
+
+1. `scripts/ingest_docs.py` 的 `REQUIRED_FIELDS`：doc_id、title、source_url、version_date、risk_level 缺一就跳過整份文件，只印一行原因。A-01、D、E 原本用 id、updated、effective_date，因此一直沒有進入向量庫。
+2. `data/docs/A-01-emergency-fund.md`、`D-01`–`D-03`、`E-01`–`E-03`：只改檔頭（id → doc_id、補 version_date 與 risk_level；A-01 的 source_url 改為單一網址），內文不動。
+3. 重新匯入：`.venv\Scripts\python.exe scripts/ingest_docs.py` → 文件數 10、段落數 71。`data/chroma/` 不進 Git，其他電腦拉下這個修正後也要各自重新匯入一次（README 安裝步驟第 4 步）。

@@ -1,5 +1,5 @@
 ---
-id: D-02-securities-transaction-tax
+doc_id: D-02-securities-transaction-tax
 title: 證券交易稅
 unit: D
 source_url: https://law-out.mof.gov.tw/LawContentSource.aspx?id=FL006079
@@ -10,6 +10,8 @@ other_sources:
   - https://bank.sinopac.com/sinopacBT/webevents/ibrain/blogs_detail_003.html
 updated: 2026-10-31
 effective_date: 2025-01-02
+version_date: 2025-01-02
+risk_level: medium
 ---
 
 ## 證券交易稅只在賣出時課徵

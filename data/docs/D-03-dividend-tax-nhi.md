@@ -1,5 +1,5 @@
 ---
-id: D-03-dividend-tax-nhi
+doc_id: D-03-dividend-tax-nhi
 title: 股利的稅與二代健保
 unit: D
 source_url: https://www.nhi.gov.tw/ch/dl-26429-47de962ef1464d8f91828d4421028290-1.pdf
@@ -10,6 +10,8 @@ other_sources:
   - https://lawplayer.com/article/64391962e800e5f0b9362d0e
 updated: 2026-10-31
 effective_date: 2021-01-01
+version_date: 2021-01-01
+risk_level: medium
 ---
 
 ## 股利所得要申報綜合所得稅

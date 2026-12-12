@@ -1,5 +1,5 @@
 ---
-id: E-01-return-calculation
+doc_id: E-01-return-calculation
 title: 報酬率怎麼算
 unit: E
 source_url: https://shl.twse.com.tw/page/library/trade/6.html
@@ -9,6 +9,8 @@ other_sources:
   - https://readmo.cmoney.tw/article/6ee36838-aa97-4d5b-9660-11436cbd215d
   - https://www.pocket.tw/school/articles/4769/
 updated: 2026-10-31
+version_date: 2026-10-31
+risk_level: low
 ---
 
 ## 總報酬率要把股利算進去
