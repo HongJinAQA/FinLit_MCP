@@ -88,6 +88,7 @@ Commit 訊息的里程碑代號為 [W0] 至 [W2]，例如 feat(plan): [W1] add o
 | Y3 | MCP 工具與教練銜接、連線測試、README、程式導覽、總報告 | life-y3-polish |
 | Y4 | 試玩回饋修正：下單入口與預約單、每天 3 秒與捲簾、事件多樣化、含前導行情的走勢圖（使用者 2026-12-10 試玩後提出） | life-y4-feedback |
 | Y5 | 第二輪試玩回饋：計算式結果、千分位、AI 的第二個方案、三欄理由與 AI 草擬取捨、付款帳戶、角色的生活條件（使用者 2026-12-10 提出；architecture_daily.md 第 16 節） | life-y5-feedback |
+| Y6 | 第三輪試玩回饋：指標卡完整顯示數字、有選項時也能下單、隨時的總結、持股的目前報酬（使用者 2026-12-12 提出；architecture_daily.md 第 18 節） | life-y6-feedback |
 Commit 訊息的里程碑代號為 [Y0] 至 [Y4]，例如 feat(life): [Y1] add daily engine。
 
 ## 平行人生連續開發（使用者於 2026-12-10 授權）
