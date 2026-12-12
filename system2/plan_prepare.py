@@ -99,8 +99,12 @@ def _specs(step: int, state: flow.StepState, profile_id: str, message: str, want
 
 
 def run_specs(caller: ToolCaller, specs: list[tuple], bound: dict, ctx: PlanContext, next_ref: int,
-              tool_timeout_s: float, search_timeout_s: float, top_k: int) -> None:
-    """以執行緒池並行呼叫 specs，依固定順序編號寫進 ctx；逾時的工具略過並記在 ctx.skipped。"""
+              tool_timeout_s: float, search_timeout_s: float, top_k: int,
+              budgets: dict[str, float] | None = None) -> None:
+    """以執行緒池並行呼叫 specs，依固定順序編號寫進 ctx；逾時的工具略過並記在 ctx.skipped。
+
+    budgets 可以替個別工具指定時間預算（例如重跑一年的 replay_counterfactual，D-117）。
+    """
     # 不用 with：離開 with 會等所有呼叫結束，逾時就失去意義
     pool = ThreadPoolExecutor(max_workers=max(1, len(specs)), thread_name_prefix="plan-prepare")
     try:
@@ -110,7 +114,7 @@ def run_specs(caller: ToolCaller, specs: list[tuple], bound: dict, ctx: PlanCont
                    for tool, args, numbered in specs]
         start = time.perf_counter()
         for tool, _args, numbered, future in futures:
-            budget = search_timeout_s if tool == "search_docs" else tool_timeout_s
+            budget = (budgets or {}).get(tool, search_timeout_s if tool == "search_docs" else tool_timeout_s)
             remaining = max(0.0, budget - (time.perf_counter() - start))
             try:
                 rec = future.result(timeout=remaining)
