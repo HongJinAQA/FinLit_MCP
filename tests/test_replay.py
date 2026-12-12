@@ -82,6 +82,9 @@ def _play_year(pid: str) -> set[str]:
     while True:
         view = daily.today(pid)
         if view.state.pending is not None:
+            if count % 4 == 1 and view.cash > 500:     # D-113：有待選擇的事件時先調整，再選擇
+                daily.act(pid, view.state.day, view.version, DayAction(kind="save", amount=200))
+                view = daily.today(pid)
             daily.choose(pid, view.state.day, view.version, _choice_for(view.state.day, view.state.pending, count))
             count += 1
             continue

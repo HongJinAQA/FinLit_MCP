@@ -2,6 +2,7 @@
 
 驗收（docs/spec/architecture_daily.md 第 13 節 Y2）：在畫面上走完 365 天（快轉＋選擇）並看到年終盤點；
 進行中的畫面不出現真實代號、名稱與年份；選擇事件可以自己寫；暫停時可以調整資產。
+第 18 節（Y6）：指標卡顯示完整數字、有選擇事件時也可以下單、隨時可以看總結、持股的目前報酬。
 """
 
 import re
@@ -122,7 +123,8 @@ def test_persona_plays_year_on_screen() -> None:
     text = _page_text(app)
     assert "參考等第" in text and "2022 年 1 月至 12 月" in text and "這一年" in text and "張發票" in text
     assert "AI 評等" in text and "行為建議" in text
-    assert "投資行為紀錄" in text and "不亮燈" in text and "投資行為" not in [m.label[2:] for m in app.metric]
+    cards = next(m.value for m in app.markdown if "fl-stats" in m.value)     # 年終的五個燈號（指標卡，D-114）
+    assert "投資行為紀錄" in text and "不亮燈" in text and "投資行為" not in cards and "流動性" in cards
     assert len(life.history(pid)) == 12
     from ui.life_page import full_plan_markdown
 
@@ -326,3 +328,67 @@ def test_what_if_panel_shows_two_curves_table_and_coach(monkeypatch: pytest.Monk
     assert "兩條路線用的是同一段行情" in text
     assert asked and asked[0]["trigger"] == "counterfactual" and asked[0]["counterfactual"]["day"] == day
     assert asked[0]["message"].startswith(f"如果第 {day} 天我選了")
+
+
+def test_cards_trade_during_choice_summary_and_profit() -> None:
+    """第 18 節（Y6）：指標卡含完整數字（不用會截斷的 st.metric）；有選擇事件時按「📈 下單買賣」可以先下單再選；
+    「📋 目前總結」暫停並顯示總結，可以關閉；買進後行情表與總結都有目前報酬。"""
+    from shared.life.days import ChoiceInput, DayAction
+    from shared.life.models import OrderInput
+
+    pid = ready_for_life("plan_amei")
+    flow.go_to(pid, LIFE_STEP)
+    app = _app(pid)
+    _button(app, "開始模擬").click().run()
+    _button(app, "⏩ 快轉到下一個事件").click().run()
+    view = daily.today(pid)
+    assert view.state.pending is not None
+    cards = next(m.value for m in app.markdown if "fl-stats" in m.value)
+    assert not app.metric and f"{view.cash:,} 元" in cards and f"{view.debt_total:,} 元" in cards and "淨資產" in cards
+    trade = _button(app, "📈 下單買賣")
+    assert not trade.disabled
+    trade.click().run()
+    day = view.state.day
+    assert any(t.label == "買賣" for t in app.tabs) and any(r.key == f"life_choice_{day}" for r in app.radio)
+    cheap = min(view.market, key=lambda r: r.close)              # 最便宜的一檔買 1 股（角色的現金不多）
+    app.selectbox(key=f"life_trade_alias_{day}").set_value(cheap.alias).run()
+    app.radio(key=f"life_trade_by_{day}").set_value("shares").run()
+    app.number_input(key=f"life_trade_shares_{day}").set_value(1).run()
+    trading = daily.today(pid).log.trading
+    _button(app, "送出" if trading else "送出預約單").click().run()
+    view = daily.today(pid)
+    assert not app.exception and view.state.pending is not None
+    assert (view.state.life.shares(cheap.code) == 1) if trading else len(view.state.orders) == 1
+    _choose_first(app)
+    log = daily.today(pid).log
+    assert [i.kind for i in log.inputs] == ["action", "choice"]
+
+    _button(app, "📋 目前總結").click().run()
+    text = _page_text(app)
+    assert not app.exception and "為止的總結" in text and "收入合計" in text and "收支結餘" in text
+    assert "▶ 自動前進" in [b.label for b in app.button]          # 看總結時時間暫停
+    _button(app, "關閉總結").click().run()
+    assert "為止的總結" not in _page_text(app)
+
+    code = min(view.market, key=lambda r: r.close).code
+    while True:                                   # 找一個沒有事件、現金買得起的交易日買進（事件依 profile_id 隨機）
+        view = daily.today(pid)
+        assert view.state.day < view.days
+        if view.state.pending is not None:
+            daily.choose(pid, view.state.day, view.version, ChoiceInput(option_id=view.state.pending.options[-2]["id"]))
+        elif view.log.trading and daily.max_shares(pid, code) > 0:
+            break
+        else:
+            daily.next_day(pid, view.state.day, f"t-{view.state.day}")
+    shares = min(5, daily.max_shares(pid, code))
+    daily.act(pid, view.state.day, view.version,
+              DayAction(kind="trade", order=OrderInput(code=code, side="buy", shares=shares)))
+    row = next(r for r in daily.today(pid).market if r.code == code)
+    assert row.cost > 0 and row.profit == row.value - row.cost
+    app.run()
+    table = next(d.value for d in app.dataframe if "目前報酬" in d.value.columns)
+    assert table.loc[table["標的"] == row.alias, "目前報酬"].iloc[0] == f"{row.profit:+,} 元"
+    _button(app, "📋 目前總結").click().run()
+    s = daily.summary(pid)
+    assert s.invest_cost == sum(r.cost for r in s.holdings) and s.invest_profit == s.market_value - s.invest_cost
+    assert "目前報酬" in _page_text(app)
