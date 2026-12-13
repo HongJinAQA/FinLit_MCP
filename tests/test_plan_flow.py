@@ -67,7 +67,7 @@ def test_cannot_skip_steps() -> None:
 
 
 def test_step_two_needs_worries_not_ranking() -> None:
-    """完整度 7 項：練習角色已有數字與目標，還缺擔心的事（排序可以不排，D-125）；自己的數字從空白開始。"""
+    """完整度 7 項：練習角色已有數字與目標，還缺擔心的事（排序可以不排，D-134）；自己的數字從空白開始。"""
     pid = service.create_profile("persona", "plan_xiaochen").profile_id
     flow.complete_scope(pid, True)
     result = service.validate(service.require_profile(pid)).data
@@ -144,7 +144,7 @@ def test_scenarios_need_two_distinct_and_sum_to_surplus() -> None:
 
 
 def test_default_allocation_follows_ranking() -> None:
-    """滑桿起點依使用者的排序（只有預備金、目標儲蓄、投資，D-127）；沒有排序時平均分配（D-125）。"""
+    """滑桿起點依使用者的排序（只有預備金、目標儲蓄、投資，D-136）；沒有排序時平均分配（D-134）。"""
     pid = service.create_profile("persona", "plan_xiaochen").profile_id
     _through_step(pid, 2)
     assert flow.default_allocation(service.require_profile(pid)) == Allocation(emergency=4000, goal=2400,

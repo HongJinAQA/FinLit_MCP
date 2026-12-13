@@ -748,31 +748,31 @@ AI 的方案的流程：第 4 步按「存好我的方案」→ `flow.save_scena
 7. `system2/answer.py`：有 outcome 時一律用 `outcome.text`，讓額度用完的降級回覆送得到使用者。
 8. 測試：`tests/test_calc_intent.py`、`tests/test_fallback.py`（新）；`tests/test_audit.py`（A1 查不到、空檢索、A2 參數、A4 歸屬）、`tests/test_citations.py`、`tests/test_coordinator.py`（先算答案卷、Agent 自己呼叫工具、重寫相同就停、重寫時開放工具、降級列出工具結果、額度用完）、`tests/test_system2_answer.py`。
 
-## 修正：第四輪試玩回饋（D-125 至 D-133，分支 fix-plan-playtest）
+## 修正：第四輪試玩回饋（D-134 至 D-142，分支 fix-plan-playtest）
 
 讀程式的順序：
 
 1. `shared/plan/flow.py`
-   - `HIDDEN_STEPS`、`VISIBLE_STEPS`、`display_no`、`visible_step`：第 5 步「我的規劃書」不再顯示，畫面上的步驟重新編號為 1–5；內部編號不變（`LIFE_STEP` 仍為 6）（D-128）。
+   - `HIDDEN_STEPS`、`VISIBLE_STEPS`、`display_no`、`visible_step`：第 5 步「我的規劃書」不再顯示，畫面上的步驟重新編號為 1–5；內部編號不變（`LIFE_STEP` 仍為 6）（D-137）。
    - `choose_scenario` 最後呼叫 `_skip_plan_document`：一併完成第 5 步、停在第 4 步。`finish_plan` 給舊進度補完第 5 步。
-   - `unmet_needs`：只剩「預備金低於目標」（D-127）。
+   - `unmet_needs`：只剩「預備金低於目標」（D-136）。
 2. `shared/plan/calc.py`
-   - `applicable_slots`：固定回傳預備金、目標儲蓄、投資（D-127）。
-   - `allocation_for_ranking`：排到的適用用途在前、沒排到的接在後面；一個都沒排到時平均分配（D-125）。
+   - `applicable_slots`：固定回傳預備金、目標儲蓄、投資（D-136）。
+   - `allocation_for_ranking`：排到的適用用途在前、沒排到的接在後面；一個都沒排到時平均分配（D-134）。
    - `validate_profile`：完整度不再算排序。
 3. `shared/plan/models.py` 的 `_check_ranking`、`shared/plan/intake.py` 的排序驗證：只檢查不重複，可以只排一部分。
 4. `system2/prompts/plan_alt_v2.md`（新，config 的 `alt_prompt_file` 指向它）：方案設計員只用三個用途。
-5. `shared/life/days.py`：`DayState.dca_set`、`dca_code`，`dca_code(state, ctx)` 決定目前的定期定額標的；`DayAction` 的 `set_dca` 與 `set_dca()`。`shared/life/daily_service.py` 的 `set_dca`（第 0 天直接改狀態，之後記成調整）、`current_dca`；`shared/life/service.py` 的 `_dca_of` 讓客戶資料表的 `dca_alias` 跟著改（D-130）。
+5. `shared/life/days.py`：`DayState.dca_set`、`dca_code`，`dca_code(state, ctx)` 決定目前的定期定額標的；`DayAction` 的 `set_dca` 與 `set_dca()`。`shared/life/daily_service.py` 的 `set_dca`（第 0 天直接改狀態，之後記成調整）、`current_dca`；`shared/life/service.py` 的 `_dca_of` 讓客戶資料表的 `dca_alias` 跟著改（D-139）。
 6. `ui/widgets.py`
-   - `run_with_progress`、`progress_value`、`progress_stage`：在背景執行緒呼叫 AI，畫面上依經過時間更新進度條與文字（D-132）。傳進去的函式不能讀 `st.session_state`。
-   - `scroll_to_top`：一小段 JavaScript（D-133）。
-   - `info_cards`、`info_card_html`：報告的卡片（D-126）。
+   - `run_with_progress`、`progress_value`、`progress_stage`：在背景執行緒呼叫 AI，畫面上依經過時間更新進度條與文字（D-141）。傳進去的函式不能讀 `st.session_state`。
+   - `scroll_to_top`：一小段 JavaScript（D-142）。
+   - `info_cards`、`info_card_html`：報告的卡片（D-135）。
 7. `ui/plan_page.py`
    - `back_button`、`back_to_step`、`step_label`：每頁的返回按鈕與重新編號的側欄；`_reset_nav` 同時標記捲回頂端，`render` 一開始送出捲動。
-   - `ranking_section`、`ranking_options`、`_save_ranking`：表單外的排序選單，選過的不再出現，改了就存檔（D-125）。`step2` 算表單 key 時排除草稿裡的排序，存排序時表格還沒送出的修改不會被清掉。
-   - `step3`、`report_cards`：卡片式報告，只留「下一步」（D-126）。
-   - `step4`：`slot_cards`（三個用途的說明）、`_user_editor`（預備金目標與每月金額同一框，`emergency_status`、`_emergency_line` 即時說明第幾個月達到，D-129）、`shown_slots`、`tradeoff_card`（選定後的唯讀取捨，D-128）。原本的 `step5`、`grade_reason`、`_goal_text` 刪除。
+   - `ranking_section`、`ranking_options`、`_save_ranking`：表單外的排序選單，選過的不再出現，改了就存檔（D-134）。`step2` 算表單 key 時排除草稿裡的排序，存排序時表格還沒送出的修改不會被清掉。
+   - `step3`、`report_cards`：卡片式報告，只留「下一步」（D-135）。
+   - `step4`：`slot_cards`（三個用途的說明）、`_user_editor`（預備金目標與每月金額同一框，`emergency_status`、`_emergency_line` 即時說明第幾個月達到，D-138）、`shown_slots`、`tradeoff_card`（選定後的唯讀取捨，D-137）。原本的 `step5`、`grade_reason`、`_goal_text` 刪除。
 8. `ui/life_page.py`：開始頁不再選定期定額；`_dca_card`（頂端提示）與 `_dca_picker`（「定期定額」分頁）；「每月分配」分頁只列三個用途；年終的下載按鈕刪除；`_ai_review` 改用進度條。
-9. `exercises/plan/plan_xiaoya.yaml`、`exercises/life/people.yaml` 的 `plan_xiaoya`：新角色小雅（D-131）。
+9. `exercises/plan/plan_xiaoya.yaml`、`exercises/life/people.yaml` 的 `plan_xiaoya`：新角色小雅（D-140）。
 10. `app.py`：知識問答與投資練習教練的等待改用進度條。
 11. 測試：`tests/test_plan_playtest.py`（新）；其餘測試配合排序可不排完、第 5 步隱藏與錯誤訊息調整。

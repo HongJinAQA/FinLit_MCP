@@ -30,7 +30,7 @@ STEP_TITLES: dict[int, str] = {
 }
 LIFE_STEP = 6
 LAST_STEP = 6
-# 第 5 步「我的規劃書」不再顯示（試玩回饋，決策 D-128）：選定方案時一併完成，內部編號不變，
+# 第 5 步「我的規劃書」不再顯示（試玩回饋，決策 D-137）：選定方案時一併完成，內部編號不變，
 # 畫面上的步驟依序重新編號為 1–5（模擬財務人生顯示為第 5 步）。
 HIDDEN_STEPS = frozenset({5})
 VISIBLE_STEPS = tuple(n for n in STEP_TITLES if n not in HIDDEN_STEPS)
@@ -496,7 +496,7 @@ def alt_input(profile_id: str) -> dict:
 def unmet_needs(profile: PlanProfile, target: float) -> list[str]:
     """還沒顧到的需要（對應的分配用途）：預備金低於目標 → emergency。
 
-    額外還債已從第 4 步拿掉（決策 D-127），高利負債不再對應分配用途。
+    額外還債已從第 4 步拿掉（決策 D-136），高利負債不再對應分配用途。
     """
     s = service.summary(profile).data
     needs = []
@@ -646,7 +646,7 @@ def choose_scenario(profile_id: str, scenario_id: int) -> StepState:
 
 
 def _skip_plan_document(state: StepState) -> None:
-    """第 5 步「我的規劃書」不再顯示（決策 D-128）：選定方案後一併標為完成，停在第 4 步看取捨卡片。"""
+    """第 5 步「我的規劃書」不再顯示（決策 D-137）：選定方案後一併標為完成，停在第 4 步看取捨卡片。"""
     _complete(state, 5)
     state.step = 4
     state.research = {**state.research, "reason": {**state.research.get("reason", {}), "skipped": True}}

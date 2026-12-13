@@ -162,7 +162,7 @@ def start_page(pid: str, profile: PlanProfile) -> None:
         except life.LifeError as exc:
             st.error(str(exc))
         else:
-            st.session_state["life_running"] = True     # 定期定額的選擇框在每日頁頂端（決策 D-130）
+            st.session_state["life_running"] = True     # 定期定額的選擇框在每日頁頂端（決策 D-139）
             st.rerun()
 
 
@@ -500,7 +500,7 @@ def _market(pid: str, view: daily.TodayView) -> None:
                "還沒扣賣出時的手續費與證交稅。")
 
 
-# ---------------------------------------------------------------- 定期定額（決策 D-130）
+# ---------------------------------------------------------------- 定期定額（決策 D-139）
 
 
 def _dca_picker(pid: str, view: daily.TodayView, key: str) -> None:
@@ -521,7 +521,7 @@ def _dca_picker(pid: str, view: daily.TodayView, key: str) -> None:
 
 
 def _dca_card(pid: str, view: daily.TodayView) -> None:
-    """計畫裡有投資金額、還沒選定期定額的標的時，在頂端提示並讓使用者選（從開始頁移到模擬中，決策 D-130）。"""
+    """計畫裡有投資金額、還沒選定期定額的標的時，在頂端提示並讓使用者選（從開始頁移到模擬中，決策 D-139）。"""
     state = view.state
     if state.allocation.invest + state.dca_extra <= 0 or daily.current_dca(pid) is not None or view.finished:
         return
@@ -574,7 +574,7 @@ def _adjust(pid: str, view: daily.TodayView) -> None:
         st.caption("下一個發薪日起生效。和計畫 v1 差太多時，那個月會記為「偏離計畫」。"
                    "想多還負債，用「額外還款」分頁。")
         current = view.state.allocation
-        # 第 4 步只有預備金、目標儲蓄、投資（決策 D-127）；舊計畫裡還有金額的用途照樣列出
+        # 第 4 步只有預備金、目標儲蓄、投資（決策 D-136）；舊計畫裡還有金額的用途照樣列出
         keys = [k for k in ALLOCATION_LABELS if k in ("emergency", "goal", "invest") or getattr(current, k)]
         values = current.model_dump()
         cols = st.columns(len(keys))

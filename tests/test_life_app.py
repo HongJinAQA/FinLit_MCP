@@ -133,7 +133,7 @@ def test_persona_plays_year_on_screen() -> None:
 
 def test_start_page_shows_person_budget_and_dca() -> None:
     """開始頁：角色細節、生活支出怎麼變成每天的花費、計畫 v1、預備金目標；定期定額不在開始頁，
-    開始後在每日頁頂端選（決策 D-130）；開始後是第 0 天。"""
+    開始後在每日頁頂端選（決策 D-139）；開始後是第 0 天。"""
     pid = ready_for_life()
     flow.go_to(pid, LIFE_STEP)
     app = _app(pid)

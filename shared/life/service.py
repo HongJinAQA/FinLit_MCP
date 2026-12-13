@@ -103,7 +103,7 @@ def start(profile_id: str, dca_code: str | None = None) -> LifePlan:
         return LifePlan(**existing["plan"])
     _, state = flow.load_state(profile_id)
     if flow.LIFE_STEP - 1 not in state.completed:
-        # 第 5 步的規劃書不再顯示，選定方案時一併完成（決策 D-128）
+        # 第 5 步的規劃書不再顯示，選定方案時一併完成（決策 D-137）
         raise LifeError("請先在第 4 步「方案試算與比較」選定一個方案")
     allocation = flow.chosen_allocation(profile_id)
     if allocation is None:
@@ -128,7 +128,7 @@ def target_of(plan: LifePlan) -> float:
 
 
 def _dca_of(profile_id: str, plan: LifePlan | None) -> str | None:
-    """目前的定期定額標的：每日人生在模擬中可以更改（決策 D-130），其餘用計畫鎖定的標的。"""
+    """目前的定期定額標的：每日人生在模擬中可以更改（決策 D-139），其餘用計畫鎖定的標的。"""
     if plan is None:
         return None
     from shared.life import daily_service   # 延遲匯入：daily_service 匯入了本模組

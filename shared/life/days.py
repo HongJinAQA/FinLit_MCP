@@ -153,7 +153,7 @@ class DayAction(BaseModel):
     keep_meals: bool = False
     pay_from: PayFrom = "cash"
     order_amount: int | None = None   # 「依金額」下單時輸入的金額（只供顯示；成交與重跑都用 order.shares，D-102）
-    dca_code: str | None = None       # set_dca：之後的定期定額標的；None 代表不設定（決策 D-130）
+    dca_code: str | None = None       # set_dca：之後的定期定額標的；None 代表不設定（決策 D-139）
 
 
 class DayInput(BaseModel):
@@ -253,7 +253,7 @@ class DayState(BaseModel):
     pay_from: PayFrom = "cash"        # 付款帳戶（Y5，第 16.5 節）：cash 現金（含預備金）或 goal 目標儲蓄
     followups: list[Followup] = []    # 排定的連鎖事件（D-96）
     recurring: dict[str, int] = {}    # 事件 id → 該事件加上的每月持續性支出（取消時用，D-96）
-    dca_set: bool = False             # 模擬中改過定期定額標的（決策 D-130）；False 時沿用計畫的 dca_code
+    dca_set: bool = False             # 模擬中改過定期定額標的（決策 D-139）；False 時沿用計畫的 dca_code
     dca_code: str | None = None       # dca_set 為 True 時的定期定額標的（None 代表不設定）
 
 
