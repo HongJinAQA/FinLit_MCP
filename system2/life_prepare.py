@@ -4,17 +4,18 @@
 
 from shared.life import daily_service as daily
 from shared.life import service as life
-from shared.plan.flow import LIFE_STEP
+from shared.plan.flow import LIFE_STEP, display_no
 from system2.mcp_client import ToolCaller
 from system2.plan_prepare import TRIGGER_NOTES, PlanContext, run_specs
 
 BASE_TOOLS = ["validate_plan_profile", "search_docs", "get_plan_summary", "plan_cashflow", "plan_emergency_fund",
               "plan_debt_payoff", "get_fact_sheet", "get_life_month", "get_life_day", "get_behaviors"]
-MONTH_NOTE = (f"使用者在第 {LIFE_STEP} 步「模擬財務人生」的" + "第 {n} 個月。依本月卡片、行情與他的計畫，說明各選項對現金、"
+SHOWN_STEP = display_no(LIFE_STEP)   # 畫面上的步驟編號（第 5 步的規劃書不再顯示，決策 D-128）
+MONTH_NOTE = (f"使用者在第 {SHOWN_STEP} 步「模擬財務人生」的" + "第 {n} 個月。依本月卡片、行情與他的計畫，說明各選項對現金、"
               "預備金與負債的影響，讓他自己決定。")
-DAY_NOTE = (f"使用者在第 {LIFE_STEP} 步「模擬財務人生」的" + "第 {d} 天（{date}）。依 get_life_day 今天發生的事、"
+DAY_NOTE = (f"使用者在第 {SHOWN_STEP} 步「模擬財務人生」的" + "第 {d} 天（{date}）。依 get_life_day 今天發生的事、"
             "待選擇的事件與他的計畫，說明各選項對現金、預備金與負債的影響，讓他自己決定。")
-NOT_STARTED_NOTE = (f"使用者在第 {LIFE_STEP} 步「模擬財務人生」，還沒開始模擬：說明接下來 365 天會怎麼進行"
+NOT_STARTED_NOTE = (f"使用者在第 {SHOWN_STEP} 步「模擬財務人生」，還沒開始模擬：說明接下來 365 天會怎麼進行"
                     "（每天自動前進、遇到選擇會暫停、可以隨時暫停調整），並請他確認計畫 v1。")
 YEAR_END_NOTE = "使用者已過完這一年，正在看年終資產盤點。依 get_life_review 的燈號與行為紀錄帶他複盤，不要更改評等。"
 COUNTERFACTUAL_NOTE = ("觸發方式：counterfactual。使用者在年終回顧按了「如果當初…」：第 {d} 天的「{title}」原本選「{original}」，"

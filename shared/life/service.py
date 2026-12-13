@@ -103,7 +103,8 @@ def start(profile_id: str, dca_code: str | None = None) -> LifePlan:
         return LifePlan(**existing["plan"])
     _, state = flow.load_state(profile_id)
     if flow.LIFE_STEP - 1 not in state.completed:
-        raise LifeError(f"請先完成第 {flow.LIFE_STEP - 1} 步「{flow.STEP_TITLES[flow.LIFE_STEP - 1]}」")
+        # 第 5 步的規劃書不再顯示，選定方案時一併完成（決策 D-128）
+        raise LifeError("請先在第 4 步「方案試算與比較」選定一個方案")
     allocation = flow.chosen_allocation(profile_id)
     if allocation is None:
         raise LifeError("請先在第 4 步選定一個方案")
@@ -124,6 +125,20 @@ def target_of(plan: LifePlan) -> float:
     if plan.emergency_target_months is not None:
         return plan.emergency_target_months
     return plan_service.rules().emergency_months_min
+
+
+def _dca_of(profile_id: str, plan: LifePlan | None) -> str | None:
+    """目前的定期定額標的：每日人生在模擬中可以更改（決策 D-130），其餘用計畫鎖定的標的。"""
+    if plan is None:
+        return None
+    from shared.life import daily_service   # 延遲匯入：daily_service 匯入了本模組
+
+    if daily_service.is_daily(profile_id):
+        try:
+            return daily_service.current_dca(profile_id)
+        except LifeError:
+            return plan.dca_code
+    return plan.dca_code
 
 
 def profile_of(profile_id: str) -> PlanProfile:
@@ -298,7 +313,7 @@ def fact_sheet(profile_id: str, raw: bool) -> dict:
         "debt_service_ratio": _ratio(min_payments, ctx.income),
         "plan_allocation_share": None if plan is None else {
             k: _ratio(v, total_alloc) for k, v in plan.allocation.model_dump().items() if v},
-        "dca_alias": None if plan is None or plan.dca_code is None else ctx.market.alias(plan.dca_code),
+        "dca_alias": None if (dca := _dca_of(profile_id, plan)) is None else ctx.market.alias(dca),
         "deviated_last_month": bool(last and last.deviated),
         "behaviors": [{"id": b.id, "month": b.month} for log in logs for b in log.behaviors],
     }

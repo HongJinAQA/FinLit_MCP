@@ -111,7 +111,7 @@ def test_daily_data_mismatch_is_rejected(mk: LifeMarket) -> None:
 def test_split_budget_keeps_monthly_total(env: daily_env.DailyEnv) -> None:
     """預算拆分後合計不變；家用 60% 算餐飲；沒有日用品時從其他移出。"""
     people = daily_env.load_people("exercises/life/people.yaml")
-    for pid in ("plan_xiaochen", "plan_amei", "plan_zhiming"):
+    for pid in ("plan_xiaochen", "plan_amei", "plan_xiaoya", "plan_zhiming"):
         profile = load_persona(pid).to_profile("t")
         b = daily_env.split_budget(profile, env, people[pid])
         assert b.food + b.goods + b.fixed + b.other == sum(e.monthly for e in profile.expenses), pid

@@ -144,7 +144,7 @@ class DayAction(BaseModel):
     """暫停時的調整（第 8.5 節）。"""
 
     kind: Literal["trade", "save", "withdraw", "repay", "set_allocation", "set_meals", "cancel_orders",
-                  "set_pay_from"]
+                  "set_pay_from", "set_dca"]
     order: OrderInput | None = None
     amount: int = Field(default=0, ge=0)
     debt_name: str | None = None
@@ -153,6 +153,7 @@ class DayAction(BaseModel):
     keep_meals: bool = False
     pay_from: PayFrom = "cash"
     order_amount: int | None = None   # 「依金額」下單時輸入的金額（只供顯示；成交與重跑都用 order.shares，D-102）
+    dca_code: str | None = None       # set_dca：之後的定期定額標的；None 代表不設定（決策 D-130）
 
 
 class DayInput(BaseModel):
@@ -252,6 +253,13 @@ class DayState(BaseModel):
     pay_from: PayFrom = "cash"        # 付款帳戶（Y5，第 16.5 節）：cash 現金（含預備金）或 goal 目標儲蓄
     followups: list[Followup] = []    # 排定的連鎖事件（D-96）
     recurring: dict[str, int] = {}    # 事件 id → 該事件加上的每月持續性支出（取消時用，D-96）
+    dca_set: bool = False             # 模擬中改過定期定額標的（決策 D-130）；False 時沿用計畫的 dca_code
+    dca_code: str | None = None       # dca_set 為 True 時的定期定額標的（None 代表不設定）
+
+
+def dca_code(state: DayState, ctx: "DayContext") -> str | None:
+    """目前的定期定額標的：模擬中設定過就用設定的，否則用開始時計畫的（舊紀錄）。"""
+    return state.dca_code if state.dca_set else ctx.plan.dca_code
 
 
 class DayResult(BaseModel):
@@ -494,20 +502,21 @@ def _payday(state: DayState, log: DayLog, ctx: DayContext) -> None:
         log.lines.append(DayLine(text=f"轉入目標儲蓄 {_money(alloc.goal)}", amount=-alloc.goal, kind="action"))
     if alloc.emergency:
         log.lines.append(DayLine(text=f"預備金 {_money(alloc.emergency)}留在帳戶裡", kind="info"))
-    if ctx.plan.dca_code and alloc.invest + state.dca_extra > 0:
+    if dca_code(state, ctx) and alloc.invest + state.dca_extra > 0:
         state.dca_pending = True
 
 
 def _dca(state: DayState, log: DayLog, ctx: DayContext) -> None:
     """定期定額：發薪日或之後第一個交易日，以收盤價買進（預算含當月動用存款的投資）。"""
-    if not (state.dca_pending and log.trading and ctx.plan.dca_code):
+    code = dca_code(state, ctx)
+    if not (state.dca_pending and log.trading and code):
         return
     budget = min(state.allocation.invest + state.dca_extra, max(state.life.cash, 0))
     state.dca_pending = False
     state.dca_extra = 0
-    shares = shares_for_budget(ctx.plan.dca_code, budget, log.day, ctx)
+    shares = shares_for_budget(code, budget, log.day, ctx)
     if shares > 0:
-        _trade(state, log, OrderInput(code=ctx.plan.dca_code, side="buy", shares=shares), ctx, "dca")
+        _trade(state, log, OrderInput(code=code, side="buy", shares=shares), ctx, "dca")
 
 
 def _debt_day(state: DayState, log: DayLog, ctx: DayContext) -> None:
@@ -1078,6 +1087,10 @@ def apply_action(state: DayState, log: DayLog, action: DayAction, ctx: DayContex
             raise DayError("請輸入新的分配")
         state.allocation = action.allocation
         record = ActionRecord(kind="set_allocation", text="修改之後每月的分配（下一個發薪日起生效）")
+    elif action.kind == "set_dca":
+        set_dca(state, action.dca_code, ctx)
+        shown = ctx.market.alias(action.dca_code) if action.dca_code else "不設定（投資金額留在現金）"
+        record = ActionRecord(kind="set_dca", text=f"定期定額改為：{shown}（下一個發薪日起生效）")
     else:
         record = _set_meals(state, log, action, ctx)
     log.actions.append(record)
@@ -1086,6 +1099,19 @@ def apply_action(state: DayState, log: DayLog, action: DayAction, ctx: DayContex
     _settle_negative(state, log, ctx)
     log.headline = headline(log, ctx)
     return state, log
+
+
+def set_dca(state: DayState, code: str | None, ctx: DayContext) -> None:
+    """設定之後的定期定額標的（code 為 None 代表不設定）；標的不存在時丟出 DayError。
+
+    已經排定、還沒成交的這一期（dca_pending）改用新的標的；不設定時這一期的投資金額留在現金。
+    """
+    if code is not None and code not in ctx.market.codes():
+        raise DayError("定期定額的標的不存在")
+    state.dca_set = True
+    state.dca_code = code
+    if code is None:
+        state.dca_pending = False
 
 
 def _set_meals(state: DayState, log: DayLog, action: DayAction, ctx: DayContext) -> ActionRecord:
