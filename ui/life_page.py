@@ -261,7 +261,9 @@ def _controls(pid: str, view: daily.TodayView) -> None:
     """自動前進／暫停、速度、下一天、快轉到下一個事件。"""
     running = st.session_state.get("life_running", True)
     blocked = view.state.pending is not None or view.state.day >= view.days
-    c1, c2, c6, c3, c4, c5 = st.columns([1.2, 1.2, 1.1, 1.1, 0.9, 1.4])
+    # 分兩排、每排三個，按鈕文字才不會被截斷：上排是時間（暫停／下一天／快轉），下排是下單、總結與速度
+    c1, c4, c5 = st.columns([1, 1, 1.2])
+    c2, c6, c3 = st.columns([1, 1, 1.2])
     if running:
         if c1.button("⏸ 暫停並調整", key="life_pause", width="stretch"):
             st.session_state["life_running"] = False
