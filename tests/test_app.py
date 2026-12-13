@@ -44,7 +44,7 @@ def _ask(monkeypatch: pytest.MonkeyPatch, result: AnswerResult) -> AppTest:
 
     monkeypatch.setattr(answer_module, "answer", fake_answer)
     # 第一次執行要載入 chromadb 等套件，預設 3 秒逾時在冷啟動時可能不夠
-    app = AppTest.from_file(APP, default_timeout=APP_TIMEOUT_S).run()
+    app = _qa_app()
     app.chat_input[0].set_value("問題").run()
     return app
 
@@ -111,6 +111,13 @@ def practice_db(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[Non
     load_config.cache_clear()
 
 
+def _qa_app() -> AppTest:
+    """開啟 app 並切到知識問答（預設模式是理財規劃練習，docs/spec/architecture_profile.md 第 6 節）。"""
+    app = AppTest.from_file(APP, default_timeout=APP_TIMEOUT_S)
+    app.session_state["mode"] = "知識問答"
+    return app.run()
+
+
 def _practice(exercise_id: str) -> AppTest:
     """開啟投資練習頁並選好練習。"""
     app = AppTest.from_file(APP, default_timeout=APP_TIMEOUT_S).run()
@@ -143,12 +150,12 @@ def _assert_panel_matches_engine(app: AppTest, account_id: int) -> None:
     assert list(table["市值"]) == [f"{h.value:,}" for h in snapshot.holdings] + [f"{snapshot.cash:,}"]
 
 
-def test_mode_switch_keeps_qa_default(practice_db: None) -> None:
-    """預設為知識問答（有聊天框）；切到投資練習後顯示固定提示，沒有知識問答的聊天框。
+def test_mode_switch_from_qa(practice_db: None) -> None:
+    """知識問答有聊天框；切到投資練習後顯示固定提示，沒有知識問答的聊天框（預設模式見 test_profile_link）。
 
     使用暫存資料庫，避免本機資料庫已有練習帳戶時出現教練聊天框。
     """
-    app = AppTest.from_file(APP, default_timeout=APP_TIMEOUT_S).run()
+    app = _qa_app()
     assert len(app.chat_input) == 1
     app.sidebar.radio(key="mode").set_value("投資練習").run()
     assert app.warning[0].value == "模擬練習，使用虛擬資金與歷史資料，不構成投資建議。"
@@ -292,7 +299,7 @@ def ui_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[dict]]:
     calls: list[dict] = []
 
     def fake_answer(user_id, message, history, session_id, test_case_id=None, run_no=None,
-                    system=None) -> AnswerResult:
+                    system=None, plan_pid=None) -> AnswerResult:
         """假的 entry.answer：S2 回傳一筆引用。"""
         calls.append({"fn": "answer", "system": system})
         result = _result([], "", None)
@@ -307,7 +314,7 @@ def ui_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[dict]]:
 
 def test_qa_s2_lists_citations_after_switch(ui_env: list[dict]) -> None:
     """開發用切換到 S2 後，知識問答以 system="S2" 呼叫 entry.answer，回答下方列出引用的標題、版本日期與網址。"""
-    app = AppTest.from_file(APP, default_timeout=APP_TIMEOUT_S).run()
+    app = _qa_app()
     assert app.radio(key="system_choice").value == "S1"
     app.radio(key="system_choice").set_value("S2").run()
     app.chat_input[0].set_value("ETF 證交稅？").run()
@@ -320,7 +327,7 @@ def test_qa_s2_lists_citations_after_switch(ui_env: list[dict]) -> None:
 
 def test_qa_s1_has_no_citation_block(ui_env: list[dict]) -> None:
     """S1 的回答沒有引用，不顯示引用區塊。"""
-    app = AppTest.from_file(APP, default_timeout=APP_TIMEOUT_S).run()
+    app = _qa_app()
     app.chat_input[0].set_value("問題").run()
 
     assert ui_env == [{"fn": "answer", "system": "S1"}]
@@ -332,7 +339,7 @@ def test_dev_switch_hidden_when_flag_off(ui_env: list[dict]) -> None:
     cfg = load_config()
     cfg.ui.dev_switch = False
     cfg.system = "S2"
-    app = AppTest.from_file(APP, default_timeout=APP_TIMEOUT_S).run()
+    app = _qa_app()
 
     assert not [r for r in app.radio if r.key == "system_choice"]
     assert "開發用" not in [e.label for e in app.sidebar.expander]

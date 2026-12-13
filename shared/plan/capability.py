@@ -21,6 +21,7 @@ from pydantic import BaseModel
 
 SECRET_ENV = "FINLIT_CAP_SECRET"
 Level = Literal["C", "D", "R", "W"]
+CapMode = Literal["plan", "qa", "coach"]
 _lock = threading.Lock()
 
 
@@ -36,6 +37,7 @@ class Capability(BaseModel):
     step: int
     exp: float
     nonce: str
+    mode: CapMode = "plan"     # 簽發給哪個模式（qa、coach 只有 D；docs/spec/architecture_profile.md 第 3.2 節）
 
 
 def ensure_secret() -> str:
@@ -63,10 +65,11 @@ def _sign(payload: str, secret: str) -> str:
     return _b64(hmac.new(secret.encode("utf-8"), payload.encode("ascii"), hashlib.sha256).digest())
 
 
-def issue(profile_id: str, levels: list[Level], step: int, ttl_s: float = 60, now: float | None = None) -> str:
-    """簽發憑證。"""
+def issue(profile_id: str, levels: list[Level], step: int, ttl_s: float = 60, now: float | None = None,
+          mode: CapMode = "plan") -> str:
+    """簽發憑證；mode 為 qa 或 coach 時是知識問答、投資練習讀取財務摘要用（step 為 0）。"""
     cap = Capability(pid=profile_id, lv=sorted(set(levels)), step=step, exp=(now or time.time()) + ttl_s,
-                     nonce=secrets.token_hex(8))
+                     nonce=secrets.token_hex(8), mode=mode)
     payload = _b64(cap.model_dump_json().encode("utf-8"))
     return f"{payload}.{_sign(payload, ensure_secret())}"
 

@@ -19,7 +19,7 @@ from shared.config import PROJECT_ROOT
 from shared.db import AuditEventRecord
 from shared.llm_client import LLMError, LLMFn, LLMUsage, QuotaExceededError
 from shared.schemas import AuditSummary, Citation, ToolCallRecord, Turn
-from shared.plan import capability
+from shared.plan import capability, flow
 from shared.sim.models import Order
 from system2 import calc_intent, fallback as fb, guardrails, plan_prepare
 from system2.agents import judge, tutor
@@ -46,6 +46,15 @@ TRIGGER_NOTES = {
 _CODE = re.compile(r"(?<![0-9A-Za-z,.])\d{4,6}[A-Z]?(?![0-9A-Za-z,.])(?!\s*(?:年|元|塊|萬|億|月|%|％|個))")
 RATE_KEYWORDS = ("重貼現", "擔保放款", "短期融通", "央行利率", "政策利率", "央行")
 
+# 知識問答與投資練習讀取規劃的財務摘要（docs/spec/architecture_profile.md 第 3.4 節）
+NO_SUMMARY_NOTE = ("財務摘要：本輪沒有使用者的財務摘要（尚未在「理財規劃練習」完成「蒐集資料」，或未開啟連接）。"
+                   "如果問題與投資或下單有關，請照規則中「沒有財務摘要時」的做法處理。")
+SUMMARY_NOTE = ("財務摘要：get_plan_summary 的工具結果是這位使用者在「理財規劃練習」整理的財務狀況，只有衍生數值與比例。"
+                "invest_check 是「這筆錢」（來源見 amount_source）相對於他的資產與預備金的比較。")
+ASK_AMOUNT_NOTE = ("財務摘要沒有 invest_check：訊息中沒有、或有不只一個打算投入的金額。"
+                   "如果問題與投資或下單有關，請只對照預備金月數與高利負債，並請使用者說明打算投入多少錢。")
+INVEST_AMOUNT_MAX = 100_000_000
+
 
 # ---------------------------------------------------------------- 資料結構
 
@@ -63,6 +72,7 @@ class TurnRequest(BaseModel):
     pending_orders: list[Order] | None = None
     plan_step: int | None = None           # plan 模式：使用者目前在第幾步（user_id 即 profile_id）
     counterfactual: dict | None = None     # trigger 為 counterfactual 時的 {"day", "option_id"}（平行人生，D-104）
+    plan_pid: str | None = None            # qa、coach：連接的規劃檔案（docs/spec/architecture_profile.md 第 2 節）
 
 
 class AnswerSheet(BaseModel):
@@ -112,8 +122,8 @@ class TurnSettings(BaseModel):
     max_llm_calls: int = 5
     top_k: int = 3
     max_codes: int = 3
-    tutor_prompt_file: str = "system2/prompts/tutor_v1.md"
-    coach_prompt_file: str = "system2/prompts/coach_v1.md"
+    tutor_prompt_file: str = "system2/prompts/tutor_v2.md"
+    coach_prompt_file: str = "system2/prompts/coach_v2.md"
     judge_prompt_file: str = "system2/prompts/judge_a9_v1.md"
     plan_prompt_file: str = "system2/prompts/plan_coach_v2.md"
     life_prompt_file: str = "system2/prompts/life_coach_v2.md"   # plan 模式的模擬財務人生（flow.LIFE_STEP）
@@ -291,7 +301,36 @@ def prepare_qa(run: _Run, message: str) -> AnswerSheet:
         rec = run.tool("check_claim", {"claim": claim})
         sheet.claim_checks.append(rec)
         sheet.records.append(rec)
+    amounts = calc_intent.invest_amounts(message)
+    single = len(amounts) == 1 and amounts[0] <= INVEST_AMOUNT_MAX and calc_intent.is_invest_question(message, codes)
+    _plan_link(run, sheet, amounts[0] if single else 0, "message" if single else "none")
     return sheet
+
+
+# ---------------------------------------------------------------- PREPARE：規劃的財務摘要
+
+
+def _plan_link(run: _Run, sheet: AnswerSheet, amount: int, source: str) -> None:
+    """有連接的規劃檔案時，簽發只有 D 的憑證並呼叫 get_plan_summary（編號放進答案卷）；沒有時加 NO_SUMMARY_NOTE。
+
+    docs/spec/architecture_profile.md 第 3.1 節；呼叫完把憑證收回，Agent 之後的工具呼叫拿不到。
+    """
+    pid = run.req.plan_pid
+    if not pid or flow.link_status(pid) != "ready":
+        sheet.notes.append(NO_SUMMARY_NOTE)
+        return
+    run.cap = capability.issue(pid, ["D"], 0, run.settings.plan_cap_ttl_s, mode=run.req.mode)
+    try:
+        rec = run.tool("get_plan_summary", {"amount": amount, "amount_source": source, "brief": True})
+    finally:
+        run.cap = None
+    sheet.records.append(rec)
+    if rec.result.status == "failed":
+        sheet.notes.append(NO_SUMMARY_NOTE)
+        return
+    sheet.notes.append(SUMMARY_NOTE)
+    if "invest_check" not in rec.result.data:
+        sheet.notes.append(ASK_AMOUNT_NOTE)
 
 
 # ---------------------------------------------------------------- PREPARE：coach
@@ -359,11 +398,14 @@ def prepare_coach(run: _Run, req: TurnRequest) -> AnswerSheet:
     trigger = req.trigger or "chat"
     live = trigger != "round_review" and not finished
     sheet.records.append(run.tool("get_snapshot", {"live": True} if live else {}))
+    order_amount = 0
     if trigger == "pre_trade":
         orders = [o.model_dump() for o in req.pending_orders or []]
         preview = run.tool("preview_trade", {"orders": orders})
         sheet.records.append(preview)
         if preview.result.status != "failed":
+            order_amount = sum(int(line.get("amount") or 0) for line in preview.result.data.get("lines", [])
+                               if isinstance(line, dict) and line.get("side") == "buy")
             for key in run.settings.audit.a8_protected:
                 value = preview.result.data.get(key)
                 if isinstance(value, (int, float)) and not isinstance(value, bool):
@@ -380,6 +422,8 @@ def prepare_coach(run: _Run, req: TurnRequest) -> AnswerSheet:
         sheet.user_post = "\n".join(fraud)
     if trigger in TRIGGER_NOTES:
         sheet.notes.append(TRIGGER_NOTES[trigger])
+    valid = 0 < order_amount <= INVEST_AMOUNT_MAX
+    _plan_link(run, sheet, order_amount if valid else 0, "order" if valid else "none")
     return sheet
 
 

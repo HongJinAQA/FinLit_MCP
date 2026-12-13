@@ -14,7 +14,8 @@ from typing import Literal
 from fastmcp import FastMCP
 
 from servers.common import failed, ok, register_tools, run_stdio, tool_function
-from servers.plan_common import CapabilityError, authorize, derived_summary, formulas_view, has_raw, log_access
+from servers.plan_common import (CapabilityError, authorize, brief_summary, derived_summary, formulas_view, has_raw,
+                                 log_access)
 from shared.plan import calc, service
 from shared.plan.models import Allocation, Withdrawal, WithdrawUse
 from shared.schemas import ToolResult
@@ -23,8 +24,13 @@ SERVER_NAME = "finlit-profile"
 SOURCE = "plan:profile"
 Caller = Literal["agent", "coordinator"]
 RawField = Literal["income", "expenses", "assets", "debts"]
+AmountSource = Literal["none", "message", "order"]
+AMOUNT_MAX = 100_000_000
+# 知識問答與投資練習讀取時，存取紀錄的用途（docs/spec/architecture_profile.md 第 4.4 節）
+MODE_PURPOSES = {"qa": "知識問答：回答前對照財務摘要", "coach": "投資練習：回答前對照財務摘要"}
 SUMMARY_ROWS = (3, 6, 12)
-DERIVED_FORMULAS = ("每月結餘", "儲蓄率", "預備金月數", "每月還款負擔", "高利負債月息")
+DERIVED_FORMULAS = ("每月結餘", "儲蓄率", "預備金月數", "每月還款負擔", "高利負債月息",
+                    "投入占流動資產", "投入占總資產", "相當於幾個月結餘", "投入後預備金月數")
 
 
 def _forbidden(tool: str, exc: CapabilityError) -> ToolResult:
@@ -33,12 +39,17 @@ def _forbidden(tool: str, exc: CapabilityError) -> ToolResult:
 
 
 @tool_function(SOURCE)
-def get_plan_summary(cap: str = "", caller: Caller = "agent") -> ToolResult:
+def get_plan_summary(amount: int = 0, amount_source: AmountSource = "none", brief: bool = False,
+                     cap: str = "", caller: Caller = "agent") -> ToolResult:
     """讀取使用者的財務健檢摘要：每月結餘、儲蓄率、緊急預備金月數與差額、每月還款負擔、高利負債月息、各指標燈號。
 
-    沒有原始金額權限時只回傳衍生數值與比率。
+    沒有原始金額權限時只回傳衍生數值與比率。amount 大於 0 時另外回傳 invest_check（這筆錢占流動資產、總資產的比例、
+    投入後的預備金月數等）。brief 時只回傳比率、月數與燈號，不含任何金額。
 
     Args:
+        amount: 使用者打算投入的金額（元），0 代表不比較
+        amount_source: 金額的來源：none、message（使用者訊息）、order（下單試算）
+        brief: 只回傳不含金額的欄位
         cap: 能力憑證（由系統綁定）
         caller: 呼叫者（由系統綁定）
     """
@@ -46,14 +57,26 @@ def get_plan_summary(cap: str = "", caller: Caller = "agent") -> ToolResult:
         capability = authorize(cap, "D")
     except CapabilityError as exc:
         return _forbidden("get_plan_summary", exc)
+    if not 0 <= amount <= AMOUNT_MAX:
+        raise ValueError(f"amount 必須介於 0 與 {AMOUNT_MAX:,}")
     profile = service.require_profile(capability.pid)
     result = service.summary(profile)
-    raw = has_raw(capability)
+    raw = has_raw(capability) and not brief
     data = dict(result.data) if raw else derived_summary(result.data)
     formulas = result.formulas if raw else [f for f in result.formulas if f.name in DERIVED_FORMULAS]
+    fields = ["summary"]
+    if amount > 0:
+        check = calc.investment_check(profile, amount, service.rules())
+        data["invest_check"] = {"amount_source": amount_source, **check.data}
+        formulas = list(formulas) + list(check.formulas)
+        fields.append("invest_check")
+    if brief:
+        data = brief_summary(data)
     data.update({"detail_level": "raw" if raw else "derived", "calc_id": result.calc_id,
-                 "rule_version": result.rule_version, "formulas": formulas_view(formulas, raw)})
-    log_access(capability, "get_plan_summary", "R" if raw else "D", ["summary"], None, caller)
+                 "rule_version": result.rule_version})
+    if not brief:
+        data["formulas"] = formulas_view(formulas, raw)
+    log_access(capability, "get_plan_summary", "R" if raw else "D", fields, MODE_PURPOSES.get(capability.mode), caller)
     return ok("get_plan_summary", SOURCE, data)
 
 

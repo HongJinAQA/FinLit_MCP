@@ -1,10 +1,12 @@
 """FinLit 理財助教的 Streamlit 介面；只負責畫面，所有回答都透過 shared/entry.py（架構書 v3 第 5.12 節）。
 
-側欄切換三種模式：
+側欄切換三種模式（預設為理財規劃練習；docs/spec/architecture_profile.md 第 6 節）：
+- 理財規劃練習：畫面在 ui/plan_page.py（docs/spec/architecture_plan.md），只有 System 2。
 - 知識問答：交給 entry.answer()；System 2 的回答在下方列出系統產生的引用。
 - 投資練習：帳戶、試算、成交與前進回合都交給 shared.sim.engine，畫面上的數字全部來自引擎；
   教練回覆交給 entry.coach_reply()。
-- 理財規劃練習：畫面在 ui/plan_page.py（docs/spec/architecture_plan.md），只有 System 2。
+知識問答與投資練習的側欄「財務資料」綁定網址的 ?pid（規劃檔案），完成「蒐集資料」且勾選時，
+System 2 回答前會讀取不含金額的財務摘要（docs/spec/architecture_profile.md 第 2 節）。
 config 的 ui.dev_switch 為 true 時，側欄「開發用」可切換 S1／S2（預設為 config 的 system）。
 
 啟動方式（專案根目錄）：.venv\\Scripts\\python.exe -m streamlit run app.py
@@ -18,6 +20,7 @@ from pydantic import BaseModel
 
 from shared import db, entry
 from shared.config import ConfigError, load_config
+from shared.plan import flow
 from shared.schemas import Citation, Turn
 from shared.sim import engine
 from shared.sim.exercises import display_month, display_name, list_exercises, validate_exercise
@@ -28,8 +31,20 @@ from ui import plan_page
 
 DEMO_USERS = ["demo-ya", "demo-che"]
 QUOTA_MESSAGE = "今日免費額度已用完，請於台灣時間早上 8 點後再試。"
-MODES = ["知識問答", "投資練習", "理財規劃練習"]
-PLAN_MODE = MODES[2]
+MODES = ["理財規劃練習", "知識問答", "投資練習"]
+PLAN_MODE, QA_MODE, PRACTICE_MODE = MODES
+MODE_CAPTIONS = ["以 CFP 六步驟整理收支、負債與預備金", "理財觀念、成本與市場資料問答", "規劃中的投資模組"]
+PRACTICE_NOTE = "規劃中的投資模組：投入前先在理財規劃練習看過預備金與負債。"
+# 側欄「財務資料」的文字（docs/spec/architecture_profile.md 第 2.2 節）
+LINK_KEY = "link_plan_summary"
+LINKED_PID_KEY = "linked_plan_pid"
+LINK_TEXTS = {
+    "none": "尚未連接理財規劃。到「理財規劃練習」完成「蒐集資料」後，AI 回答投資問題時會先對照你的預備金與負債。",
+    "incomplete": "已有理財規劃檔案，但還沒完成「蒐集資料」，AI 還不能參考你的財務摘要。",
+    "ready": "已連接理財規劃（第 2 步已完成）。",
+}
+LINK_LABEL = "讓 AI 參考我的財務摘要"
+LINK_NOTE = "只讀比率與月數，不含金額"
 SYSTEMS = ["S1", "S2"]
 SYSTEM_TITLES = {"S1": "System 1", "S2": "System 2"}
 
@@ -140,7 +155,8 @@ def qa_page(user_id: str, system: str) -> None:
     render(asked)
 
     with st.spinner("助教思考中…"):
-        result = entry.answer(user_id, question, history, st.session_state.session_id, system=system)
+        result = entry.answer(user_id, question, history, st.session_state.session_id, system=system,
+                              plan_pid=linked_pid())
 
     quota_used_up = result.error is not None and result.error.startswith("QuotaExceededError")
     reply = ChatMessage(
@@ -482,7 +498,7 @@ def _coach(
     history = history_turns(messages)
     with st.spinner("教練思考中…"):
         result = entry.coach_reply(user_id, session_id, account_id, trigger, text, history, pending_orders,
-                                   system=system)
+                                   system=system, plan_pid=linked_pid())
     quota_used_up = result.error is not None and result.error.startswith("QuotaExceededError")
     messages.append(ChatMessage(role="user", content=label))
     messages.append(ChatMessage(role="assistant", content=QUOTA_MESSAGE if quota_used_up else result.text,
@@ -493,6 +509,7 @@ def _coach(
 def practice_page(user_id: str, system: str = "S1") -> None:
     """畫出投資練習頁：選擇練習、事件卡片、帳戶面板、下單表單、下一回合、揭曉與教練區；帳戶依 system 分開。"""
     st.title("FinLit 投資練習")
+    st.caption(PRACTICE_NOTE)
     st.warning(SIM_BANNER)
 
     try:
@@ -562,9 +579,34 @@ def practice_page(user_id: str, system: str = "S1") -> None:
     coach_panel(user_id, account_id, trigger, pending_orders, system)
 
 
+def linked_pid() -> str | None:
+    """側欄「財務資料」決定要送給 entry 的規劃檔案（沒有連接時為 None）。"""
+    return st.session_state.get(LINKED_PID_KEY)
+
+
+def plan_link_sidebar(system: str) -> None:
+    """側欄「財務資料」：顯示網址 ?pid 的連接狀態；ready 且勾選時記下 pid（docs/spec/architecture_profile.md 第 2.2 節）。"""
+    st.session_state[LINKED_PID_KEY] = None
+    st.subheader("財務資料")
+    if system != "S2":
+        st.caption("System 1 不讀取財務資料。")
+        return
+    pid = st.query_params.get("pid") or None
+    status = flow.link_status(pid)
+    if status == "missing":
+        del st.query_params["pid"]
+        status = "none"
+    st.caption(LINK_TEXTS[status])
+    if status != "ready":
+        return
+    if st.checkbox(LINK_LABEL, value=True, key=LINK_KEY, help=LINK_NOTE):
+        st.session_state[LINKED_PID_KEY] = pid
+    st.caption(LINK_NOTE)
+
+
 def main() -> None:
-    """畫出側欄，並依模式畫出知識問答頁或投資練習頁。"""
-    layout = "wide" if st.session_state.get("mode") == PLAN_MODE else "centered"
+    """畫出側欄，並依模式畫出理財規劃練習、知識問答或投資練習頁。"""
+    layout = "wide" if st.session_state.get("mode", PLAN_MODE) == PLAN_MODE else "centered"
     st.set_page_config(page_title="FinLit 理財助教", page_icon="💰", layout=layout)
     if "session_id" not in st.session_state:
         new_session()
@@ -572,14 +614,14 @@ def main() -> None:
     show_switch, default_system = dev_settings()
     with st.sidebar:
         st.header("設定")
-        mode = st.radio("模式", MODES, key="mode")
+        mode = st.radio("模式", MODES, key="mode", captions=MODE_CAPTIONS)
     if mode == PLAN_MODE:
         # 理財規劃練習室：匿名 profile 放在網址，不使用展示帳號；只有 System 2（docs/spec/architecture_plan.md）
         plan_page.render()
         return
     with st.sidebar:
         user_id = st.radio("展示帳號", DEMO_USERS, key="user_id")
-        if mode == MODES[0]:
+        if mode == QA_MODE:
             if st.button("清除對話"):
                 new_session()
             st.caption(f"對話 ID：{st.session_state.session_id[:8]}")
@@ -589,8 +631,9 @@ def main() -> None:
                 system = st.radio("系統", SYSTEMS, index=SYSTEMS.index(default_system), key="system_choice",
                                   horizontal=True)
                 st.caption("切換後，知識問答與教練都改走所選的系統；練習帳戶依系統分開。")
+        plan_link_sidebar(system)
 
-    if mode == MODES[1]:
+    if mode == PRACTICE_MODE:
         practice_page(user_id, system)
     else:
         qa_page(user_id, system)

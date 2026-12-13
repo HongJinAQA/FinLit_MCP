@@ -182,7 +182,7 @@ def investment_check(profile: PlanProfile, amount: int, rules: PlanRules) -> Cal
 | surplus_months | round(amount ÷ 每月結餘, 1) | 結餘 ≤ 0 → None | 「相當於幾個月的結餘」 |
 | exceeds_liquid | amount > 流動資產 | — | 流動資產不夠付這筆錢 |
 | emergency_months_after | ratio(max(0, 流動資產 − amount) ÷ 每月必要流出) | 流出為 0 → None | 從流動資產拿出這筆錢之後的預備金月數 |
-| emergency_light_after | 用 summarize 的 `_light_low_bad` 與同一組門檻 | None 時為 "red" | 投入後的預備金燈號 |
+| emergency_light_after | 用 summarize 的 `_light_low_bad` 與同一組門檻 | None（沒有必要流出）時為 "green"，與 summarize 相同 | 投入後的預備金燈號 |
 | below_min_after | emergency_months_after < rules.emergency_months_min | — | 投入後低於參考下界 |
 | high_interest_first | 高利負債筆數 > 0 | — | 有高利負債（≥ rules.high_interest_rate） |
 
