@@ -272,8 +272,10 @@ def test_trade_button_reserve_and_fill(monkeypatch: pytest.MonkeyPatch) -> None:
     view = daily.today(pid)
     assert view.log.trading and view.state.life.shares("0050") == 5 and view.state.orders == []
     assert any("預約單成交" in m.value for m in app.markdown)
-    expected = daily.shares_for_amount(pid, "0050", "buy", 2000)
-    app.text_input(key="life_trade_amount_3").set_value("2,000").run()
+    # 前兩天的隨機事件可能花掉不少現金：下單金額取現金的一半（以百元為單位，最多 2,000 元），避免現金不足而不成交
+    amount = min(2000, view.state.life.cash // 200 * 100)
+    expected = daily.shares_for_amount(pid, "0050", "buy", amount)
+    app.text_input(key="life_trade_amount_3").set_value(f"{amount:,}").run()
     _button(app, "送出").click().run()
     assert not app.exception and expected > 0 and daily.today(pid).state.life.shares("0050") == 5 + expected
     assert any("過去的日子" in m.value for m in app.markdown)
