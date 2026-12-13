@@ -30,6 +30,27 @@ STEP_TITLES: dict[int, str] = {
 }
 LIFE_STEP = 6
 LAST_STEP = 6
+# 第 5 步「我的規劃書」不再顯示（試玩回饋，決策 D-128）：選定方案時一併完成，內部編號不變，
+# 畫面上的步驟依序重新編號為 1–5（模擬財務人生顯示為第 5 步）。
+HIDDEN_STEPS = frozenset({5})
+VISIBLE_STEPS = tuple(n for n in STEP_TITLES if n not in HIDDEN_STEPS)
+DISPLAY_NO: dict[int, int] = {n: i for i, n in enumerate(VISIBLE_STEPS, 1)}
+
+
+def display_no(step: int) -> int:
+    """畫面上顯示的步驟編號（隱藏的第 5 步之後往前遞補）；隱藏的步驟顯示為前一個可見步驟的編號。"""
+    if step in DISPLAY_NO:
+        return DISPLAY_NO[step]
+    return DISPLAY_NO[max(n for n in VISIBLE_STEPS if n < step)]
+
+
+def visible_step(step: int, completed: list[int]) -> int:
+    """把內部步驟換成畫面上可以停留的步驟：停在隱藏的步驟時，已完成就往後、沒完成就往前。"""
+    if step not in HIDDEN_STEPS:
+        return step
+    if step in completed:
+        return min(n for n in VISIBLE_STEPS if n > step)
+    return max(n for n in VISIBLE_STEPS if n < step)
 FLOW_VERSION = 2
 TOPIC = "cashflow_debt"
 TOPIC_LABEL = "現金流與負債管理（含緊急預備金）"
@@ -147,7 +168,8 @@ def _complete(state: StepState, step: int) -> None:
 def _require(state: StepState, step: int) -> None:
     """確認可以操作這一步。"""
     if step > state.max_step:
-        raise StepError(f"請先完成第 {state.max_step} 步「{STEP_TITLES[state.max_step]}」")
+        shown = visible_step(state.max_step, state.completed)
+        raise StepError(f"請先完成第 {display_no(shown)} 步「{STEP_TITLES[shown]}」")
 
 
 def go_to(profile_id: str, step: int) -> StepState:
@@ -168,7 +190,7 @@ def life_locked(profile_id: str) -> bool:
 def _require_unlocked(profile_id: str) -> None:
     """計畫 v1 已鎖定時丟出 StepError。"""
     if life_locked(profile_id):
-        raise StepError(f"模擬財務人生已經開始，計畫已鎖定；要修改請先在第 {LIFE_STEP} 步重新開始模擬")
+        raise StepError(f"模擬財務人生已經開始，計畫已鎖定；要修改請先在第 {display_no(LIFE_STEP)} 步重新開始模擬")
 
 
 def complete_life(profile_id: str) -> StepState:
@@ -472,14 +494,15 @@ def alt_input(profile_id: str) -> dict:
 
 
 def unmet_needs(profile: PlanProfile, target: float) -> list[str]:
-    """還沒顧到的需要（對應的分配用途）：預備金低於目標 → emergency，有高利負債 → debt_extra。"""
+    """還沒顧到的需要（對應的分配用途）：預備金低於目標 → emergency。
+
+    額外還債已從第 4 步拿掉（決策 D-127），高利負債不再對應分配用途。
+    """
     s = service.summary(profile).data
     needs = []
     if s["emergency_months"] is not None and s["emergency_months"] < target:
         needs.append("emergency")
-    if s["high_interest_count"]:
-        needs.append("debt_extra")
-    return needs
+    return [k for k in needs if k in calc.applicable_slots(profile)]
 
 
 def check_alt(profile: PlanProfile, user: Allocation, proposal: dict,
@@ -618,7 +641,26 @@ def choose_scenario(profile_id: str, scenario_id: int) -> StepState:
         "target_custom": target_is_custom(state)}}
     state.chosen_scenario_id = scenario_id
     _complete(state, 4)
+    _skip_plan_document(state)
     return _save(profile_id, version, state)
+
+
+def _skip_plan_document(state: StepState) -> None:
+    """第 5 步「我的規劃書」不再顯示（決策 D-128）：選定方案後一併標為完成，停在第 4 步看取捨卡片。"""
+    _complete(state, 5)
+    state.step = 4
+    state.research = {**state.research, "reason": {**state.research.get("reason", {}), "skipped": True}}
+
+
+def finish_plan(profile_id: str) -> StepState:
+    """補完第 5 步（舊資料：改版前選定了方案、還沒寫規劃書）；沒有選定方案時丟出 StepError。"""
+    version, state = load_state(profile_id)
+    if 4 not in state.completed or chosen_scenario(profile_id) is None:
+        raise StepError("請先在第 4 步選定一個方案")
+    if 5 not in state.completed:
+        _skip_plan_document(state)
+        return _save(profile_id, version, state)
+    return state
 
 
 def chosen_scenario(profile_id: str) -> dict | None:

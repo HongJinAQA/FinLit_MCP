@@ -59,10 +59,11 @@ def test_start_page_creates_persona_profile() -> None:
 
 
 def test_step_buttons_advance_and_set_nav(monkeypatch: pytest.MonkeyPatch) -> None:
-    """照按鈕從第 1 步走到第 4 步；每完成一步，側欄選單的值由程式明確設定為新步驟。
+    """照按鈕從第 1 步走到第 4 步；每完成一步，側欄選單的值由程式明確設定為新步驟，並捲回頂端。
 
     瀏覽器會記住選單的舊選項；只刪掉 session_state 的值時，下一次互動會被送回舊步驟（第 2 步按完跳回第 1 步）。
-    第 2 步要在資料確認表排出五件事並寫下擔心的事，才能完成。
+    第 2 步要寫下擔心的事才能完成；五件事的排序可以只排一部分，選過的項目不會出現在其他選單（決策 D-125）。
+    第 3 步沒有確認勾選框，按「下一步」就完成（決策 D-126）；每頁上方有返回按鈕（決策 D-133）。
     """
     import shared.entry as entry
     import ui.plan_page as plan_page
@@ -71,14 +72,22 @@ def test_step_buttons_advance_and_set_nav(monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.setattr(entry, "plan_cached_opening", lambda *a, **k: None)
     app = _plan_app()
     _button(app, "用這個角色練習").click().run()
+    assert _button(app, "← 回到選擇角色") is not None
     app.checkbox(key="plan_s1_accept").check().run()
     _button(app, "確認範圍，下一步").click().run()
     assert not app.exception
     assert app.session_state[plan_page.NAV_KEY] == "2. 蒐集資料"
     assert plan_page.NAV_RESET not in app.session_state
+    assert plan_page.SCROLL_TOP not in app.session_state
+    assert any("scrollTo" in h.proto.body for h in app.get("html"))
     assert _button(app, "資料完成，下一步").disabled
-    for i, label in enumerate(["還清高利負債", "存緊急預備金", "為目標儲蓄", "補足基本保障", "開始投資"]):
-        app.selectbox(key=f"plan_s2_rank_{i}").set_value(label)
+    app.selectbox(key="plan_rank_0").set_value("high_interest_debt").run()
+    assert not app.exception
+    pid = app.query_params["pid"]
+    pid = pid[0] if isinstance(pid, list) else pid
+    assert service.require_profile(pid).priority_ranking == ["high_interest_debt"]   # 選了就存
+    assert len(app.selectbox(key="plan_rank_1").options) == 5                          # 空白＋其餘四項
+    assert not any("還清高利負債" in o for o in app.selectbox(key="plan_rank_1").options)
     app.text_area(key="plan_s2_worries").set_value("卡債利息太高")
     _button(app, "確認寫入").click().run()
     assert not app.exception
@@ -86,53 +95,57 @@ def test_step_buttons_advance_and_set_nav(monkeypatch: pytest.MonkeyPatch) -> No
     assert not app.exception
     assert app.sidebar.radio(key=plan_page.NAV_KEY).value == "3. 初步分析報告"
     assert any("初步分析報告" in h.value for h in app.header)
-    assert any("預備金可撐 0.5 個月" in m.value for m in app.markdown)     # 第一個角色是阿美
-    app.checkbox(key="plan_s3_ok").check().run()
-    _button(app, "確認報告，下一步").click().run()
+    assert any("預備金可撐 0.5 個月" in m.value and "fl-card" in m.value for m in app.markdown)   # 第一個角色是阿美
+    assert not [c for c in app.checkbox if c.key == "plan_s3_ok"]
+    _button(app, "下一步：方案試算與比較").click().run()
     assert not app.exception
     assert app.sidebar.radio(key=plan_page.NAV_KEY).value == "4. 方案試算與比較"
-    pid = app.query_params["pid"]
-    pid = pid[0] if isinstance(pid, list) else pid
     assert flow.load_state(pid)[1].completed == [1, 2, 3]
-    assert service.require_profile(pid).priority_ranking[0] == "high_interest_debt"
+    assert service.require_profile(pid).priority_ranking == ["high_interest_debt"]
+    _button(app, "← 回到第 3 步「初步分析報告」").click().run()
+    assert not app.exception
+    assert app.sidebar.radio(key=plan_page.NAV_KEY).value == "3. 初步分析報告"
 
 
 def test_steps_render_for_persona_without_llm() -> None:
-    """第 4 步存「我的方案」後出現 AI 的方案、選定；第 5 步三欄理由（取捨已草擬）；每一頁都能畫出來（不需要 LLM）。"""
+    """第 4 步只有三個用途；存「我的方案」後出現 AI 的方案、選定後顯示唯讀的取捨卡片，直接開始模擬；
+    第 5 步「我的規劃書」不再出現，模擬財務人生顯示為第 5 步（決策 D-127、D-128）。"""
     pid = xiaochen_at(4)
     app = _plan_app(pid)
     assert not app.exception
     assert any("方案試算與比較" in h.value for h in app.header)
     assert not [r for r in app.radio if r.key == "plan_s4_slot"]          # 只有一個編輯區
-    assert app.text_input(key="plan_s4_1_debt_extra").value == "4,000"     # 千分位
+    keys = {w.key for w in app.text_input}
+    assert {"plan_s4_1_emergency", "plan_s4_1_goal", "plan_s4_1_invest"} <= keys
+    assert not keys & {"plan_s4_1_debt_extra", "plan_s4_1_insurance"}
+    assert app.text_input(key="plan_s4_1_emergency").value == "4,000"     # 依排序：預備金 50%，千分位
+    assert any("預料得到" in m.value for m in app.markdown)               # 三個用途的說明卡片
     _button(app, "存好我的方案").click().run()
     assert not app.exception
     items = flow.scenarios(pid)
     assert [s["slot"] for s in items] == ["1", "2"] and items[1]["source"] == "rule"
+    assert items[1]["allocation"].debt_extra == 0 and items[1]["allocation"].insurance == 0
     assert any(h.value.startswith("AI 的方案") for h in app.subheader)
-    assert any("達到你的目標（3 個月）" in str(df.value.index.tolist()) for df in app.dataframe)
-    assert not any("動用存款" in str(df.value.index.tolist()) for df in app.dataframe)
+    rows = next(str(df.value.index.tolist()) for df in app.dataframe if "預備金達到你的目標" in str(df.value.index.tolist()))
+    assert "預備金達到你的目標（3 個月）" in rows and "每月額外還債" not in rows and "動用存款" not in rows
     _button(app, "選定我的方案").click().run()
     assert not app.exception
-    assert 4 in flow.load_state(pid)[1].completed
-    for page in ["3. 初步分析報告", "4. 方案試算與比較", "學習角落", "資料與隱私", "5. 我的規劃書"]:
+    state = flow.load_state(pid)[1]
+    assert {4, 5} <= set(state.completed)
+    assert any("要接受的取捨" in m.value for m in app.markdown)
+    assert flow.current_tradeoff_draft(pid) is not None
+    options = app.sidebar.radio(key="plan_page_radio").options
+    assert "5. 模擬財務人生" in options and not any("規劃書" in o for o in options)
+    for page in ["3. 初步分析報告", "4. 方案試算與比較", "學習角落", "資料與隱私"]:
         app.sidebar.radio(key="plan_page_radio").set_value(page).run()
         assert not app.exception, page
-    assert any("我的規劃書" in h.value for h in app.header)
-    assert not [w for w in app.text_input if w.key == "plan_s5_number"]   # 「引用的數字」已刪除
-    assert not [w for w in app.text_input if w.key == "plan_s5_goal"]     # 選既有目標時沒有說明欄
-    tradeoff = next(a for a in app.text_area if str(a.key).startswith("plan_s5_tradeoff"))
-    assert tradeoff.value == flow.current_tradeoff_draft(pid)["text"]
-    app.text_area(key="plan_s5_why").set_value("預備金只能撐 1.8 個月，先降低卡債的利息")
-    _button(app, "送出理由").click().run()
+    assert _button(app, "← 回到第 4 步「方案試算與比較」") is not None     # 資料與隱私也有返回按鈕
+    app.sidebar.radio(key="plan_page_radio").set_value("4. 方案試算與比較").run()
+    _button(app, "下一步：開始模擬財務人生").click().run()
     assert not app.exception
-    state = flow.load_state(pid)[1]
-    assert 5 in state.completed and state.reason_struct["number_verified"] is True
-    assert state.reason_struct["goal"] == "出國旅遊：60,000 元，12 個月內"
-    assert state.research["reason"]["tradeoff_from_ai"] is True
-    assert any("已在報告中找到" in c.value for c in app.caption)
-    app.selectbox(key="plan_s5_goal_pick").set_value("其他（自己寫）").run()
-    assert app.text_input(key="plan_s5_goal") is not None
+    assert app.sidebar.radio(key="plan_page_radio").value == "5. 模擬財務人生"
+    assert any("⑤ 模擬財務人生" in h.value for h in app.header)
+    assert _button(app, "← 回到第 4 步「方案試算與比較」") is not None
 
 
 def test_coach_panel_shows_checked_numbers(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -194,22 +207,23 @@ def test_chat_box_is_fixed_height_with_messages_inside(monkeypatch: pytest.Monke
 
 
 def test_step4_target_hints_and_money_input() -> None:
-    """第 4 步：自訂預備金目標；低於目標只用 info 提示、可以存；金額輸入接受千分位，不合法時顯示錯誤；沒有動用存款的欄位。"""
+    """第 4 步：預備金目標與每月金額在同一框，即時說明第幾個月達到（決策 D-129）；金額輸入接受千分位，不合法時顯示錯誤。"""
     pid = xiaochen_at(4)
     app = _plan_app(pid)
     assert not [n for n in app.number_input if str(n.key).startswith("plan_s4_1_w_")]
     app.number_input(key="plan_s4_target").set_value(5.0).run()
     assert not app.exception
     assert flow.target_months(flow.load_state(pid)[1]) == 5.0
-    assert any("目前預備金可撐 1.8 個月，低於你設定的 5 個月" in i.value for i in app.info)
-    app.text_input(key="plan_s4_1_debt_extra").set_value("3000").run()
-    assert app.text_input(key="plan_s4_1_debt_extra").value == "3,000"
+    assert any("目標金額" in c.value for c in app.caption)
+    assert any("還差" in m.value and "個月**達到你的目標 5 個月" in m.value for m in app.markdown)
+    app.text_input(key="plan_s4_1_emergency").set_value("3000").run()
+    assert app.text_input(key="plan_s4_1_emergency").value == "3,000"
     assert any("還差 1,000 元" in str(pr.proto.text) for pr in app.get("progress"))
-    app.text_input(key="plan_s4_1_emergency").set_value("3,400 元").run()
-    assert not app.exception and app.text_input(key="plan_s4_1_emergency").value == "3,400"
+    app.text_input(key="plan_s4_1_emergency").set_value("0").run()
+    assert any("每月存預備金 0 元" in m.value for m in app.markdown)
+    app.text_input(key="plan_s4_1_emergency").set_value("4,000 元").run()
+    assert not app.exception and app.text_input(key="plan_s4_1_emergency").value == "4,000"
     _button(app, "存好我的方案").click().run()
-    assert flow.user_scenario(pid)["allocation"].emergency == 3400
+    assert flow.user_scenario(pid)["allocation"].emergency == 4000
     app.text_input(key="plan_s4_1_goal").set_value("一千").run()
     assert any("請輸入整數金額" in e.value for e in app.error)
-
-

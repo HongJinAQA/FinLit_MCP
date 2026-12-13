@@ -66,14 +66,14 @@ def test_cannot_skip_steps() -> None:
     assert service.consents(pid)[service.CONSENT_TERMS] is False
 
 
-def test_step_two_needs_ranking_and_worries() -> None:
-    """完整度 8 項：練習角色已有數字與目標，還缺排序與擔心的事；自己的數字從空白開始。"""
+def test_step_two_needs_worries_not_ranking() -> None:
+    """完整度 7 項：練習角色已有數字與目標，還缺擔心的事（排序可以不排，D-125）；自己的數字從空白開始。"""
     pid = service.create_profile("persona", "plan_xiaochen").profile_id
     flow.complete_scope(pid, True)
     result = service.validate(service.require_profile(pid)).data
-    assert result["missing_keys"] == ["ranking", "worries"]
-    assert result["completeness"] == 0.75
-    with pytest.raises(flow.StepError, match="優先順序"):
+    assert result["missing_keys"] == ["worries"]
+    assert result["completeness"] == 0.8571
+    with pytest.raises(flow.StepError, match="擔心"):
         flow.complete_data(pid)
     finish_data(pid)
     assert 2 in flow.load_state(pid)[1].completed
@@ -144,13 +144,13 @@ def test_scenarios_need_two_distinct_and_sum_to_surplus() -> None:
 
 
 def test_default_allocation_follows_ranking() -> None:
-    """滑桿起點依使用者的排序：沒有負債就略過額外還債；沒有排序時全部為 0。"""
+    """滑桿起點依使用者的排序（只有預備金、目標儲蓄、投資，D-127）；沒有排序時平均分配（D-125）。"""
     pid = service.create_profile("persona", "plan_xiaochen").profile_id
     _through_step(pid, 2)
-    assert flow.default_allocation(service.require_profile(pid)) == Allocation(debt_extra=4000, emergency=2400,
-                                                                               goal=1600)
+    assert flow.default_allocation(service.require_profile(pid)) == Allocation(emergency=4000, goal=2400,
+                                                                               invest=1600)
     amei = service.create_profile("persona", "plan_amei")
-    assert flow.default_allocation(amei).total() == 0
+    assert flow.default_allocation(amei) == Allocation(emergency=334, goal=333, invest=333)
     ranked = amei.model_copy(update={"priority_ranking": ["high_interest_debt", "investing", "goal_saving",
                                                           "emergency_fund", "insurance"]})
     start = flow.default_allocation(ranked)

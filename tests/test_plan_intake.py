@@ -147,12 +147,12 @@ def test_turn_is_logged_with_masked_pii_and_intake_trigger() -> None:
 
 
 def test_ranking_worries_and_years_are_verified() -> None:
-    """排序要剛好五項；擔心的事與「一年」換成 12 個月的目標都可以記下。"""
+    """排序可以只排一部分但不能重複（D-125）；擔心的事與「一年」換成 12 個月的目標都可以記下。"""
     pid = _self_profile()
     ranking = ["emergency_fund", "goal_saving", "high_interest_debt", "insurance", "investing"]
     llm = FakeLLM([_out({"priority_ranking": ranking, "worries": "怕存不到錢",
                          "goals": [{"name": "旅遊", "amount": 60000, "months": 12}]}),
-                   _out({"priority_ranking": ["investing"]})])
+                   _out({"priority_ranking": ["investing", "investing"]})])
     reply = _say(pid, "我想一年存 6 萬去旅遊，最怕存不到錢，順序是預備金、目標、卡債、保險、投資", llm)
     draft = flow.load_state(pid)[1].intake_draft
     assert draft["priority_ranking"] == ranking and draft["worries"] == "怕存不到錢"
@@ -166,8 +166,8 @@ def test_collected_summary_has_no_amounts() -> None:
     profile = service.create_profile("persona", "plan_xiaochen")
     text = intake.collected_summary(profile)
     assert "薪資" in text and "卡債" in text and "36000" not in text and "36,000" not in text
-    assert "優先順序：未完成" in text
-    assert intake.opening(profile).startswith("這是小陳的資料") and intake.QUESTIONS["ranking"] in intake.opening(profile)
+    assert "優先順序：未排（可以不排）" in text
+    assert intake.opening(profile).startswith("這是小陳的資料") and intake.QUESTIONS["worries"] in intake.opening(profile)
 
 
 def test_find_plan_advice() -> None:
