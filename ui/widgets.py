@@ -2,12 +2,22 @@
 
 - money_input：顯示千分位的金額輸入框。st.number_input 不支援千分位格式，所以改用 st.text_input（決策 D-90）。
 - stat_cards：數字一定完整顯示的指標卡（第 18.1 節，決策 D-114）。st.metric 在欄位變窄時會把數字截成「52,623…」。
+- run_with_progress：等待 AI 時的進度條與文字說明（試玩回饋，決策 D-141）。
+- scroll_to_top：換頁後捲回頂端（決策 D-142）。
+- info_cards：初步分析報告的卡片（決策 D-135）。
 """
 
 import html
+import math
 import re
+import time
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from typing import TypeVar
 
 import streamlit as st
+
+T = TypeVar("T")
 
 _MONEY_CHARS = re.compile(r"[,\s元，]")
 
@@ -75,3 +85,85 @@ def stat_cards(items: list[tuple[str, str] | tuple[str, str, str | None] | tuple
     """
     cards = "".join(stat_card_html(*item) for item in items)
     st.markdown(f'{STAT_CSS}<div class="fl-stats">{cards}</div>', unsafe_allow_html=True)
+
+PROGRESS_TICK = 0.25   # 進度條更新間隔（秒）
+
+
+def progress_value(elapsed: float, expected: float) -> float:
+    """等待中的進度（0–0.95）：依經過時間逼近 95%，在 expected 秒時約 63%；真正完成時才到 100%。"""
+    return 0.95 * (1 - math.exp(-max(elapsed, 0.0) / max(expected, 0.1)))
+
+
+def progress_stage(value: float, stages: list[str]) -> str:
+    """依進度挑選目前的步驟說明（stages 依序平均分配在 0–95%）。"""
+    index = min(int(value / 0.95 * len(stages)), len(stages) - 1)
+    return stages[index]
+
+
+def run_with_progress(call: Callable[[], T], stages: list[str], expected: float = 8.0) -> T:
+    """在背景執行 call（通常是呼叫 AI），畫面上顯示進度條與目前在做什麼；完成後移除進度條並回傳結果。
+
+    AI 回應的時間無法事先知道，進度依經過時間估算（不會在完成前到 100%），文字說明會依序換成 stages 的步驟。
+    call 裡不能呼叫 Streamlit（它在另一個執行緒）；call 丟出的例外照樣丟給呼叫端。
+    """
+    box = st.empty()
+    start = time.monotonic()
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(call)
+        while not future.done():
+            elapsed = time.monotonic() - start
+            value = progress_value(elapsed, expected)
+            box.progress(value, text=f"{progress_stage(value, stages)}（{value * 100:.0f}%，已經過 {elapsed:.0f} 秒）")
+            time.sleep(PROGRESS_TICK)
+        box.progress(1.0, text="完成")
+        try:
+            return future.result()
+        finally:
+            box.empty()
+
+
+def scroll_to_top() -> None:
+    """把頁面捲回頂端（換步驟後呼叫）；Streamlit 沒有內建的捲動功能，所以用一小段 JavaScript。"""
+    nonce = time.time_ns()   # 每次內容都不同，重跑時才會重新執行
+    st.html(f"""<script>/* {nonce} */
+for (const el of document.querySelectorAll('[data-testid="stMain"], [data-testid="stAppViewContainer"], section.main')) {{
+  el.scrollTo({{top: 0}});
+}}
+window.scrollTo({{top: 0}});
+</script>""", unsafe_allow_javascript=True)
+
+
+CARD_CSS = """<style>
+.fl-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: 0.8rem;
+            margin: 0.4rem 0 1rem; }
+.fl-card { border: 1px solid rgba(128, 128, 128, 0.25); border-left: 6px solid #9aa0a6; border-radius: 0.6rem;
+           padding: 0.7rem 0.9rem; min-width: 0; }
+.fl-card.red { border-left-color: #e5484d; } .fl-card.yellow { border-left-color: #f5a524; }
+.fl-card.green { border-left-color: #30a46c; } .fl-card.blue { border-left-color: #3e8ed0; }
+.fl-card .fl-card-head { display: flex; justify-content: space-between; gap: 0.5rem; align-items: baseline;
+                         flex-wrap: wrap; }
+.fl-card .fl-card-title { font-weight: 600; }
+.fl-card .fl-card-value { font-size: 1.35rem; font-weight: 700; overflow-wrap: anywhere; }
+.fl-card .fl-card-text { margin-top: 0.35rem; line-height: 1.55; }
+.fl-card .fl-card-ref { margin-top: 0.35rem; font-size: 0.8rem; opacity: 0.7; }
+</style>"""
+
+
+def _esc(text: str) -> str:
+    """跳脫 HTML，並把 $ 換成實體字元（Streamlit 的 Markdown 會把成對的 $ 當成 LaTeX，金額會被吃掉）。"""
+    return html.escape(text).replace("$", "&#36;")
+
+
+def info_card_html(title: str, text: str, value: str = "", tone: str = "", ref: str = "") -> str:
+    """一張資訊卡的 HTML（全部文字先跳脫）：標題、右側的數值、說明與小字參考；tone 為 red／yellow／green／blue。"""
+    value_html = f'<span class="fl-card-value">{_esc(value)}</span>' if value else ""
+    ref_html = f'<div class="fl-card-ref">{_esc(ref)}</div>' if ref else ""
+    tone = tone if tone in ("red", "yellow", "green", "blue") else ""
+    return (f'<div class="fl-card {tone}"><div class="fl-card-head"><span class="fl-card-title">{_esc(title)}'
+            f'</span>{value_html}</div><div class="fl-card-text">{_esc(text)}</div>{ref_html}</div>')
+
+
+def info_cards(cards: list[dict]) -> None:
+    """一組自動換列的資訊卡；每張卡為 info_card_html 的參數（title、text、value、tone、ref）。"""
+    body = "".join(info_card_html(**c) for c in cards)
+    st.markdown(f'{CARD_CSS}<div class="fl-cards">{body}</div>', unsafe_allow_html=True)

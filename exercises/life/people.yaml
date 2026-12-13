@@ -19,6 +19,15 @@ people:
     festival_bonus: 3000
     eaters: 1
     intro: 你在台北市當行銷專員，每天搭捷運上班，喜歡下班後和朋友逛街吃飯。
+  plan_xiaoya:
+    occupation: 大學生（超商打工）
+    overtime: false
+    city: tainan
+    commute: scooter
+    payday: 10
+    festival_bonus: 0
+    eaters: 1
+    intro: 你是台南一所大學的大三學生，在學校附近的超商打工，騎機車上下課，和室友合租一間雅房。
   plan_zhiming:
     occupation: 軟體工程師（配偶是會計）
     overtime: false

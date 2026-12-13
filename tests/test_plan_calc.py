@@ -203,7 +203,8 @@ def test_flow_revision_verification_values() -> None:
     assert data["debt_to_asset_ratio"] == 6.8 and data["lights"]["debt_to_asset"] == "red"
     assert data["protection_gap"] == ["醫療險", "意外險"] and data["lights"]["protection"] == "yellow"
     assert data["goal_monthly_need"] == 5000 and data["goal_need_ratio"] == 0.625
-    assert calc.default_allocation(profile, rules()) == Allocation(debt_extra=4000, emergency=2400, goal=1600)
+    # 第 4 步只有三個用途（D-136）：排序中排到的預備金、目標儲蓄、投資依 50%／30%／20%
+    assert calc.default_allocation(profile, rules()) == Allocation(emergency=4000, goal=2400, invest=1600)
     shock = calc.assess_shock(profile, calc.default_allocation(profile, rules()), rules()).data
     assert shock["amount"] == 28000 and shock["month"] == 6
 
@@ -276,9 +277,9 @@ def test_assess_shock_takes_goal_savings_then_records_shortfall() -> None:
 def test_validate_profile_has_eight_checks() -> None:
     """完整度 8 項：缺漏的順序固定（收入、支出、資產、負債、保險、目標、排序、擔心）。"""
     result = calc.validate_profile(xiaochen(), rules()).data
-    assert result["missing_keys"] == ["goals", "ranking", "worries"] and result["completeness"] == 0.625
+    assert result["missing_keys"] == ["goals", "worries"] and result["completeness"] == 0.7143   # 排序不算（D-134）
     assert calc.validate_profile(xiaochen_full(), rules()).data["completeness"] == 1.0
-    with pytest.raises(ValueError, match="五個項目"):
+    with pytest.raises(ValueError, match="不能重複"):
         xiaochen_full().model_copy(update={}).model_validate({**xiaochen_full().model_dump(),
                                                                "priority_ranking": ["investing"] * 5})
 

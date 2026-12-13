@@ -22,7 +22,7 @@ from shared.life.models import OrderInput
 from shared.numbers import group_digits
 from shared.plan import flow
 from shared.plan.models import ALLOCATION_LABELS, WITHDRAW_USE_LABELS, Allocation, PlanProfile
-from ui.widgets import money_input, stat_cards
+from ui.widgets import money_input, run_with_progress, stat_cards
 
 LIGHT_ICON = {"green": "🟢", "yellow": "🟡", "red": "🔴"}
 SIDE_LABELS = {"buy": "買進", "sell": "賣出"}
@@ -39,6 +39,8 @@ FEED_CSS = """<style>
 FEED_KINDS = ("income", "event", "invest", "debt", "market", "action")   # 捲簾只列這些（三餐與帳單太瑣碎）
 TRADE_TAB = "買賣"
 SUMMARY_KEY = "life_summary_open"
+CIRCLED = {1: "①", 2: "②", 3: "③", 4: "④", 5: "⑤", 6: "⑥"}
+DCA_TAB = "定期定額"
 
 
 def money(value: float | None) -> str:
@@ -68,7 +70,7 @@ def profit_text(profit: int, rate: float | None) -> str:
 
 def render(pid: str, profile: PlanProfile, state: flow.StepState) -> None:
     """模擬財務人生的進入點：還沒開始 → 開始頁；進行中 → 每日頁；完成 → 年終盤點。"""
-    st.header("⑥ 模擬財務人生（365 天）")
+    st.header(f"{CIRCLED[flow.display_no(flow.LIFE_STEP)]} 模擬財務人生（365 天）")
     if not life.started(pid):
         start_page(pid, profile)
     elif life.finished(pid):
@@ -118,7 +120,8 @@ def start_page(pid: str, profile: PlanProfile) -> None:
                 "過去的日子會捲到下面的流水帳。\n"
                 "- 偶爾會遇到需要選擇的事件，每個都可以「自己寫」答案；選擇時時間會暫停。\n"
                 "- 隨時可以按「📈 下單買賣」或「暫停並調整」：買賣 ETF 與股票（休市日可以預約下一個交易日）、"
-                "多存或領出、額外還款、改每月分配或三餐。")
+                "多存或領出、額外還款、改每月分配、三餐或定期定額的標的。\n"
+                "- 計畫裡有投資的金額時，開始後先選「定期定額」要買哪一檔（看得到行情再決定，之後也可以改）。")
     allocation = flow.chosen_allocation(pid)
     if allocation is None:
         st.warning("請先在第 4 步選定一個方案。")
@@ -151,19 +154,15 @@ def start_page(pid: str, profile: PlanProfile) -> None:
     target = flow.target_months(flow.load_state(pid)[1])
     st.markdown(f"**預備金目標**：{target:g} 個月（第 4 步設定）。投資時預備金低於這個月數，或還有高利負債，會記在行為紀錄。")
     invests = allocation.invest > 0 or (withdrawal is not None and withdrawal.amount > 0 and withdrawal.use == "invest")
-    market = life.load_market()
-    options = [NO_DCA] + [f"{market.alias(c)}（{market.kind_label(c)}）" for c in market.codes()]
-    picked = st.selectbox("投資的金額要自動定期定額買哪一檔？", options, key="life_dca",
-                          disabled=not invests,
-                          help="計畫中的投資金額在發薪日自動買進（休市時延到下一個交易日）；不設定時留在現金。")
-    dca = None if picked == NO_DCA else market.codes()[options.index(picked) - 1]
+    if invests:
+        st.caption("📈 定期定額要買哪一檔，開始模擬後在畫面上方選（試玩回饋：放進模擬中，看得到行情再決定）。")
     if st.button("開始模擬", key="life_start", type="primary"):
         try:
-            daily.start_daily(pid, dca, setup)
+            daily.start_daily(pid, None, setup)
         except life.LifeError as exc:
             st.error(str(exc))
         else:
-            st.session_state["life_running"] = True
+            st.session_state["life_running"] = True     # 定期定額的選擇框在每日頁頂端（決策 D-139）
             st.rerun()
 
 
@@ -224,6 +223,7 @@ def _day_body(pid: str) -> None:
             st.rerun()
     _status(view)
     _controls(pid, view)
+    _dca_card(pid, view)
     if st.session_state.get(SUMMARY_KEY) and state.day > 0:
         _summary(pid)
     if state.pending is not None:
@@ -500,6 +500,38 @@ def _market(pid: str, view: daily.TodayView) -> None:
                "還沒扣賣出時的手續費與證交稅。")
 
 
+# ---------------------------------------------------------------- 定期定額（決策 D-139）
+
+
+def _dca_picker(pid: str, view: daily.TodayView, key: str) -> None:
+    """選定期定額的標的並儲存（只顯示代稱）；第 0 天也可以設定。"""
+    rows = {r.code: r for r in view.market}
+    current = daily.current_dca(pid)
+    options: list[str | None] = [None, *rows]
+    picked = st.selectbox("定期定額要買哪一檔？", options, index=options.index(current) if current in options else 0,
+                          key=f"{key}_{view.state.day}",
+                          format_func=lambda c: NO_DCA if c is None else f"{rows[c].alias}（{rows[c].kind_label}）")
+    if st.button("儲存定期定額", key=f"{key}_go_{view.state.day}", type="primary", disabled=picked == current):
+        try:
+            daily.set_dca(pid, view.state.day, view.version, picked)
+        except (life.LifeError, VersionConflict) as exc:
+            st.error(str(exc))
+        else:
+            st.rerun()
+
+
+def _dca_card(pid: str, view: daily.TodayView) -> None:
+    """計畫裡有投資金額、還沒選定期定額的標的時，在頂端提示並讓使用者選（從開始頁移到模擬中，決策 D-139）。"""
+    state = view.state
+    if state.allocation.invest + state.dca_extra <= 0 or daily.current_dca(pid) is not None or view.finished:
+        return
+    with st.container(border=True):
+        st.markdown(f"**📈 你的計畫每月投資 {money(state.allocation.invest)}，還沒選定期定額要買哪一檔**")
+        st.caption("發薪日會自動用投資的金額買進（休市時延到下一個交易日）；沒有設定時，投資的金額留在現金。"
+                   "可以先看下面的行情再決定，之後也可以在「暫停並調整」的「定期定額」分頁更改。")
+        _dca_picker(pid, view, "life_dca_card")
+
+
 # ---------------------------------------------------------------- 調整
 
 
@@ -516,8 +548,8 @@ def _act(pid: str, view: daily.TodayView, action: DayAction) -> None:
 def _adjust(pid: str, view: daily.TodayView) -> None:
     """暫停時的調整：買賣、存錢與領錢、額外還款、之後每月的分配、三餐。"""
     st.markdown("#### 🛠️ 調整資產")
-    names = [TRADE_TAB, "存錢與領錢", "額外還款", "每月分配", "三餐", "付款帳戶"]
-    trade, save, repay, alloc, meals, pay = st.tabs(names, default=st.session_state.get("life_tab") or TRADE_TAB)
+    names = [TRADE_TAB, "存錢與領錢", "額外還款", "每月分配", DCA_TAB, "三餐", "付款帳戶"]
+    trade, save, repay, alloc, dca, meals, pay = st.tabs(names, default=st.session_state.get("life_tab") or TRADE_TAB)
     day = view.state.day
     with trade:
         _trade_tab(pid, view)
@@ -539,16 +571,21 @@ def _adjust(pid: str, view: daily.TodayView) -> None:
             if st.button("送出", key=f"life_repay_go_{day}", disabled=amount <= 0):
                 _act(pid, view, DayAction(kind="repay", debt_name=name, amount=amount))
     with alloc:
-        st.caption("下一個發薪日起生效。和計畫 v1 差太多時，那個月會記為「偏離計畫」。")
+        st.caption("下一個發薪日起生效。和計畫 v1 差太多時，那個月會記為「偏離計畫」。"
+                   "想多還負債，用「額外還款」分頁。")
         current = view.state.allocation
-        values = {}
-        cols = st.columns(5)
-        for col, key in zip(cols, ALLOCATION_LABELS):
+        # 第 4 步只有預備金、目標儲蓄、投資（決策 D-136）；舊計畫裡還有金額的用途照樣列出
+        keys = [k for k in ALLOCATION_LABELS if k in ("emergency", "goal", "invest") or getattr(current, k)]
+        values = current.model_dump()
+        cols = st.columns(len(keys))
+        for col, key in zip(cols, keys):
             with col:
                 values[key] = money_input(ALLOCATION_LABELS[key], int(getattr(current, key)), f"life_alloc_{key}_{day}",
                                           max_value=10_000_000)
         if st.button("儲存分配", key=f"life_alloc_go_{day}", disabled=Allocation(**values) == current):
             _act(pid, view, DayAction(kind="set_allocation", allocation=Allocation(**values)))
+    with dca:
+        _dca_picker(pid, view, "life_dca_tab")
     with meals:
         env = daily_env.load_env()
         person = view.person
@@ -705,8 +742,6 @@ def year_end_page(pid: str) -> None:
     ref = review.reference
     st.caption(f"參考（不計入燈號）：淨資產變化 {money(ref['net_worth_change'])}、投資損益（含股利）"
                f"{money(ref['invest_profit'])}、全年利息 {money(ref['interest_paid'])}")
-    st.download_button("下載完整規劃書（Markdown）", full_plan_markdown(pid), file_name="my_plan_with_review.md",
-                       mime="text/markdown", key="life_download")
     if st.button("重新開始模擬", key="life_restart"):
         life.restart(pid)
         st.rerun()
@@ -835,8 +870,9 @@ def _ai_review(pid: str, rerun: bool = False) -> dict | None:
     stored = life.ai_review(pid)
     if stored and not rerun:
         return stored
-    with st.spinner("AI 評審正在看你這一年的紀錄…"):
-        return entry.life_review(pid, rerun)
+    return run_with_progress(lambda: entry.life_review(pid, rerun),
+                             ["整理這一年的燈號與行為紀錄…", "AI 評審正在看你這一年的紀錄…", "程式檢查評語中的數字…",
+                              "整理做得好的地方與行為建議…"], expected=12)
 
 
 def invest_lines(review: life_review.YearEndReview) -> list[str]:

@@ -187,7 +187,8 @@ def start_daily(profile_id: str, dca_code: str | None = None, setup: DailySetup 
         return LifePlan(**existing["plan"])
     _, state = flow.load_state(profile_id)
     if flow.LIFE_STEP - 1 not in state.completed:
-        raise life.LifeError(f"請先完成第 {flow.LIFE_STEP - 1} 步「{flow.STEP_TITLES[flow.LIFE_STEP - 1]}」")
+        # 第 5 步的規劃書不再顯示，選定方案時一併完成（決策 D-137）
+        raise life.LifeError("請先在第 4 步「方案試算與比較」選定一個方案")
     allocation = flow.chosen_allocation(profile_id)
     if allocation is None:
         raise life.LifeError("請先在第 4 步選定一個方案")
@@ -342,6 +343,32 @@ def act(profile_id: str, day: int, version: int, action: DayAction) -> DayLog:
     except days.DayError as exc:
         raise life.LifeError(str(exc)) from exc
     return _update(profile_id, day, version, state, log)
+
+
+def current_dca(profile_id: str) -> str | None:
+    """目前的定期定額標的（真實代號；畫面顯示時要換成代稱）；沒有設定時為 None。"""
+    state, _, _ = _latest(profile_id)
+    return days.dca_code(state, context(profile_id))
+
+
+def set_dca(profile_id: str, day: int, version: int, code: str | None) -> None:
+    """模擬中設定定期定額標的（決策 D-139）。
+
+    第 0 天（還沒過第 1 天）直接改第 0 天的狀態，平行人生重跑時從這個狀態開始；
+    之後的日子記成當天的調整（set_dca），重跑時照順序套用。
+    """
+    if day > 0:
+        act(profile_id, day, version, DayAction(kind="set_dca", dca_code=code))
+        return
+    ctx = context(profile_id)
+    state, _, current = _latest(profile_id)
+    if state.day != 0 or current != version:
+        raise VersionConflict("畫面已過時，請重新整理")
+    try:
+        days.set_dca(state, code, ctx)
+    except days.DayError as exc:
+        raise life.LifeError(str(exc)) from exc
+    db.update_life_day(profile_id, 0, version, state.model_dump(), {})
 
 
 def fast_forward(profile_id: str, expected_day: int, idem_key: str, max_days: int | None = None) -> int:

@@ -147,10 +147,11 @@ def verify_numbers(updates: dict, user_texts: list[str]) -> tuple[dict, list[str
             rejected.append("扶養人數")
     ranking = updates.get("priority_ranking")
     if isinstance(ranking, list) and ranking:
-        if sorted(map(str, ranking)) == sorted(PRIORITY_LABELS):
-            accepted["priority_ranking"] = [str(k) for k in ranking]
+        keys = [str(k) for k in ranking]
+        if all(k in PRIORITY_LABELS for k in keys) and len(set(keys)) == len(keys):
+            accepted["priority_ranking"] = keys
         else:
-            rejected.append("優先順序（五件事都要排進去，而且不能重複）")
+            rejected.append("優先順序（項目不能重複）")
     worries = updates.get("worries")
     if isinstance(worries, str) and worries.strip():
         accepted["worries"] = worries.strip()[:300]
@@ -274,7 +275,8 @@ def collected_summary(profile: PlanProfile) -> str:
         parts.append("負債：使用者表示沒有負債")
     answered = [INSURANCE_LABELS[k] for k in INSURANCE_LABELS if getattr(profile.insurance, k) is not None]
     parts.append("保險：已回答" + "、".join(answered) if answered else "保險：未回答")
-    parts.append("優先順序：已排好" if len(profile.priority_ranking) == 5 else "優先順序：未完成")
+    parts.append(f"優先順序：已排 {len(profile.priority_ranking)} 項（可以不排完）" if profile.priority_ranking
+                 else "優先順序：未排（可以不排）")
     parts.append("擔心的事：已填" if profile.worries.strip() else "擔心的事：未填")
     return "；".join(parts)
 

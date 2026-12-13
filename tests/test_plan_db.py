@@ -23,14 +23,14 @@ def temp_db(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
     load_config.cache_clear()
 
 
-def test_three_personas_load_and_validate() -> None:
-    """三個角色都能載入：數字與目標完整、沒有異常值；排序與擔心的事留給使用者在第 2 步回答。"""
+def test_personas_load_and_validate() -> None:
+    """四個角色都能載入：數字與目標完整、沒有異常值；擔心的事留給使用者在第 2 步回答（排序可以不排，D-134）。"""
     personas = list_personas()
-    assert [p.id for p in personas] == ["plan_amei", "plan_xiaochen", "plan_zhiming"]
+    assert [p.id for p in personas] == ["plan_amei", "plan_xiaochen", "plan_xiaoya", "plan_zhiming"]
     for persona in personas:
         profile = persona.to_profile("x")
         result = service.validate(profile).data
-        assert result["missing_keys"] == ["ranking", "worries"], persona.id
+        assert result["missing_keys"] == ["worries"], persona.id
         assert result["anomalies"] == [], persona.id
         assert len(profile.goals) == 1 and not profile.priority_ranking, persona.id
 
@@ -190,7 +190,7 @@ def test_validate_reports_missing_and_anomalies() -> None:
     blank = service.create_profile("self")
     result = service.validate(blank).data
     assert result["completeness"] == 0.0
-    assert len(result["missing"]) == 8
+    assert len(result["missing"]) == 7          # 排序不算完整度（D-134）
     weird = load_persona("plan_xiaochen").to_profile("w")
     weird.debts[0].annual_rate = 0.5
     weird.debts[1].min_payment = 100

@@ -1,0 +1,37 @@
+# 理財規劃練習角色：小雅（試玩回饋新增，決策 D-140）。數字為虛構。
+id: plan_xiaoya
+title: 小雅｜大三、打工
+summary: 大三學生，超商打工每月約 15,000 元、家裡每月給 6,000 元，有一筆手機分期，想存畢業旅行的錢。
+learning_goals:
+  - 收入不多也不固定時，先存出一點預備金
+  - 分期付款也是負債，每月要先扣掉
+  - 小額也能照期限存出自己的目標
+profile:
+  display_name: 小雅
+  age: 21
+  dependents: 0
+  incomes:
+    - {name: 超商打工, monthly: 15000}
+    - {name: 家裡給的零用錢, monthly: 6000}
+  expenses:
+    - {name: 房租（雅房）, monthly: 5500}
+    - {name: 餐飲, monthly: 6000}
+    - {name: 交通, monthly: 800}
+    - {name: 手機月租, monthly: 500}
+    - {name: 書籍文具, monthly: 700}
+    - {name: 社團與娛樂, monthly: 2000, essential: false}
+    - {name: 購物, monthly: 1500, essential: false}
+  assets:
+    - {name: 活存, value: 18000, liquid: true}
+  debts:
+    - {name: 手機分期（0 利率）, balance: 9000, annual_rate: 0.0, min_payment: 1000, kind: other}
+  insurance: {medical: true, accident: true, life: false}
+  goal_invest_monthly: 1000
+  goals:
+    - {name: 畢業旅行, amount: 24000, months: 12}
+event_rate: 0.35
+events:
+  - {id: shift_cut, type: expense_shock, amount: -3000, text: "期中考前排班變少，這個月少賺約 3,000 元。"}
+  - {id: laptop, type: expense_shock, amount: -6000, text: "筆電螢幕壞了，維修花了 6,000 元。"}
+  - {id: scholarship, type: income_bonus, amount: 10000, text: "拿到系上的獎學金 10,000 元。"}
+  - {id: wage, type: raise, amount: 800, text: "基本時薪調漲，每月打工收入多 800 元。"}

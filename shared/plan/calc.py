@@ -31,7 +31,7 @@ Strategy = Literal["avalanche", "snowball"]
 MISSING_LABELS: dict[str, str] = {
     "income": "至少一筆收入", "expenses": "至少一筆生活支出", "assets": "至少一筆資產（例如活存）",
     "debts": "負債清單，或勾選「我沒有負債」", "insurance": "醫療、意外、壽險三題都要回答",
-    "goals": "至少一個目標（金額與期限）", "ranking": "五件事的優先順序", "worries": "你最擔心的事",
+    "goals": "至少一個目標（金額與期限）", "worries": "你最擔心的事",
 }
 SCHEDULE_PREVIEW_MONTHS = 24
 _STATUS_RANK = {"urgent": 0, "needed": 0, "later": 1, "ok": 2, "na": 3}
@@ -595,8 +595,9 @@ def months_to_target(gap: int, monthly: int) -> int | None:
 def validate_profile(profile: PlanProfile, rules: PlanRules) -> CalcResult:
     """檢查檔案是否完整與有沒有異常值（步驟 2 的完成條件；第 7.1 節）。
 
-    完整度 = 八個檢查項目中已滿足的比例：收入、支出、資產、負債（或勾選沒有負債）、三種保險都已回答，
-    以及規劃流程修訂新增的目標、優先順序、擔心的事（docs/spec/architecture_flow.md 第 5.3 節）。
+    完整度 = 七個檢查項目中已滿足的比例：收入、支出、資產、負債（或勾選沒有負債）、三種保險都已回答，
+    以及規劃流程修訂新增的目標、擔心的事（docs/spec/architecture_flow.md 第 5.3 節）。
+    優先順序可以只排一部分或不排，不算進完整度（試玩回饋，決策 D-134）。
     missing 的順序固定，第 2 步的追問也依這個順序。
     """
     checks = {
@@ -606,7 +607,6 @@ def validate_profile(profile: PlanProfile, rules: PlanRules) -> CalcResult:
         "debts": bool(profile.debts) or profile.no_debt_confirmed,
         "insurance": None not in (profile.insurance.medical, profile.insurance.accident, profile.insurance.life),
         "goals": bool(profile.goals),
-        "ranking": len(profile.priority_ranking) == len(PRIORITY_LABELS),
         "worries": len(profile.worries.strip()) >= 2,
     }
     labels = MISSING_LABELS
@@ -695,32 +695,43 @@ def report_metrics(profile: PlanProfile, rules: PlanRules) -> list[dict]:
 
 
 def applicable_slots(profile: PlanProfile) -> set[str]:
-    """適用的分配用途：額外還債要有負債、保費要有保障缺口；其餘三個用途永遠適用。"""
-    slots = {"emergency", "goal", "invest"}
-    if any(d.balance > 0 for d in profile.debts):
-        slots.add("debt_extra")
-    if protection_gap(profile):
-        slots.add("insurance")
-    return slots
+    """適用的分配用途：第 4 步只有預備金、目標儲蓄、投資三個用途（試玩回饋，決策 D-136）。
+
+    額外還債與保費從方案試算中拿掉：負債的最低還款已先從結餘扣除，額外還款在模擬財務人生中隨時可以做。
+    """
+    del profile  # 保留參數：呼叫端不必改，之後若要依檔案決定用途也不必改介面
+    return {"emergency", "goal", "invest"}
 
 
 def default_allocation(profile: PlanProfile, rules: PlanRules) -> Allocation:
     """滑桿起點：依使用者的排序，把每月結餘依 default_weights 分給前幾個適用的用途（決策 D-38）。
 
-    沒有排序或結餘 ≤ 0 時全部為 0。這是「依你的排序試算」的起點，不是推薦。
+    排序可以只排一部分或不排（決策 D-134）：沒有排到任何適用的用途時，平均分給三個用途。
+    結餘 ≤ 0 時全部為 0。這是起點，不是推薦。
     """
     return allocation_for_ranking(profile, rules, profile.priority_ranking)
 
 
 def allocation_for_ranking(profile: PlanProfile, rules: PlanRules, ranking: list[str]) -> Allocation:
-    """依某個排序（排序項目的 key），把每月結餘依 default_weights 分給前幾個適用的用途。"""
+    """依某個排序（排序項目的 key），把每月結餘依 default_weights 分給前幾個適用的用途。
+
+    排到的適用用途在前，沒排到的依 Allocation 欄位順序接在後面；一個適用用途都沒排到時平均分配。
+    """
     surplus = summarize(profile, rules).data["surplus"]
     values = {k: 0 for k in Allocation.model_fields}
-    if surplus <= 0 or not ranking:
+    if surplus <= 0:
         return Allocation(**values)
-    usable = applicable_slots(profile)
-    slots = [PRIORITY_SLOTS[k] for k in ranking if PRIORITY_SLOTS[k] in usable]
+    usable = [k for k in Allocation.model_fields if k in applicable_slots(profile)]
+    ranked = list(dict.fromkeys(PRIORITY_SLOTS[k] for k in ranking if PRIORITY_SLOTS[k] in usable))
+    if not ranked:
+        share = surplus // len(usable)
+        for slot in usable:
+            values[slot] = share
+        values[usable[0]] += surplus - share * len(usable)
+        return Allocation(**values)
+    slots = ranked + [k for k in usable if k not in ranked]
     weights = rules.default_weights[:len(slots)]
+    slots = slots[:len(weights)]
     total_w = sum(weights)
     amounts = [money(surplus * w / total_w) for w in weights]
     amounts[0] += surplus - sum(amounts)

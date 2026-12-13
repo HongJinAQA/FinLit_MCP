@@ -95,22 +95,26 @@ def test_check_alt_rejects_bad_proposals() -> None:
     """合計不是 100、不適用的用途、和你的方案沒有差異時不採用分配；說明有比例以外的數字時只換說明。"""
     pid = xiaochen_at(4)
     profile = service.require_profile(pid)
-    ok, name, note, failed = flow.check_alt(profile, USER, json.loads(_proposal({"debt_extra": 20, "emergency": 60,
-                                                                                 "goal": 20})))
-    assert ok == Allocation(debt_extra=1600, emergency=4800, goal=1600) and name == "預備金優先" and failed == []
+    ok, name, note, failed = flow.check_alt(profile, USER, json.loads(_proposal({"emergency": 60, "goal": 20,
+                                                                                 "invest": 20})))
+    assert ok == Allocation(emergency=4800, goal=1600, invest=1600) and name == "預備金優先" and failed == []
     assert flow.check_alt(profile, USER, {"shares": {"emergency": 100}})[3] == ["比例格式不對"]
-    bad_sum = json.loads(_proposal({"debt_extra": 20, "emergency": 60}))
+    bad_sum = json.loads(_proposal({"emergency": 60, "goal": 20}))
     assert flow.check_alt(profile, USER, bad_sum)[3] == ["比例合計 80，不是 100"]
-    same = json.loads(_proposal({"debt_extra": 50, "emergency": 30, "goal": 20}))
-    assert flow.check_alt(profile, USER, same)[3] == ["和你的方案沒有差異"]
-    assert flow.unmet_needs(profile, 3) == ["emergency", "debt_extra"]
-    ignore = json.loads(_proposal({"insurance": 20, "invest": 80}))
+    three = Allocation(emergency=4000, goal=2400, invest=1600)
+    same = json.loads(_proposal({"emergency": 50, "goal": 30, "invest": 20}))
+    assert flow.check_alt(profile, three, same)[3] == ["和你的方案沒有差異"]
+    assert flow.unmet_needs(profile, 3) == ["emergency"]           # 額外還債不再是第 4 步的用途（D-136）
+    debt = json.loads(_proposal({"debt_extra": 20, "emergency": 60, "goal": 20}))
+    assert flow.check_alt(profile, USER, debt)[3] == ["用了不適用的用途"]
+    assert flow.check_alt(profile, USER, json.loads(_proposal({"insurance": 20, "invest": 80})))[3] == ["用了不適用的用途"]
+    ignore = json.loads(_proposal({"goal": 20, "invest": 80}))
     assert flow.check_alt(profile, USER, ignore)[3] == ["沒有依資產與負債配置"]
     assert flow.check_alt(profile, USER, json.loads(_proposal({"emergency": 20, "invest": 80})))[3] == []
     no_debt = profile.model_copy(update={"debts": [], "no_debt_confirmed": True})
     assert flow.check_alt(no_debt, Allocation(emergency=4000, goal=4000),
                           json.loads(_proposal({"debt_extra": 50, "invest": 50})))[3] == ["用了不適用的用途"]
-    money_note = json.loads(_proposal({"debt_extra": 20, "emergency": 60, "goal": 20}, note="每月多存 3,600 元到預備金"))
+    money_note = json.loads(_proposal({"emergency": 60, "goal": 20, "invest": 20}, note="每月多存 3,600 元到預備金"))
     ok, _, note, failed = flow.check_alt(profile, USER, money_note)
     assert ok is not None and failed == ["說明有比例以外的數字"] and "3,600" not in note
 
@@ -121,7 +125,7 @@ def test_plan_alt_scenario_with_llm_and_fallback() -> None:
     assert plan_answer.plan_alt_scenario(pid, llm=FakeLLM([])) == {"error": "請先存好你的方案"}
     _with_user(pid)
     assert flow.alt_needed(pid)
-    llm = FakeLLM([_proposal({"debt_extra": 20, "emergency": 60, "goal": 20})])
+    llm = FakeLLM([_proposal({"emergency": 60, "goal": 20, "invest": 20})])
     alt = plan_answer.plan_alt_scenario(pid, llm=llm)
     assert alt["by"] == "llm" and alt["runs"] == 1 and not flow.alt_needed(pid)
     content = llm.calls[0]["messages"][1]["content"]

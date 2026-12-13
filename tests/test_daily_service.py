@@ -50,7 +50,7 @@ def _play_to_end(pid: str) -> None:
 def test_start_requires_plan_and_writes_day_zero() -> None:
     """開始：規劃書沒完成時不行；寫入第 0 天、mode 與角色細節；重複呼叫回傳同一份計畫。"""
     early = plan_service.create_profile("persona", "plan_xiaochen").profile_id
-    with pytest.raises(life.LifeError, match="請先完成"):
+    with pytest.raises(life.LifeError, match="選定一個方案"):
         daily.start_daily(early)
     pid = _started()
     run = db.get_life_run(pid)

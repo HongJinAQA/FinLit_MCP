@@ -28,6 +28,7 @@ from shared.sim.history import MarketData
 from shared.sim.models import CASH_CODE, AccountState, Event, Exercise, Order, Snapshot, TradePreview
 from shared.sim.strategies import compare_strategies
 from ui import plan_page
+from ui.widgets import run_with_progress
 
 DEMO_USERS = ["demo-ya", "demo-che"]
 QUOTA_MESSAGE = "今日免費額度已用完，請於台灣時間早上 8 點後再試。"
@@ -154,9 +155,11 @@ def qa_page(user_id: str, system: str) -> None:
     st.session_state.messages.append(asked)
     render(asked)
 
-    with st.spinner("助教思考中…"):
-        result = entry.answer(user_id, question, history, st.session_state.session_id, system=system,
-                              plan_pid=linked_pid())
+    session_id = st.session_state.session_id   # 背景執行緒不能讀 session_state，先取出來
+    plan_pid = linked_pid()
+    result = run_with_progress(
+        lambda: entry.answer(user_id, question, history, session_id, system=system, plan_pid=plan_pid),
+        ["理解你的問題…", "查詢知識庫與需要的資料…", "AI 撰寫回答…", "檢查回答中的數字與引用…"], expected=10)
 
     quota_used_up = result.error is not None and result.error.startswith("QuotaExceededError")
     reply = ChatMessage(
@@ -496,9 +499,11 @@ def _coach(
     """呼叫教練並把學生訊息與教練回覆加入對話；額度用完時顯示固定提示。"""
     label = {"pre_trade": "（試算）", "round_review": "（回合回顧）"}.get(trigger, text)
     history = history_turns(messages)
-    with st.spinner("教練思考中…"):
-        result = entry.coach_reply(user_id, session_id, account_id, trigger, text, history, pending_orders,
-                                   system=system, plan_pid=linked_pid())
+    plan_pid = linked_pid()                    # 背景執行緒不能讀 session_state，先取出來
+    result = run_with_progress(
+        lambda: entry.coach_reply(user_id, session_id, account_id, trigger, text, history, pending_orders,
+                                  system=system, plan_pid=plan_pid),
+        ["讀取你的帳戶與這個月的行情…", "教練思考中…", "檢查回覆中的數字…"], expected=8)
     quota_used_up = result.error is not None and result.error.startswith("QuotaExceededError")
     messages.append(ChatMessage(role="user", content=label))
     messages.append(ChatMessage(role="assistant", content=QUOTA_MESSAGE if quota_used_up else result.text,

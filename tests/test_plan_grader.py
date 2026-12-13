@@ -93,11 +93,11 @@ def test_get_plan_scenarios_layers_and_forbidden() -> None:
     derived = finlit_profile.get_plan_scenarios(cap=capability.issue(pid, ["D"], 4)).data
     assert [s["name"] for s in derived["scenarios"]] == ["方案 1", "方案 2"]
     first = derived["scenarios"][0]
-    assert first["chosen"] and first["shares"]["debt_extra"] == 0.5 and "allocation" not in first
+    assert first["chosen"] and first["shares"]["emergency"] == 0.5 and "allocation" not in first
     assert first["shock"]["has_cash_shortfall"] is False and derived["warnings"] == []
     assert "4000" not in json.dumps(derived)
     raw = finlit_profile.get_plan_scenarios(cap=capability.issue(pid, ["D", "R"], 4)).data
-    assert raw["scenarios"][0]["allocation"]["debt_extra"] == 4000 and raw["detail_level"] == "raw"
+    assert raw["scenarios"][0]["allocation"]["emergency"] == 4000 and raw["detail_level"] == "raw"
     forged = finlit_profile.get_plan_scenarios(cap="forged.token")
     assert forged.status == "failed" and "FORBIDDEN" in forged.error
     assert sum(a["tool"] == "get_plan_scenarios" for a in db.list_plan_access(pid)) == 2

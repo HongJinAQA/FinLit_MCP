@@ -132,17 +132,26 @@ def test_persona_plays_year_on_screen() -> None:
 
 
 def test_start_page_shows_person_budget_and_dca() -> None:
-    """開始頁：角色細節、生活支出怎麼變成每天的花費、計畫 v1、預備金目標、定期定額；開始後是第 0 天。"""
+    """開始頁：角色細節、生活支出怎麼變成每天的花費、計畫 v1、預備金目標；定期定額不在開始頁，
+    開始後在每日頁頂端選（決策 D-139）；開始後是第 0 天。"""
     pid = ready_for_life()
     flow.go_to(pid, LIFE_STEP)
     app = _app(pid)
     text = _page_text(app)
     assert "365 天" in text and "行政助理" in text and "新北市" in text and "每月 5 日發薪" in text
     assert "固定帳單 13,000 元" in text and "計畫 v1" in text and "預備金目標**：3 個月" in text
-    assert app.selectbox(key="life_dca").options[0].startswith("不設定")
+    assert not [s for s in app.selectbox if s.key == "life_dca"]
     _button(app, "開始模擬").click().run()
     assert daily.is_daily(pid) and not app.exception
     assert {"⏸ 暫停並調整", "下一天", "⏩ 快轉到下一個事件"} <= {b.label for b in app.button}
+    _button(app, "⏸ 暫停並調整").click().run()               # 先暫停：機器慢時自動前進可能多走幾天
+    assert daily.today(pid).state.day == 0
+    picker = app.selectbox(key="life_dca_card_0")
+    assert picker.options[0].startswith("不設定") and "還沒選定期定額" in _page_text(app)
+    picker.set_value("0050").run()
+    _button(app, "儲存定期定額").click().run()
+    assert not app.exception and daily.current_dca(pid) == "0050"
+    assert not [s for s in app.selectbox if s.key == "life_dca_card_0"]          # 設定後頂端的框消失
     _button(app, "下一天").click().run()
     assert daily.today(pid).state.day == 1 and "第 1 個月第 1 天" in _page_text(app)
 

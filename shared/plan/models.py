@@ -101,9 +101,9 @@ class PlanProfile(BaseModel):
 
     @model_validator(mode="after")
     def _check_ranking(self) -> "PlanProfile":
-        """排序必須是空清單，或五個項目的排列（不重複、不缺漏）。"""
-        if self.priority_ranking and sorted(self.priority_ranking) != sorted(PRIORITY_LABELS):
-            raise ValueError("優先順序要剛好排入五個項目，而且不能重複")
+        """排序可以只排一部分（試玩回饋：不要求排完），但同一個項目不能重複。"""
+        if len(set(self.priority_ranking)) != len(self.priority_ranking):
+            raise ValueError("優先順序的項目不能重複")
         return self
 
 
