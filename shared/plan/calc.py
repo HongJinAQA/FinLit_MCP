@@ -238,6 +238,42 @@ def summarize(profile: PlanProfile, rules: PlanRules) -> CalcResult:
     return _result("summary", _profile_payload(profile), rules, data, formulas)
 
 
+def investment_check(profile: PlanProfile, amount: int, rules: PlanRules) -> CalcResult:
+    """一筆要投入的錢相對於流動資產、總資產、每月結餘與預備金的比較（docs/spec/architecture_profile.md 第 4 節）。
+
+    amount 是使用者自己提供的金額（訊息或下單），必須大於 0。回傳的 data 不重複放 amount。
+    """
+    if amount <= 0:
+        raise ValueError("amount 必須大於 0")
+    s = summarize(profile, rules).data
+    liquid, assets, surplus, outflow = s["liquid_assets"], s["asset_total"], s["surplus"], s["outflow"]
+    after = ratio(max(0, liquid - amount) / outflow) if outflow > 0 else None
+    share_liquid = ratio(amount / liquid) if liquid > 0 else None
+    share_assets = ratio(amount / assets) if assets > 0 else None
+    surplus_months = round(amount / surplus, 1) if surplus > 0 else None
+    data = {
+        "share_of_liquid": share_liquid,
+        "share_of_assets": share_assets,
+        "surplus_months": surplus_months,
+        "exceeds_liquid": amount > liquid,
+        "emergency_months_after": after,
+        "emergency_light_after": _light_low_bad(after, rules.emergency_months_min, rules.emergency_months_target),
+        "below_min_after": after is not None and after < rules.emergency_months_min,
+        "high_interest_first": s["high_interest_count"] > 0,
+    }
+    formulas = [
+        FormulaStep(name="投入占流動資產", formula="投入金額 ÷ 流動資產",
+                    substituted=f"{fmt(amount)} ÷ {fmt(liquid)}", value=share_liquid or 0.0),
+        FormulaStep(name="投入占總資產", formula="投入金額 ÷ 資產合計",
+                    substituted=f"{fmt(amount)} ÷ {fmt(assets)}", value=share_assets or 0.0),
+        FormulaStep(name="相當於幾個月結餘", formula="投入金額 ÷ 每月結餘",
+                    substituted=f"{fmt(amount)} ÷ {fmt(surplus)}", value=surplus_months or 0.0),
+        FormulaStep(name="投入後預備金月數", formula="（流動資產 − 投入金額）÷ 每月必要流出",
+                    substituted=f"({fmt(liquid)} − {fmt(amount)}) ÷ {fmt(outflow)}", value=after or 0.0),
+    ]
+    return _result("investment_check", {"profile": _profile_payload(profile), "amount": amount}, rules, data, formulas)
+
+
 # ---------------------------------------------------------------- 負債與每月模擬
 
 

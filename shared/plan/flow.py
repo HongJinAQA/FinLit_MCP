@@ -8,7 +8,7 @@
 """
 
 from itertools import combinations
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel
 
@@ -107,6 +107,26 @@ def migrate_state(raw: dict) -> dict:
         "research": {"legacy": legacy} if legacy else {},
         "finished": bool(raw.get("finished")),
     }
+
+
+LinkStatus = Literal["none", "missing", "incomplete", "ready"]
+
+
+def link_status(profile_id: str | None) -> LinkStatus:
+    """知識問答與投資練習能不能讀這份規劃的財務摘要（docs/spec/architecture_profile.md 第 2.2 節）。
+
+    none：沒有 pid；missing：檔案不存在；incomplete：第 2 步「蒐集資料」還沒完成；ready：可以讀。不寫入任何資料。
+    """
+    if not profile_id:
+        return "none"
+    if service.load_profile(profile_id) is None:
+        return "missing"
+    stored = db.get_plan_session(profile_id)
+    if stored is None:
+        return "incomplete"
+    raw = stored[1]
+    state = StepState(**(raw if raw.get("flow_version") == FLOW_VERSION else migrate_state(raw)))
+    return "ready" if 2 in state.completed else "incomplete"
 
 
 def load_state(profile_id: str) -> tuple[int, StepState]:

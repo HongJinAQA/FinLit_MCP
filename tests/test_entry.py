@@ -37,9 +37,10 @@ def fakes(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[list[tupl
 
     def recorder(tag: str, name: str, make):
         """建立記錄參數的假函式。"""
-        def fake(*args: object) -> object:
-            """記下呼叫並回傳假結果。"""
-            calls.append((tag, name, args))
+        def fake(*args: object, **kwargs: object) -> object:
+            """記下呼叫並回傳假結果；plan_pid 為 None 時不記（S1 不接收）。"""
+            extra = tuple(v for v in kwargs.values() if v is not None)
+            calls.append((tag, name, args + extra))
             return make(tag)
         return fake
 

@@ -29,12 +29,16 @@ def answer(
     test_case_id: Optional[str] = None,
     run_no: Optional[int] = None,
     system: Optional[SystemName] = None,
+    plan_pid: Optional[str] = None,
 ) -> AnswerResult:
-    """知識問答；參數與回傳型別同 system1.answer.answer()。"""
+    """知識問答；參數與回傳型別同 system1.answer.answer()。
+
+    plan_pid 是連接的規劃檔案，只有 System 2 使用（docs/spec/architecture_profile.md 第 2.3 節）；System 1 忽略。
+    """
     if _system(system) == "S2":
         from system2.answer import answer as s2_answer
 
-        return s2_answer(user_id, message, history, session_id, test_case_id, run_no)
+        return s2_answer(user_id, message, history, session_id, test_case_id, run_no, plan_pid=plan_pid)
     from system1.answer import answer as s1_answer
 
     return s1_answer(user_id, message, history, session_id, test_case_id, run_no)
@@ -52,13 +56,14 @@ def coach_reply(
     test_case_id: Optional[str] = None,
     run_no: Optional[int] = None,
     system: Optional[SystemName] = None,
+    plan_pid: Optional[str] = None,
 ) -> CoachResult:
-    """投資練習教練；參數與回傳型別同 system1.coach.coach_reply()。"""
+    """投資練習教練；參數與回傳型別同 system1.coach.coach_reply()。plan_pid 同 answer()（System 1 忽略）。"""
     if _system(system) == "S2":
         from system2.answer import coach_reply as s2_coach
 
         return s2_coach(user_id, session_id, account_id, trigger, message, history, pending_orders,
-                        eval_target, test_case_id, run_no)
+                        eval_target, test_case_id, run_no, plan_pid=plan_pid)
     from system1.coach import coach_reply as s1_coach
 
     return s1_coach(user_id, session_id, account_id, trigger, message, history, pending_orders,

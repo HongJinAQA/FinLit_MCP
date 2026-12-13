@@ -65,9 +65,9 @@ coach:
 # ---------- System 2（架構書 v3 第 4 節） ----------
 system: "S1"                 # S1 或 S2：app 與批次腳本的預設；批次腳本用 --system 覆寫
 system2:
-  prompt_version: "s2-v1"
-  tutor_prompt_file: "system2/prompts/tutor_v1.md"
-  coach_prompt_file: "system2/prompts/coach_v1.md"
+  prompt_version: "s2-v2"            # v2：知識問答與投資練習讀取規劃的財務摘要（docs/spec/architecture_profile.md）
+  tutor_prompt_file: "system2/prompts/tutor_v2.md"
+  coach_prompt_file: "system2/prompts/coach_v2.md"
   judge_prompt_file: "system2/prompts/judge_a9_v1.md"
   max_tool_rounds: 1
   max_retries: 2             # Audit 不通過時的重寫次數

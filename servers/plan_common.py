@@ -7,7 +7,12 @@ from shared.plan.capability import Capability, CapabilityError, Level, verify
 DERIVED_SUMMARY_FIELDS = (
     "surplus", "savings_rate", "emergency_months", "emergency_gap_min", "emergency_gap_target",
     "debt_service_ratio", "high_interest_count", "high_interest_monthly_interest", "goal_invest_monthly", "lights",
-    "debt_to_asset_ratio", "protection_gap", "goal_need_ratio",
+    "debt_to_asset_ratio", "protection_gap", "goal_need_ratio", "invest_check",
+)
+# brief（知識問答與投資練習）：只留比率、月數、筆數、燈號與清單，不含任何金額（決策 D-133）
+BRIEF_SUMMARY_FIELDS = (
+    "savings_rate", "emergency_months", "debt_service_ratio", "high_interest_count", "debt_to_asset_ratio",
+    "goal_need_ratio", "protection_gap", "lights", "invest_check",
 )
 
 
@@ -32,6 +37,11 @@ def derived_summary(data: dict) -> dict:
     return {k: data[k] for k in DERIVED_SUMMARY_FIELDS if k in data}
 
 
+def brief_summary(data: dict) -> dict:
+    """摘要只留不含金額的欄位（brief）。"""
+    return {k: data[k] for k in BRIEF_SUMMARY_FIELDS if k in data}
+
+
 def formulas_view(formulas: list, raw: bool) -> list[dict]:
     """公式：有 R 權限時含代入的數字；沒有時只留名稱、公式與結果。"""
     rows = []
@@ -43,4 +53,4 @@ def formulas_view(formulas: list, raw: bool) -> list[dict]:
     return rows
 
 
-__all__ = ["CapabilityError", "authorize", "derived_summary", "formulas_view", "has_raw", "log_access"]
+__all__ = ["CapabilityError", "authorize", "brief_summary", "derived_summary", "formulas_view", "has_raw", "log_access"]

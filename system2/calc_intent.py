@@ -3,6 +3,8 @@
 只用規則（正規表示式），不呼叫 LLM。抽不到完整參數時回傳空清單，交給 Agent 自己選工具；
 參數範圍由 finlit-sim 的工具檢查（不合理時工具回傳 failed，照樣放進答案卷）。
 
+另外提供「這筆錢」的抽取（docs/spec/architecture_profile.md 第 3.3 節）：invest_amounts、is_invest_question。
+
 目前支援：
 - fv_monthly：每月定額存入的期末金額（「每月存 5,000 元、年利率 2%、存 3 年」）
 - recovery_gain：下跌後回本需要的漲幅（「跌 20% 要漲多少才回本」）
@@ -20,6 +22,9 @@ _RATE_QUESTION = ("需要多少報酬", "要多少報酬", "報酬率要多少",
 _DROP = re.compile(r"(?:跌|下跌|虧損|賠|虧)\s*了?\s*" + _NUM + r"\s*[%％]")
 _RECOVERY_WORDS = ("回本", "回到原點", "漲回", "回到原本")
 MAX_YEARS = 60
+# 「這筆錢」：數字＋萬（元可省略）或數字＋元／塊
+_AMOUNT = re.compile(r"(?<![\d.])(\d+(?:\.\d+)?)\s*(?:(萬)\s*(?:元|塊)?|(?:元|塊))")
+INVEST_WORDS = ("買", "投入", "投資", "單筆", "定期定額", "ETF", "股票", "存股", "進場", "梭哈")
 
 
 def _plain(message: str) -> str:
@@ -78,3 +83,18 @@ def detect_calcs(message: str) -> list[tuple[str, dict]]:
     if recovery is not None:
         found.append(("recovery_gain", recovery))
     return found
+
+
+def invest_amounts(message: str) -> list[int]:
+    """訊息中所有「數字＋（萬）＋元／塊」的金額（元），去重後依出現順序回傳。"""
+    found: list[int] = []
+    for m in _AMOUNT.finditer(_plain(message)):
+        value = int(round(float(m.group(1)) * (10_000 if m.group(2) else 1)))
+        if value > 0 and value not in found:
+            found.append(value)
+    return found
+
+
+def is_invest_question(message: str, codes: list[str]) -> bool:
+    """訊息是否與投資有關：含投資詞，或 codes（Coordinator 找到的代號）不為空。"""
+    return bool(codes) or any(w in message for w in INVEST_WORDS)

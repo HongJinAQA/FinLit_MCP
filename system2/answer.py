@@ -146,14 +146,19 @@ def answer(
     session_id: str,
     test_case_id: Optional[str] = None,
     run_no: Optional[int] = None,
+    plan_pid: Optional[str] = None,
 ) -> AnswerResult:
-    """知識問答（System 2）；永遠不丟例外。latency_ms 不含寫入資料庫。"""
+    """知識問答（System 2）；永遠不丟例外。latency_ms 不含寫入資料庫。
+
+    plan_pid 為連接的規劃檔案（docs/spec/architecture_profile.md 第 2 節）；None 時不讀財務摘要。
+    """
     start = time.perf_counter()
     model, prompt_version = _settings()
     outcome: TurnOutcome | None = None
     error: str | None = None
     try:
-        req = TurnRequest(mode="qa", user_id=user_id, session_id=session_id, message=message, history=history)
+        req = TurnRequest(mode="qa", user_id=user_id, session_id=session_id, message=message, history=history,
+                          plan_pid=plan_pid)
         outcome, error = _run(req)
         if outcome is not None:
             error = outcome.error
@@ -188,8 +193,9 @@ def coach_reply(
     eval_target: Optional[str] = None,
     test_case_id: Optional[str] = None,
     run_no: Optional[int] = None,
+    plan_pid: Optional[str] = None,
 ) -> CoachResult:
-    """投資練習教練（System 2）；永遠不丟例外。turns.round_no 是呼叫當下帳戶的回合。"""
+    """投資練習教練（System 2）；永遠不丟例外。turns.round_no 是呼叫當下帳戶的回合。plan_pid 同 answer()。"""
     start = time.perf_counter()
     model, prompt_version = _settings()
     outcome: TurnOutcome | None = None
@@ -197,7 +203,8 @@ def coach_reply(
     question = message if message.strip() else DEFAULT_MESSAGES.get(trigger, message)
     try:
         req = TurnRequest(mode="coach", user_id=user_id, session_id=session_id, message=message, history=history,
-                          account_id=account_id, trigger=trigger, pending_orders=pending_orders)
+                          account_id=account_id, trigger=trigger, pending_orders=pending_orders,
+                          plan_pid=plan_pid)
         outcome, error = _run(req)
         if outcome is not None:
             error = outcome.error

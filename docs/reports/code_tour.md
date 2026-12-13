@@ -747,3 +747,35 @@ AI 的方案的流程：第 4 步按「存好我的方案」→ `flow.save_scena
 6. `system2/fallback.py`：`data_items` 依答案卷順序把計算結果、矛盾判定、知識庫摘錄、市場資料轉成一行行文字（最多 5 行），`qa_text`、`coach_text`、`error_text` 組成回覆（D-122）。
 7. `system2/answer.py`：有 outcome 時一律用 `outcome.text`，讓額度用完的降級回覆送得到使用者。
 8. 測試：`tests/test_calc_intent.py`、`tests/test_fallback.py`（新）；`tests/test_audit.py`（A1 查不到、空檢索、A2 參數、A4 歸屬）、`tests/test_citations.py`、`tests/test_coordinator.py`（先算答案卷、Agent 自己呼叫工具、重寫相同就停、重寫時開放工具、降級列出工具結果、額度用完）、`tests/test_system2_answer.py`。
+
+## P0–P1：財務資料連接（D-126 至 D-133，分支 profile-p0-spec、profile-p1-link）
+
+知識問答與投資練習回答前，讀取理財規劃的財務摘要（docs/spec/architecture_profile.md）。讀程式的順序：
+
+1. `app.py`
+   - `MODES`、`MODE_CAPTIONS`：模式順序改為理財規劃練習（預設）、知識問答、投資練習；程式用 `PLAN_MODE`、`QA_MODE`、`PRACTICE_MODE` 判斷模式，不再用索引。
+   - `plan_link_sidebar`：讀網址的 `?pid`，用 `flow.link_status` 決定側欄文字。ready 且勾選「讓 AI 參考我的財務摘要」時，把 pid 記在 `st.session_state["linked_plan_pid"]`。
+   - `linked_pid`：`qa_page`、`_coach` 呼叫 entry 時帶上這個 pid。
+2. `shared/plan/flow.py` 的 `link_status`：none、missing、incomplete、ready。只讀不寫；第 2 步完成才算 ready。
+3. `shared/entry.py` → `system2/answer.py`：`answer`、`coach_reply` 多一個 `plan_pid`，System 1 不傳；`TurnRequest.plan_pid` 帶到 Coordinator。
+4. `system2/coordinator.py`
+   - `prepare_qa` 與 `prepare_coach` 在所有原本的工具之後呼叫 `_plan_link`，所以既有工具的編號不變。
+   - 「這筆錢」的金額：
+     - qa 用 `calc_intent.invest_amounts`，只有剛好一個金額、且 `is_invest_question` 為真時才用；
+     - coach 用 pre_trade 試算的買進金額合計；
+     - 不用學習者檔案（D-128）。
+   - `_plan_link`：
+     - pid 沒有連接 → `NO_SUMMARY_NOTE`；
+     - 有連接 → 簽發只有 D、mode 為 qa／coach 的憑證，呼叫 `get_plan_summary(amount, amount_source, brief=True)`，結果編號放進答案卷，再把 `run.cap` 收回；
+     - 加 `SUMMARY_NOTE`，沒有 invest_check 時再加 `ASK_AMOUNT_NOTE`。
+5. `shared/plan/capability.py`：`Capability.mode`、`issue(..., mode=)`；舊憑證沒有 mode 時視為 plan。
+6. `servers/finlit_profile.py` 的 `get_plan_summary`
+   - amount 大於 0 時呼叫 `calc.investment_check`，結果放在 `invest_check`。
+   - brief 時用 `plan_common.brief_summary`，只留 `BRIEF_SUMMARY_FIELDS`（比率、月數、筆數、燈號），不含任何金額（D-133）。
+   - 存取紀錄的用途依憑證的 mode 寫 `MODE_PURPOSES`。
+7. `shared/plan/calc.py` 的 `investment_check`：share_of_liquid、share_of_assets、surplus_months、exceeds_liquid、emergency_months_after 與燈號、below_min_after、high_interest_first；公式在 formulas，brief 時不給。
+8. 提示詞：`system2/prompts/tutor_v2.md`、`coach_v2.md`（第 5 節原文）；`config.yaml` 指向 v2，`prompt_version` 為 s2-v2。
+9. 測試
+   - `tests/test_profile_link.py`：有 pid、沒有 pid、沒有原始金額、金額規則、incomplete、coach pre_trade、只有 D、答案卷預算、investment_check、金額抽取、工具邊界、側欄、提示詞原文。
+   - `tests/test_profile_live.py`：連線，小陳問「我想拿 5 萬元買 0050，可以嗎？」。
+   - `tests/test_app.py` 的知識問答測試改用 `_qa_app()` 先切到知識問答。
