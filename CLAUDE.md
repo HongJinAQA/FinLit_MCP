@@ -8,6 +8,7 @@
 5. docs/spec/architecture_life.md（模擬財務人生，System 2 改版 L0 建立；改版範圍內以它與 docs/design/s2_revamp_plan.md 為準）
 6. docs/spec/architecture_flow.md（規劃流程修訂，F0 建立；第 1–5 步的流程、評分、提示詞與允許清單以它與 docs/design/plan_flow_revision.md 為準）
 7. docs/spec/architecture_daily.md（每日人生，Y0 建立；模擬財務人生改為 365 天的範圍內以它為準）
+8. docs/spec/architecture_profile.md（財務資料連接，P0 建立；知識問答與投資練習讀取規劃的財務摘要、tutor／coach 提示詞 v2、側欄模式順序的範圍內以它為準）
 
 docs/design/s2_revamp_plan.md 是 System 2 改版計畫（理財規劃練習室 × 模擬財務人生），docs/design/product_design_proposal.md 是理財規劃練習室的產品設計，docs/design/s2_decisions.md 是開發中自行做的決定。開始任何階段或里程碑前，先讀相關章節；規格沒寫到的地方先問，不要自行假設（改版的例外見「S2 改版連續開發」）。
 
@@ -99,6 +100,14 @@ Commit 訊息的里程碑代號為 [Y0] 至 [Y4]，例如 feat(life): [Y1] add d
 | C1 | 資料結構與重跑函式、單元測試 | life-c1-replay |
 | C2 | MCP 工具、教練與允許清單、畫面、連線測試、README、程式導覽、報告 | life-c2-tool |
 Commit 訊息的里程碑代號為 [C0] 至 [C2]，例如 feat(life): [C1] add counterfactual replay。
+
+## 財務資料連接連續開發（使用者於 2026-12-13 授權）
+適用於知識問答與投資練習讀取規劃財務摘要的里程碑 P0 至 P1（docs/spec/architecture_profile.md 第 0.2 節；依老師期末前回饋）。P0 完成後停下來給使用者看；P1 依「S2 改版連續開發」第 1–5 條連續開發；決策接續寫在 docs/design/s2_decisions.md（D-126 起）。
+| 代號 | 內容 | 分支 |
+| --- | --- | --- |
+| P0 | 施工規格、決策、提示詞原文、主文件改定位 | profile-p0-spec |
+| P1 | 實作與測試、連線測試、README、程式導覽、報告 | profile-p1-link |
+Commit 訊息的里程碑代號為 [P0]、[P1]，例如 feat(profile): [P1] link plan summary to qa and coach。
 
 ## Git 與 GitHub
 1. 遠端儲存庫在 GitHub（私有）；main 分支必須隨時可以執行。
