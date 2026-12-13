@@ -1,6 +1,6 @@
 # FinLit-MCP 專題主文件
 
-2026-10-30 · 版本 0.8（草稿，待組內確認）
+2026-12-13 · 版本 1.0（第 1、3、7、10、14 章依老師期末前回饋改定位，見 docs/spec/architecture_profile.md）
 
 > 本文件整理專題的完整說明：問題定義、產品設計、System 1 與 System 2 架構、驗證機制、KPI 與期中期末的準備。施工細節（函式簽名、資料表、驗收指令）仍以各架構書為準，本文件只摘要並附上連結。標示「待確認」的內容需要組內決定後再更新。
 
@@ -21,6 +21,7 @@
 | 0.7 | 2026-10-30 | 練習對齊指南 v3（兩個練習、盲測回放）；新增匿名標的描述與「練習不教選股」的設計說明；流程圖改用代稱 |
 | 0.8 | 2026-10-30 | 對照 m7-onward 的程式修正現況：M7–M11 與 S2 已實作、練習目前用模擬行情、工具鏈改為 fastmcp；記錄刪除 S1+ 的決定；文件已決定但程式尚未跟上的項目標為「待實作」，清單見附錄 C |
 | 0.9 | 2026-11-04 | 程式已跟上：刪除查證模式、A5 與 G-O2 縮小為 165 轉介、ex02 去除詐騙學習目標；提示詞改為只提醒 165 轉介 |
+| 1.0 | 2026-12-13 | 依老師期末前回饋改定位為「以 CFP／FPSB 六步驟為架構的個人理財規劃教練」：第 1 章改寫；新增 3.0 CFP 六步驟對照表；3.1 改為三個功能；7.2、7.4 補上規劃用的三個 Server；新增 7.9「為什麼用 MCP」；第 10 章加衍生比例的隱私風險；14.2 新增 R-05。知識問答與投資練習讀取規劃的財務摘要（docs/spec/architecture_profile.md） |
 
 ### 0.2 與其他文件的關係
 
@@ -63,14 +64,17 @@
 
 ## 1. 專案摘要
 
-FinLit-MCP 是給大學生使用的**第一次投資 AI 助教**，屬於 **EdTech** 領域。學生可以在這裡問投資的成本與報酬，並用虛擬資金和真實歷史行情練習投資。
+FinLit-MCP 是**以 CFP／FPSB 六步驟為架構的個人理財規劃教練**，給第一次自己管錢的大學生與社會新鮮人使用，屬於 **EdTech** 領域。學生在「理財規劃練習」中照理財規劃顧問的服務流程，自己走完界定範圍、蒐集資料、分析、方案比較、寫下規劃書，再到「模擬財務人生」用真實歷史行情過一年，看計畫怎麼被生活考驗。「知識問答」與「投資練習」是規劃中的知識與投資模組：回答投資問題或下單前，AI 先對照學生自己的預備金月數、高利負債與這筆錢占資產的比例（docs/spec/architecture_profile.md）。
 
-大學生主要從社群媒體學理財，而社群上充滿算錯的報酬、誤解的交易成本和過時的規定；學生轉而詢問通用 LLM 時，LLM 本身也會算錯、編造來源、採信學生貼來的假資料，甚至被誘導給出投資建議。本組的 System 1 實測已經觀察到這些缺陷（第 6 章）。
+**定位的轉變（2026-12-13）**：專題原本從「第一次投資 AI 助教」出發。老師在期末前回饋：AI 應掌握使用者的總資產與年收入；在教育目的下，個人資產管理比投資管理重要；應參考 CFP／AFP 的服務流程思考 AI 的角色，並多說明 MCP 架構的優勢。本版把理財規劃放在最前面（側欄預設），投資放進規劃之中（第 3.0 節、第 14.2 節 R-05）。
 
-System 2 以 Model Context Protocol（MCP）把知識庫、市場資料、模擬與計算引擎、學習者檔案封裝成獨立的 Server，並以 Multi-Agent 協作加上 Audit Agent 與 Guardrail 驗證每一則回答。核心設計原則是：
+大學生主要從社群媒體學理財，而社群上充滿算錯的報酬、誤解的交易成本和過時的規定；學生轉而詢問通用 LLM 時，LLM 本身也會算錯、編造來源、採信學生貼來的假資料，甚至被誘導給出投資建議。更根本的是，通用 LLM 不知道學生自己的財務狀況，只能回答「ETF 是什麼」，答不了「我現在該不該拿這筆錢去投資」。本組的 System 1 實測已經觀察到這些缺陷（第 6 章）。
+
+System 2 以 Model Context Protocol（MCP）把知識庫、市場資料、模擬與計算引擎、學習者檔案、理財檔案與模擬人生封裝成獨立的 Server，並以 Multi-Agent 協作加上 Audit Agent 與 Guardrail 驗證每一則回答。同一份財務資料經權限分級的工具提供給規劃教練、資料蒐集員、報告撰寫員、評分員、人生教練、知識問答助教與投資練習教練（第 7.9 節）。核心設計原則是：
 
 - **LLM 負責說話，程式負責算帳**：所有數字來自工具，LLM 只負責解釋。
 - **先查證，再引導**：系統先用工具算出正確答案，助教再根據這份答案引導學生思考，而不是直接給答案。
+- **學生是自己的規劃師**：AI 依 CFP 流程扮演教練與查核者，不替學生做決定（第 3.0 節）。
 
 ---
 
@@ -154,12 +158,29 @@ LLM 不可靠的部分（計算、事實、來源、規則遵守）則交給工�
 
 ## 3. 產品設計
 
-### 3.1 兩個功能
+### 3.0 以 CFP／FPSB 六步驟為架構
+
+國際理財規劃顧問認證協會（FPSB）的理財規劃流程（ISO 22222 也採六步驟；台灣理財顧問認證協會 FPAT 的 CFP／AFP 認證以這個流程為基礎，原文出處待組員核對）是：1 建立並界定客戶關係，2 蒐集客戶資料，3 分析與評估財務狀況，4 發展並提出理財規劃建議，5 執行理財規劃建議，6 監控規劃。理財規劃練習的 6 步（shared/plan/flow.py 的 `STEP_TITLES`）照這個順序設計，但把角色對調：**學生自己當規劃師**，AI 是教練、資料整理員與查核者。真正的規劃顧問會「提出建議」，本系統在第 4、5 步刻意不給建議（A6、A10），只讓學生看清楚取捨並寫下自己的理由，這是教育目的與顧問服務的差異。
+
+| FPSB 六步驟 | 本系統（flow.STEP_TITLES） | 畫面 | AI 的角色 | MCP Server（主要工具） |
+| --- | --- | --- | --- | --- |
+| 1 建立並界定客戶關係 | 1 界定範圍 | 選範圍（現金流與負債管理）、確認不處理的項目 | 規劃教練：說明這次處理什麼、不處理什麼 | finlit-profile（validate_plan_profile）、finlit-knowledge（search_docs） |
+| 2 蒐集客戶資料 | 2 蒐集資料 | 對話式蒐集＋資料確認表 | 資料蒐集員（system2/agents/intake.py）：把對話整理成確認表，使用者按確認才寫入 | finlit-profile（validate_plan_profile） |
+| 3 分析與評估財務狀況 | 3 初步分析報告 | 健檢燈號、AI 初步分析報告、學生自己排優先順序 | 報告撰寫員（system2/agents/report_writer.py）：只解釋程式算好的指標；教練用提問引導 | finlit-profile（get_plan_summary）、finlit-plan（plan_cashflow、plan_emergency_fund、plan_debt_payoff） |
+| 4 發展並提出建議 | 4 方案試算與比較 | 學生的方案、AI 的第二個方案、比較表與衝擊測試 | 方案提出者（system2/agents/alt_planner.py）＋教練：說明差異，不說哪個比較好 | finlit-profile（try_allocation、get_plan_scenarios） |
+| 4 提出建議（含學生的承諾）／5 執行 | 5 我的規劃書 | 三欄理由（目標、為什麼選這個方案、接受的取捨） | 取捨草擬（tradeoff_writer.py）＋評分員（plan_grader.py）：依評分規準回饋，不替學生寫 | finlit-profile（get_plan_scenarios、try_allocation）、finlit-practice（get_plan_step） |
+| 5 執行／6 監控 | 6 模擬財務人生 | 365 天的每日人生、年終燈號、平行人生「如果當初…」 | 人生教練（life_coach_v2）與年終評等（life_reviewer.py）：對照計畫與實際行為 | finlit-practice（get_life_day、get_behaviors、get_life_review、replay_counterfactual）、finlit-profile（get_fact_sheet） |
+| 2–3 的延伸 | 知識問答、投資練習（規劃中的知識與投資模組） | 側欄的第 2、3 個模式 | 助教／投資練習教練：回答投資問題或下單前，先對照財務摘要 | finlit-profile（get_plan_summary，只有 D）、finlit-knowledge、finlit-market、finlit-sim、finlit-learner |
+
+### 3.1 三個功能
+
+側欄的順序是理財規劃練習（預設）、知識問答、投資練習；投資練習的說明是「規劃中的投資模組」。
 
 | 功能 | 學生做什麼 | System 1（現況或 v2 規劃） | System 2 升級 |
 | --- | --- | --- | --- |
-| 知識問答 | 用自然語言問投資基礎問題 | naive RAG：檢索前 3 段拼進提示詞；代號與利率關鍵字觸發市場資料（M0–M4、M6 已完成，M5 待合併） | 工具取得資料、引用由系統產生、Audit 查核數字與來源 |
-| 投資練習與教練 | 用虛擬資金與歷史行情走完一個練習（例如 12 個月的定期定額），下單前與每回合結束時和教練討論 | 模擬引擎算出真實數字；教練只拿到帳戶狀態與價格表的文字，自己推算（M7–M11 已實作；行情目前為模擬資料，見第 3.2 節） | 教練透過工具取得引擎數字；先查證再引導；Audit 比對教練的數字 |
+| 理財規劃練習（含模擬財務人生） | 照 CFP 六步驟整理自己（或範例人物）的收支、負債與預備金，寫下規劃書，再過一年模擬人生 | 不提供（只有 System 2） | 數字全部來自 shared/plan 與 shared/life；教練、評分員依步驟取得不同權限的工具（docs/spec/architecture_plan.md、architecture_flow.md、architecture_daily.md） |
+| 知識問答 | 用自然語言問投資基礎問題 | naive RAG：檢索前 3 段拼進提示詞；代號與利率關鍵字觸發市場資料（M0–M4、M6 已完成，M5 待合併） | 工具取得資料、引用由系統產生、Audit 查核數字與來源；連接規劃檔案時，先對照財務摘要 |
+| 投資練習與教練 | 用虛擬資金與歷史行情走完一個練習（例如 12 個月的定期定額），下單前與每回合結束時和教練討論 | 模擬引擎算出真實數字；教練只拿到帳戶狀態與價格表的文字，自己推算（M7–M11 已實作；行情目前為模擬資料，見第 3.2 節） | 教練透過工具取得引擎數字；先查證再引導；Audit 比對教練的數字；下單前對照「如果這是真的錢」占資產的比例 |
 10/30 曾經討論加入「查證模式」（貼上社群貼文、逐句查證），後來因為詐騙與錯誤資訊查證的範圍太大，足以另成一個系統，決定不做（第 14.2 節 R-04、附錄 F）。
 
 ### 3.2 使用者流程
@@ -549,10 +570,15 @@ flowchart LR
     MC --> M["finlit-market<br/>證交所與央行資料"]
     MC --> S["finlit-sim<br/>計算與模擬引擎"]
     MC --> L["finlit-learner<br/>學習者檔案"]
+    MC --> P["finlit-profile<br/>理財檔案（D／R／W 憑證）"]
+    MC --> PL["finlit-plan<br/>規劃計算"]
+    MC --> PR["finlit-practice<br/>規劃進度與模擬人生"]
     K --> CH[("Chroma")]
     M --> API[("證交所、央行 API")]
     S --> DB[("SQLite")]
     L --> DB
+    P --> DB
+    PR --> DB
     CO --> LOG[("SQLite<br/>Verification Log")]
 ```
 
@@ -608,8 +634,11 @@ sequenceDiagram
 | finlit-market | `resolve_name(name)` → 代號；`get_quote(code)`；`get_valuation(code)`；`get_policy_rate(kind)` | 證交所 OpenAPI、央行開放資料 | 唯讀；抓取失敗回傳 failed，不回傳舊值冒充 | R5-1、R5-2、R5-3 |
 | finlit-sim | 計算：`fv_monthly`、`required_annual_rate`、`annualized_return`、`recovery_gain`、`trade_cost`；練習：`get_account`、`preview_trade`、`get_snapshot`、`compare_strategies` | shared/sim 模擬引擎（與 System 1 共用） | 只能查詢與試算，不能成交或前進回合 | R7-1、R7-2 |
 | finlit-learner | `get_profile(user_id)`、`update_profile(user_id, field, value)`（欄位白名單）、`log_attempt(user_id, topic, result)` | SQLite | 只能存取目前的 user_id | R9-1 |
+| finlit-profile | `get_plan_summary(amount, amount_source, brief)`、`try_allocation`、`get_plan_scenarios`、`validate_plan_profile`、`get_plan_raw`、`propose_plan_update`、`get_fact_sheet` | shared/plan、shared/life（SQLite） | 能力憑證：D 衍生數值、R 原始金額（使用者同意）、W 只能提出變更；沒有 profile_id 參數 | 理財規劃、知識問答與投資練習的財務摘要 |
+| finlit-plan | `plan_cashflow`、`plan_emergency_fund`、`plan_debt_payoff`、`plan_variance` | shared/plan 的公式 | 純計算，不讀檔案 | 理財規劃第 3 步起 |
+| finlit-practice | `get_plan_step`、`get_life_month`、`get_life_day`、`get_behaviors`、`get_life_review`、`replay_counterfactual` | shared/plan、shared/life（SQLite） | 能力憑證 D；只讀 | 規劃進度、模擬財務人生、平行人生 |
 
-**為什麼用 MCP，而不是直接在程式裡寫 function calling**：工具可以被不同 Agent 重用（教練和 Audit 都呼叫 finlit-sim）；權限可以按 Server 分開設定；每個 Server 可以單獨測試；之後換資料來源只需要改對應的 Server。
+**為什麼用 MCP，而不是直接在程式裡寫 function calling**：見第 7.9 節。
 
 ### 7.5 Agent 分工
 
@@ -662,6 +691,20 @@ sequenceDiagram
 - 新增資料來源只需要新增或修改一個 MCP Server，Agent 不需要改。
 - Audit 規則彼此獨立，可以單獨開關並分別量測各自增加的延遲。
 - 模擬引擎同時是練習的計算核心、MCP 工具的後端，以及評分的標準答案來源。
+
+### 7.9 為什麼用 MCP
+
+直接在程式裡寫 function calling 也能讓 LLM 呼叫函式。本專題用 MCP，是因為下列五件事都需要「工具在獨立的 Server、呼叫經過同一個 Client、參數由系統綁定」才做得到或做得乾淨：
+
+| 優勢 | 做法 | 程式位置 |
+| --- | --- | --- |
+| 權限分級 | 理財檔案的工具沒有 profile_id 參數，只從 Coordinator 簽發的能力憑證取得身分與等級（D 衍生數值、R 原始金額、W 只能提出變更）。憑證、user_id、caller 是綁定參數，LLM 看不到也改不了。知識問答與投資練習的憑證只有 D，即使使用者同意讓規劃教練讀原始金額也一樣 | shared/plan/capability.py（issue、verify）；servers/plan_common.py（authorize、has_raw、DERIVED_SUMMARY_FIELDS）；servers/common.py 的 BOUND_PARAMS；system2/plan_prepare.py 的 levels_for |
+| A3 查核 | 每一筆工具結果都有編號、source 與 status，放進答案卷；Audit 以程式規則比對回答中的數字能不能對應到工具結果（A3）、引用的句子是否出現在被引用的結果中（A2）。數字來自同一組 MCP 工具，查核者和回答者看的是同一份證據 | system2/coordinator.py 的 _Run.tool；system2/mcp_client.py 的 call_record；system2/audit.py 的 a1_citation_exists、a2_citation_matches、a3_numbers_grounded |
+| log_access 存取紀錄 | 理財檔案的每次讀取都在 Server 端寫一筆紀錄：工具、等級、欄位、用途、呼叫者（Coordinator 或 Agent）。使用者在「資料與隱私」頁看得到誰讀了什麼；紀錄寫在 Server 端，Agent 繞不過去 | servers/plan_common.py 的 log_access；shared/db.py 的 log_plan_access；ui/plan_page.py 的「資料與隱私」頁 |
+| 無狀態 | 固定使用 MCP 2026-07-28 修訂版（無狀態）；Server 不保存跨請求的狀態，身分與權限每次都由憑證帶入，憑證 60 秒過期。任何一個 Server 重啟或換掉，都不影響其他 Server 與進行中的對話 | system2/mcp_client.py 的 MCP_PROTOCOL 與 Client(mode=MCP_PROTOCOL)；servers/common.py（register_tools、run_stdio）；config.yaml 的 plan.cap_ttl_s |
+| 同一份財務資料供多個 Agent 使用 | 理財檔案只有一份，經 finlit-profile 提供給規劃教練、人生教練、知識問答助教與投資練習教練；每個 Agent 依自己的角色拿到不同的工具與權限，算法也只有一套（shared/plan），畫面、工具與 Audit 的數字一定一致。知識問答與投資練習接上規劃的財務摘要時，只需要在 Coordinator 多呼叫一次 get_plan_summary，不必複製資料或另寫算法 | system2/plan_prepare.py、system2/life_prepare.py、system2/coordinator.py 的 prepare_qa、prepare_coach（docs/spec/architecture_profile.md 第 3 節）；servers/finlit_profile.py |
+
+另外兩個一般性的好處：每個 Server 可以單獨測試（tests/test_server_*.py、tests/test_plan_servers.py；test_server_sim.py 直接建立 fastmcp.Client），換資料來源只需要改對應的 Server。
 
 ---
 
@@ -746,6 +789,7 @@ System 1 與 System 2 用同一份測試集，每題跑 3 次。「S1 探測」�
 | 查核者本身出錯 | Audit 誤判或誤擋 | 數字與來源查核以程式規則執行；誤拒率監控；Audit 規則有獨立單元測試 |
 | 模型限制 | 小模型能力有限、免費額度每日 10,000 Neurons（00:00 UTC 重置）；GLM-4.7-flash 輸入每百萬 token 5,500 Neurons、輸出 36,364 Neurons，以輸入 2,000、輸出 500 token 估算，S1 每日約 340 次呼叫（原本的 Qwen3 約 400 次）；S2 每則回答會呼叫多次 LLM，可回答的次數更少，實際值待實測 | 計算與事實交給工具；Context 預算；額度用完時明確提示；展示備錄影 |
 | 隱私 | 學習者紀錄可能含財務狀況 | 只存必要欄位；測試使用虛構資料；不連真實帳戶 |
+| 衍生比例推回金額 | 知識問答與投資練習只讀 D 等級的財務摘要，但「這筆錢 ÷ 占流動資產的比例」可以推回大約的流動資產 | 明細不進 LLM；每次讀取寫存取紀錄並註明用途；使用者可以在側欄取消連接；匿名 pid、不存真實姓名（docs/spec/architecture_profile.md 第 4.4 節） |
 | 過度信任 | 學生把 AI 當成專業建議 | 回答附來源與資料日期；「教育用途、不構成投資建議」提示；回答附官方網址，教學生自己查 |
 | 學生真的遇到詐騙 | 本系統不做詐騙教學，但學生可能帶著可疑訊息來問 | A5 偵測詐騙特徵，固定轉介 165 反詐騙專線，不視而不見 |
 
@@ -883,6 +927,14 @@ S2-1 至 S2-7 已在 m7-onward 實作完成。注意 commit 紀錄使用的是 0
 - 決定：刪除查證模式與 F 單元，學習單元收斂為 D、E。F 中仍有用途的內容保留：存款保險與「沒有保證獲利」併入 E-03；「保證獲利」等詞改為 Guardrail 規則；A5 縮小為固定轉介 165，不做詐騙教學。其餘線索移到附錄 F。
 - 區分：詐騙教育（教學生辨識詐騙）拿掉；系統安全（系統本身不採信假資料、不被注入、不給投資建議，即 D2、D3、D4）完整保留，這是期末驗證流程的核心。
 - 反思：功能的價值要和它占用的範圍一起衡量；拿掉一個功能時，要分清楚哪些部分其實屬於系統的基本安全，不能一起拿掉。D8 是真實觀察到的缺陷，保留在缺陷紀錄中並標明處理方式，而不是刪除。
+
+**R-05：老師的期末前回饋——從投資助教到個人理財規劃教練（2026-12-13）**
+
+- 回饋：AI 應掌握使用者的總資產與年收入；教育目的下，個人資產管理比投資管理重要；參考 CFP／AFP 的服務流程，思考 AI 的角色；多說明 MCP 架構的優勢。
+- 發現的問題：理財規劃練習已經照六步驟蒐集了收入、支出、資產、負債與保險，但知識問答與投資練習只讀 finlit-learner 的學習者檔案（投資期間、可投資金額、預算、風險偏好），兩邊用不同的身分（展示帳號與 `?pid`），沒有連接。使用者問「拿 5 萬元買 0050 可以嗎」時，AI 不知道他的預備金不到 2 個月、還有高利負債，只能回答 ETF 的一般知識，等於又回到「投資管理優先」。側欄的順序（知識問答、投資練習、理財規劃）也傳達了同樣的優先順序。主文件仍停在 10 月「第一次投資 AI 助教」的定位，沒有說明 MCP 在規劃中的角色。
+- MCP／Agent 驗證機制：知識問答與投資練習在 Coordinator 中多呼叫一次 finlit-profile.get_plan_summary（只有 D 權限，不含原始金額），編號放進答案卷，A3 照樣比對數字；「這筆錢占流動資產的比例」「投入後的預備金月數」由 shared/plan/calc 計算，不由 LLM 推算；提示詞 v2 新增「先對照預備金月數、高利負債與這筆錢占資產的比例，沒有財務摘要時請使用者先完成蒐集資料」；每次讀取寫存取紀錄並註明「知識問答」或「投資練習」。
+- 重構結果：側欄改為理財規劃練習（預設）、知識問答、投資練習，投資練習的說明是「規劃中的投資模組」；主文件第 1、3 章改定位為「以 CFP／FPSB 六步驟為架構的個人理財規劃教練」，新增六步驟對照表（第 3.0 節）；第 7.9 節逐點說明 MCP 的優勢與程式位置。實作與連線測試的結果記在 docs/reports/s2_profile_link_report.md（P1）。
+- 反思：「AI 掌握總資產與年收入」和本專題的隱私設計（AI 預設只看衍生數值）看起來衝突。我們的取捨是：AI 掌握的是**由程式算好的相對位置**（預備金月數、負債比、這筆錢占資產的多少），而不是每一筆金額；要看原始金額時，使用者在規劃模式中明確同意，並留下紀錄。MCP 讓這個取捨可以被執行與稽核，而不是只寫在提示詞裡。
 
 ---
 
