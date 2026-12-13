@@ -299,7 +299,8 @@ def _finish_year_fast(pid: str) -> None:
 
 
 def test_what_if_panel_shows_two_curves_table_and_coach(monkeypatch: pytest.MonkeyPatch) -> None:
-    """年終的「如果當初…」：選一天與另一個選項 → 重跑 → 兩條曲線、對照表、分歧說明與教練解釋（假教練）。"""
+    """年終的「如果當初…」：選一天與另一個選項 → 重跑 → 「軌跡比較」區塊有三個 metric（年底淨值、預備金月數、
+    平均儲蓄率）、兩張圖（曲線與每月差額）、對照表、分歧說明與教練解釋（假教練；D-136）。"""
     import shared.entry as entry
     from system2.plan_answer import PlanReply
 
@@ -324,8 +325,12 @@ def test_what_if_panel_shows_two_curves_table_and_coach(monkeypatch: pytest.Monk
     assert option.options and "其他（自己寫）" not in option.options
     _button(app, "重跑這一年").click().run()
     assert not app.exception
-    assert _charts(app) == charts + 1
+    assert _charts(app) == charts + 2
+    metrics = [m.label for m in app.metric]
+    assert metrics == ["年底淨值", "預備金月數", "平均儲蓄率"]
+    assert app.metric[0].delta   # 年底淨值的差額一定有；儲蓄率可能是 None
     text = _page_text(app)
+    assert "軌跡比較" in text and "每月差額（如果當初 − 原本）" in text
     assert "如果當初" in text and "差額" in text and "年底淨值" in text and "的事件因此不同" in text
     assert "兩條路線用的是同一段行情" in text
     assert asked and asked[0]["trigger"] == "counterfactual" and asked[0]["counterfactual"]["day"] == day

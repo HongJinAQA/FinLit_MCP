@@ -785,3 +785,11 @@ AI 的方案的流程：第 4 步按「存好我的方案」→ `flow.save_scena
 - `system2/coordinator.py` 的 `SUMMARY_NOTE`：財務摘要讀得到時放進答案卷的說明。要求回答依序寫四句（比例與月數、高利負債、知識庫的預備金參考範圍、一個問題），不得出現「建議先」「高風險」等字。提示詞檔 tutor_v2、coach_v2 不變。
 - `_plan_link` 在 get_plan_summary 之後固定呼叫一次 `search_docs(EMERGENCY_QUERY, k=1)`，讓回答引用得到 A-01 的「3 至 6 個月生活費」。沒有 pid、檔案未完成或摘要讀取失敗時不查。
 - 測試：`tests/test_profile_link.py::test_summary_note_tone_and_no_a10`（說明的句子、什麼情況不查、qa 與 coach 不啟用 A10）；`tests/test_profile_live.py` 多驗證「高利」、沒有「建議先」與「高風險」。
+
+### fix-cf-chart：「如果當初…」結果畫面（D-136）
+
+- `ui/life_page.py`
+  - `_what_if_result(cf, reply, pid)`：把結果放進有框的「軌跡比較」區塊。依序是三個 metric（`_cf_metrics`）、兩張圖（`_curve_chart`）、對照表（燈號不同的列用 Styler 標色）、分歧說明、教練解釋。
+  - `_month_ends` 用 `daily.context(pid).market` 的 `month_day`、`last_day_of_month` 取每月月底。
+  - `_curve_chart` 是 vega-lite 的三層圖：area 填色、fold 後的 line + point、改選月份的虛線與文字；下方是每月差額的長條圖。
+- 測試：`tests/test_life_app.py::test_what_if_panel_shows_two_curves_table_and_coach` 確認三個 metric 與多兩張圖。
