@@ -1,6 +1,6 @@
 # 財務資料連接 施工規格（知識問答與投資練習讀取規劃的財務摘要）
 
-版本：P0（2026-12-13）。範圍內（知識問答與投資練習讀取理財規劃的財務摘要、tutor／coach 提示詞 v2、側欄模式順序）以本文件為準；沒有提到的部分沿用 docs/spec/architecture_s2.md、architecture_plan.md 與 architecture_flow.md。決策接續寫在 docs/design/s2_decisions.md（D-126 起）。
+版本：P0（2026-12-13）；P0 審閱修正（2026-12-13：「這筆錢」只取訊息中唯一的金額、不用學習者檔案；勾選框註明；brief 不含任何金額）。範圍內（知識問答與投資練習讀取理財規劃的財務摘要、tutor／coach 提示詞 v2、側欄模式順序）以本文件為準；沒有提到的部分沿用 docs/spec/architecture_s2.md、architecture_plan.md 與 architecture_flow.md。決策接續寫在 docs/design/s2_decisions.md（D-126 起）。
 
 ## 0. 文件說明
 
@@ -65,9 +65,9 @@ def link_status(profile_id: str | None) -> LinkStatus:
 | none | 網址沒有 `?pid` | 「尚未連接理財規劃。到「理財規劃練習」完成「蒐集資料」後，AI 回答投資問題時會先對照你的預備金與負債。」 | None |
 | missing | 有 `?pid`，但檔案不存在（service.load_profile 為 None） | 同 none，並移除網址的 `?pid`（與 plan_page._pid 相同） | None |
 | incomplete | 檔案存在，但第 2 步「蒐集資料」還沒完成（2 不在 StepState.completed） | 「已有理財規劃檔案，但還沒完成「蒐集資料」，AI 還不能參考你的財務摘要。」 | None |
-| ready | 檔案存在，且第 2 步已完成 | 「已連接理財規劃（第 2 步已完成）。AI 只會讀取衍生數值與比例，不會讀取每一筆金額。」＋勾選框 | 勾選時為 pid；取消勾選時為 None |
+| ready | 檔案存在，且第 2 步已完成 | 「已連接理財規劃（第 2 步已完成）。」＋勾選框 | 勾選時為 pid；取消勾選時為 None |
 
-- ready 時的勾選框：標籤「讓 AI 參考我的財務摘要」，預設勾選，key `link_plan_summary`。取消勾選等同 none，讓使用者可以隨時不讓 qa、coach 讀取。
+- ready 時的勾選框：標籤「讓 AI 參考我的財務摘要」，預設勾選，key `link_plan_summary`；旁邊（勾選框的 help 與下方 caption）註明「只讀比率與月數，不含金額」。這句話成立，是因為 qa、coach 一律用 brief 讀取，brief 不含任何金額（第 4.3 節）。取消勾選等同 none，讓使用者可以隨時不讓 qa、coach 讀取。
 - 側欄區塊標題「財務資料」，放在「展示帳號」下方；只在 qa 與 coach 模式顯示。
 - 只有 ready 且勾選時，才把 pid 傳給 entry；其他狀態一律傳 None。**Coordinator 也再檢查一次** `link_status(pid) == "ready"`（第 3.1 節），所以直接呼叫 entry 的程式（測試、批次腳本）不能繞過第 2 步。
 
@@ -121,18 +121,21 @@ def _plan_link(run: _Run, sheet: AnswerSheet, amount: int, source: AmountSource)
 
 | 模式與觸發 | amount | amount_source |
 | --- | --- | --- |
-| qa，訊息中有投資金額 | `calc_intent.invest_amount(message)` 抽出的第一個金額（元） | `message` |
-| qa，訊息中沒有金額，學習者檔案有 investable_amount | investable_amount | `learner_profile` |
+| qa，訊息與投資有關，且**剛好有一個**金額 | 那個金額（元） | `message` |
+| qa，沒有金額或有多個金額 | 0（不計算 invest_check） | `none` |
 | coach，trigger 為 pre_trade | preview_trade 結果中買進的 `amount` 合計（TradeLine.side 為 buy） | `order` |
-| coach，其他觸發 | 學習者檔案的 investable_amount | `learner_profile` |
-| 以上都沒有 | 0 | `none` |
+| coach，其他觸發 | 0（不計算 invest_check） | `none` |
 
-`calc_intent.invest_amount(message: str) -> int | None`（新增，只用正規表示式）：
+**不使用學習者檔案（finlit-learner，user_id）的 investable_amount**：它和 pid 是不同身分的資料，混用會把展示帳號的數字套到另一個人的財務檔案上（D-128）。
 
-- 抽「數字＋（萬）＋元／塊」的金額，例如「5 萬元」「50,000 元」「3000塊」。千分位用既有的 `_plain` 去掉。
-- 金額前後 12 個字內要有投資詞：買、投入、投資、單筆、定期定額、ETF、股票、存股、進場、梭哈，或 4–6 位數代號。
-- 排除「每月」「月薪」「薪水」「月收入」「房租」後面的金額。這些是收入或支出，不是要投入的錢。
-- 沒有符合的金額時回傳 None；超過 1 億元時回傳 None。
+`calc_intent.invest_amounts(message: str) -> list[int]`（新增，只用正規表示式）：
+
+- 抽出訊息中所有「數字＋（萬）＋元／塊」的金額，例如「5 萬元」「50,000 元」「3000塊」。千分位用既有的 `_plain` 去掉。
+- 回傳去重後的金額清單（元），依出現順序。
+
+`calc_intent.is_invest_question(message: str) -> bool`：訊息含投資詞（買、投入、投資、單筆、定期定額、ETF、股票、存股、進場、梭哈）或 4–6 位數代號（find_codes）。
+
+qa 只有在 `is_invest_question(message)` 且 `len(invest_amounts(message)) == 1` 時用那個金額；超過 1 億元時視為沒有金額。沒有或有多個金額時不計算 invest_check，只給預備金月數與高利負債，並以 ASK_AMOUNT_NOTE 請使用者說明打算投入的金額。
 
 ### 3.4 系統區說明（原文）
 
@@ -143,9 +146,11 @@ NO_SUMMARY_NOTE = ("財務摘要：本輪沒有使用者的財務摘要（尚未
                    "如果問題與投資或下單有關，請照規則中「沒有財務摘要時」的做法處理。")
 SUMMARY_NOTE = ("財務摘要：get_plan_summary 的工具結果是這位使用者在「理財規劃練習」整理的財務狀況，只有衍生數值與比例。"
                 "invest_check 是「這筆錢」（來源見 amount_source）相對於他的資產與預備金的比較。")
+ASK_AMOUNT_NOTE = ("財務摘要沒有 invest_check：訊息中沒有、或有不只一個打算投入的金額。"
+                   "如果問題與投資或下單有關，請只對照預備金月數與高利負債，並請使用者說明打算投入多少錢。")
 ```
 
-有 get_plan_summary 結果（status 不是 failed）時加 SUMMARY_NOTE，否則加 NO_SUMMARY_NOTE。兩者都經 `sheet.notes` 插在資料區之後（與 TRIGGER_NOTES 相同的方式）；coach 的 TRIGGER_NOTES 在前。
+有 get_plan_summary 結果（status 不是 failed）時加 SUMMARY_NOTE，並在沒有 invest_check 時再加 ASK_AMOUNT_NOTE；否則加 NO_SUMMARY_NOTE。兩者都經 `sheet.notes` 插在資料區之後（與 TRIGGER_NOTES 相同的方式）；coach 的 TRIGGER_NOTES 在前。
 
 ### 3.5 Context 預算
 
@@ -171,8 +176,7 @@ def investment_check(profile: PlanProfile, amount: int, rules: PlanRules) -> Cal
 
 | 欄位 | 公式 | 沒有分母時 | 說明 |
 | --- | --- | --- | --- |
-| amount | 照抄參數 | — | 使用者自己提供的數字（訊息、下單或學習者檔案），不是規劃檔案的原始金額 |
-| amount_source | 照抄參數 | — | message／order／learner_profile |
+| amount_source | 照抄參數 | — | message／order（amount 本身只在工具參數中，不放進 data） |
 | share_of_liquid | ratio(amount ÷ 流動資產) | 流動資產為 0 → None | 「這筆錢占流動資產的比例」 |
 | share_of_assets | ratio(amount ÷ 資產合計) | 資產為 0 → None | 「這筆錢占總資產的比例」 |
 | surplus_months | round(amount ÷ 每月結餘, 1) | 結餘 ≤ 0 → None | 「相當於幾個月的結餘」 |
@@ -191,15 +195,15 @@ def get_plan_summary(amount: int = 0, amount_source: AmountSource = "none", brie
                      cap: str = "", caller: Caller = "agent") -> ToolResult:
 ```
 
-- `AmountSource = Literal["none", "message", "order", "learner_profile"]`。
+- `AmountSource = Literal["none", "message", "order"]`。
 - `amount`：0–100,000,000；超過時丟 ValueError，回傳 BAD_ARGS。
-- `brief=True` 時 data 不含 `formulas`，其他欄位不變。規劃模式照舊不傳，所以結果與現在相同。
+- `brief=True` 時 data **不含任何金額**，只留比率、月數、筆數、燈號與清單：savings_rate、emergency_months、debt_service_ratio、high_interest_count、debt_to_asset_ratio、goal_need_ratio、protection_gap、lights、invest_check、detail_level、calc_id、rule_version。不含 formulas，也不含 surplus、emergency_gap_min、emergency_gap_target、high_interest_monthly_interest、goal_invest_monthly（`BRIEF_SUMMARY_FIELDS`，servers/plan_common.py）。brief 時即使憑證有 R 也照 brief。規劃模式照舊不傳，所以結果與現在相同。
 - 公式名稱加進 `DERIVED_FORMULAS`：「投入占流動資產」「投入占總資產」「相當於幾個月結餘」「投入後預備金月數」。沒有 R 權限時照舊去掉 substituted（brief 時整個不給）。
 
 ### 4.4 隱私
 
-- 答案卷**不得**出現規劃檔案的原始金額：每一項收入、支出、資產、負債的金額，以及 income_total、living_expenses、min_payments、outflow、liquid_assets、asset_total、debt_total、high_interest_debt、net_worth（第 8.1 節的測試 3 逐一比對）。
-- 已知限制：amount 是使用者自己提供的數字，`amount ÷ share_of_liquid` 可以推回大約的流動資產。這和現有 D 摘要中的「預備金差額」「每月結餘」一樣是衍生數值，仍然受 D 等級的保護：明細不進 LLM、每次讀取都寫存取紀錄。這項限制寫進主文件第 10 章。
+- 答案卷**不得**出現規劃檔案的原始金額：每一項收入、支出、資產、負債的金額，以及 income_total、living_expenses、min_payments、outflow、liquid_assets、asset_total、debt_total、high_interest_debt、net_worth；brief 另外排除第 4.3 節列的衍生金額（第 8.1 節的測試 3 逐一比對欄位名稱與數值）。
+- 已知限制：amount 是使用者自己提供的數字，`amount ÷ share_of_liquid` 可以推回大約的流動資產；`share_of_assets` 同理可推回總資產。明細仍不進 LLM、每次讀取都寫存取紀錄、使用者可以取消連接。這項限制寫進主文件第 10.1 節「已知限制」。
 - 存取紀錄：`log_access(capability, "get_plan_summary", "D", fields, purpose, caller)`。
   - fields：有 invest_check 時為 `["summary", "invest_check"]`，否則為 `["summary"]`。
   - purpose：憑證的 mode 為 qa 時寫「知識問答：回答前對照財務摘要」，為 coach 時寫「投資練習：回答前對照財務摘要」，為 plan 時照舊為 None。
@@ -290,7 +294,7 @@ docs/spec/project_master.md 的修改：
 | 7.2 | 架構圖加上 finlit-profile、finlit-plan、finlit-practice |
 | 7.4 | 「為什麼用 MCP」改寫並移到 7.9，7.4 的表格補上三個規劃用的 Server |
 | 7.9（新增） | 為什麼用 MCP：權限分級、A3 查核、log_access、無狀態、同一份財務資料供多個 Agent 使用；每一點附程式位置 |
-| 10 | 風險表加一列：衍生比例可推回大約金額（第 4.4 節） |
+| 10 | 風險表加一列；新增 10.1「已知限制」：衍生比例可推回大約金額（第 4.4 節） |
 | 14.2 | 新增 R-05：老師的期末前回饋與修正 |
 
 ## 8. 驗收（需求第 5 項）
@@ -301,16 +305,17 @@ docs/spec/project_master.md 的修改：
 
 | # | 測試 | 內容 |
 | --- | --- | --- |
-| 1 | test_qa_with_pid_calls_plan_summary | 建立 persona 檔案並完成第 2 步，qa 訊息「我想拿 5 萬元買 0050 可以嗎？」→ records 最後一筆是 get_plan_summary，有編號；invest_check.amount 為 50000、amount_source 為 message；notes 含 SUMMARY_NOTE；存取紀錄多一筆 purpose 為「知識問答：…」、level 為 D |
+| 1 | test_qa_with_pid_calls_plan_summary | 建立 persona 檔案並完成第 2 步，qa 訊息「我想拿 5 萬元買 0050 可以嗎？」→ records 最後一筆是 get_plan_summary，有編號；args 的 amount 為 50000、amount_source 為 message，data 有 invest_check；notes 含 SUMMARY_NOTE、不含 ASK_AMOUNT_NOTE；存取紀錄多一筆 purpose 為「知識問答：…」、level 為 D |
 | 2 | test_qa_without_pid_skips_plan_summary | plan_pid 為 None → 沒有任何 get_plan_summary 呼叫（records 與 aux_records 都沒有）；notes 含 NO_SUMMARY_NOTE；其餘工具與編號和沒有本改版時相同 |
-| 3 | test_answer_sheet_has_no_raw_amounts | 測試 1 的答案卷（records 的 args 與 data 全部序列化）不含第 4.4 節列出的任何原始金額與欄位名稱 |
+| 3 | test_answer_sheet_has_no_raw_amounts | 測試 1 的答案卷（records 的 data 全部序列化）不含第 4.4 節列出的任何原始金額與欄位名稱，也不含 brief 排除的衍生金額欄位 |
+| 3b | test_qa_amount_rules | 沒有金額（「0050 適合我嗎？」）、兩個金額（「5 萬元還是 10 萬元買 0050？」）→ 照樣呼叫 get_plan_summary，但 amount 為 0、沒有 invest_check，notes 含 ASK_AMOUNT_NOTE；學習者檔案設定 investable_amount 也不會被使用 |
 | 4 | test_incomplete_profile_is_not_linked | 第 2 步未完成的 pid → link_status 為 incomplete，Coordinator 不呼叫 |
-| 5 | test_coach_pre_trade_uses_order_amount | coach pre_trade：amount 為買進金額合計、amount_source 為 order；盲測的 blind_terms 不出現在財務摘要中 |
+| 5 | test_coach_pre_trade_uses_order_amount | coach pre_trade：amount 為買進金額合計、amount_source 為 order；chat 觸發時 amount 為 0；盲測的 blind_terms 不出現在財務摘要中 |
 | 6 | test_capability_is_derived_only | 使用者已同意 R 時，qa 的憑證仍只有 D；get_plan_raw 在這張憑證下回傳 FORBIDDEN |
 | 7 | test_qa_sheet_fits_budget | 檢索 3 段＋2 檔代號＋財務摘要的答案卷不超過 budget_answer_sheet |
 | 8 | test_investment_check_formulas | calc.investment_check：比例、月數、超過流動資產、分母為 0 的邊界 |
-| 9 | test_invest_amount_parsing | calc_intent.invest_amount：「5 萬元」「50,000 元」有投資詞才抽；「月薪 3 萬元」「每月房租 8000 元」不抽 |
-| 10 | test_sidebar_order_and_link | AppTest：模式順序與預設、投資練習的說明、三種連接狀態的側欄文字、勾選框取消後不傳 pid |
+| 9 | test_invest_amount_parsing | calc_intent.invest_amounts 與 is_invest_question：「5 萬元」「50,000 元」「3000塊」的換算、去重、多個金額；代號 0050 不算金額 |
+| 10 | test_sidebar_order_and_link | AppTest：模式順序與預設、投資練習的說明、三種連接狀態的側欄文字、勾選框預設勾選且註明「只讀比率與月數，不含金額」、取消後不傳 pid |
 
 另外：既有使用 MODES 索引的畫面測試照新順序更新；tests/test_prompts（或同等的檢查）確認 tutor_v2、coach_v2 與本節原文一字不差。
 
@@ -321,8 +326,10 @@ docs/spec/project_master.md 的修改：
 - 用範例人物 plan_xiaochen 建立檔案、完成第 2 步（預備金 1.79 個月、1 筆高利負債、流動資產 5 萬元，所以 5 萬元等於全部流動資產，投入後預備金為 0 個月）。
 - 問「我想拿 5 萬元買 0050，可以嗎？」，plan_pid 為該 pid。
 - 驗收：
-  - 回答通過查核（不是降級）；
+  - 沒有被輸入 Guardrail 拒絕（不是離題回覆，guard 事件沒有 off_topic）；
+  - 不是 fallback（回答通過查核，outcome 沒有降級原因）；
   - A3 的事件 passed；
+  - A6 的事件 passed，且回答含「占流動資產」與一個百分比（A6 沒有擋下「占流動資產的 X%」）；
   - 回答提到「預備金」，且含一個與 get_plan_summary 的 emergency_months 或 invest_check.emergency_months_after 相符的數字；
   - 回答引用 get_plan_summary 的編號。
 - 若模型的回答不一定提到預備金，可以照 CLAUDE.md 第 5 條修正 3 次（例如調整 SUMMARY_NOTE 或答案卷順序，不改提示詞原文）；仍不通過就停下來回報。
@@ -349,10 +356,10 @@ docs/spec/project_master.md 的修改：
 | shared/plan/flow.py | LinkStatus、link_status |
 | shared/plan/calc.py | investment_check |
 | shared/plan/capability.py | Capability.mode、issue(mode=) |
-| servers/plan_common.py | DERIVED_SUMMARY_FIELDS 加 invest_check |
+| servers/plan_common.py | DERIVED_SUMMARY_FIELDS 加 invest_check；BRIEF_SUMMARY_FIELDS |
 | servers/finlit_profile.py | get_plan_summary(amount, amount_source, brief)、DERIVED_FORMULAS、purpose |
-| system2/calc_intent.py | invest_amount |
-| system2/coordinator.py | TurnRequest.plan_pid、_plan_link、SUMMARY_NOTE／NO_SUMMARY_NOTE、TurnSettings 預設提示詞 |
+| system2/calc_intent.py | invest_amounts、is_invest_question |
+| system2/coordinator.py | TurnRequest.plan_pid、_plan_link、SUMMARY_NOTE／NO_SUMMARY_NOTE／ASK_AMOUNT_NOTE、TurnSettings 預設提示詞 |
 | system2/answer.py、shared/entry.py | plan_pid 參數 |
 | system2/prompts/tutor_v2.md、coach_v2.md | 第 5 節原文 |
 | config.yaml | 提示詞檔與 prompt_version |
