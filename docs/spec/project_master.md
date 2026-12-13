@@ -35,7 +35,7 @@
 | S1 檢查報告 | docs/reports/s1_audit_report.md（main；檢查指南已併入架構書 S1） | System 1 的程式檢查 | 第 5 章引用 |
 | 探測紀錄 | logs/probe_*.md、logs/verification_log_v1.csv（m5-eval） | S1 實測原始紀錄 | 第 6 章的證據 |
 | 開發規則 | CLAUDE.md | 環境、分層、MCP 協定、Git 規則；規格文件為架構書 S1、S2 | 第 11 章引用；第 7 條 S1+ 規則已隨 S1+ 刪除 |
-| 課程規範 | docs/course/Midterm Report Guideline.md、docs/course/Final Report Guideline.md | 評分與交付要求 | 第 0.3、12 章對照 |
+| 課程規範 | docs/course/Midterm Report Guideline.md、docs/course/Final Report Guideline.md（授課教師的講義，公開版不收錄） | 評分與交付要求 | 第 0.3、12 章對照 |
 
 ### 0.3 評分對照
 

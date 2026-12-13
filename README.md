@@ -1,13 +1,20 @@
-# FinLit-MCP：System 1
+# FinLit-MCP
 
-協助台灣大學生學習「第一次投資」的聊天助教。System 1 是快速原型：用 Cloudflare Workers AI 的免費額度回答問題，搭配知識庫檢索（naive RAG）與證交所、央行的市場資料，每一輪問答都記錄在 SQLite，作為之後 System 2 的比較基準。
+以 CFP／FPSB 理財規劃流程為架構的個人理財規劃教練，給第一次自己管錢的大學生與社會新鮮人使用：學生自己當規劃師，AI 是教練、資料整理員與查核者。核心原則是「LLM 負責說話，程式負責算帳」。
 
-完整規格見 [docs/spec/architecture_s1.md](docs/spec/architecture_s1.md)（System 1 與共用元件）與 [docs/spec/architecture_s2.md](docs/spec/architecture_s2.md)（System 2），開發規則見 [CLAUDE.md](CLAUDE.md)。
+這是課程「AI Language Model System Integration」（Fall 2026）的期末專題，比較兩個版本：
+
+- **System 1**：快速原型。用 Cloudflare Workers AI 的免費額度回答問題，搭配知識庫檢索（naive RAG）與證交所、央行的市場資料，每一輪問答都記錄在 SQLite，作為比較基準。
+- **System 2**：以 MCP（Model Context Protocol）重構。計算、知識檢索、市場資料與練習引擎都包成 MCP Server，回答經過查核再顯示。功能有理財規劃練習室、模擬財務人生（用 2022 年真實行情過 365 天）、知識問答與投資練習。
+
+> ⚠️ **本專案僅供教學與研究使用，不構成投資、理財或稅務建議。** 練習使用虛擬資金與虛構角色，行情為歷史資料；知識庫內容與規則以撰寫時查證的官方資料為準，之後可能已經變更。
+
+完整說明見 [docs/spec/project_master.md](docs/spec/project_master.md)；規格見 [docs/spec/architecture_s1.md](docs/spec/architecture_s1.md)（System 1 與共用元件）與 [docs/spec/architecture_s2.md](docs/spec/architecture_s2.md)（System 2），開發規則見 [CLAUDE.md](CLAUDE.md)。
 
 ## 需要準備
 
 - Python 3.11 或 3.12（**不能用 3.13**：央行網站的憑證會被 3.13 的嚴格驗證拒絕，市場資料抓不到央行利率）
-- Git，以及這個私有儲存庫的存取權限
+- Git
 - Cloudflare 帳號的 **Account ID** 與 **API Token**（建立 Token 時權限勾選 Workers AI）
 
 ## 安裝步驟
@@ -17,8 +24,8 @@
 ### 1. 下載專案
 
 ```
-git clone https://github.com/HongJinAQA/FinLit_MCP.git
-cd FinLit_MCP
+git clone https://github.com/HongJinAQA/FinLit-MCP.git
+cd FinLit-MCP
 ```
 
 ### 2. 建立虛擬環境並安裝套件
@@ -301,3 +308,20 @@ Cloudflare Workers AI 每天免費 10,000 Neurons，台灣時間早上 8 點重�
 ├── tests/                  # 單元測試、連線測試、批次測試 run_tests.py 與測試集
 └── docs/                   # 系統架構書
 ```
+
+## 資料來源
+
+- **知識庫**（`data/docs/`）：依官方資料撰寫，每筆規定或數字附官方網址、查證日期與原文引文，來源清單見 [docs/design/kb_sources.md](docs/design/kb_sources.md)。
+- **歷史行情**（`data/history/`）：2021-07 至 2022-12 的收盤價、股利與分割，由 `scripts/fetch_history.py` 透過 [FinMind](https://finmind.github.io/) 取得證交所公開資料，只在開發時下載一次。
+- **即時市場資料**：[臺灣證券交易所 OpenAPI](https://openapi.twse.com.tw)、[中央銀行開放資料](https://cpx.cbc.gov.tw/)。
+- **語言模型**：[Cloudflare Workers AI](https://developers.cloudflare.com/workers-ai/)，需要自己的帳號與金鑰。
+
+## 授權
+
+程式碼與文件以 [MIT License](LICENSE) 釋出。`data/history/` 的行情與 `data/docs/` 引用的法規、公告原文，權利屬於原資料提供者。
+
+## 貢獻者
+
+- [HongJinAQA](https://github.com/HongJinAQA)
+- [Angelaliii](https://github.com/Angelaliii)
+- Una
