@@ -162,7 +162,7 @@ def start_page(pid: str, profile: PlanProfile) -> None:
         except life.LifeError as exc:
             st.error(str(exc))
         else:
-            st.session_state["life_running"] = True     # 定期定額的選擇框在每日頁頂端（決策 D-139）
+            st.session_state["life_running"] = True     # 定期定額的選擇框在每日頁頂端（決策 D-142）
             st.rerun()
 
 
@@ -500,7 +500,7 @@ def _market(pid: str, view: daily.TodayView) -> None:
                "還沒扣賣出時的手續費與證交稅。")
 
 
-# ---------------------------------------------------------------- 定期定額（決策 D-139）
+# ---------------------------------------------------------------- 定期定額（決策 D-142）
 
 
 def _dca_picker(pid: str, view: daily.TodayView, key: str) -> None:
@@ -521,7 +521,7 @@ def _dca_picker(pid: str, view: daily.TodayView, key: str) -> None:
 
 
 def _dca_card(pid: str, view: daily.TodayView) -> None:
-    """計畫裡有投資金額、還沒選定期定額的標的時，在頂端提示並讓使用者選（從開始頁移到模擬中，決策 D-139）。"""
+    """計畫裡有投資金額、還沒選定期定額的標的時，在頂端提示並讓使用者選（從開始頁移到模擬中，決策 D-142）。"""
     state = view.state
     if state.allocation.invest + state.dca_extra <= 0 or daily.current_dca(pid) is not None or view.finished:
         return
@@ -574,7 +574,7 @@ def _adjust(pid: str, view: daily.TodayView) -> None:
         st.caption("下一個發薪日起生效。和計畫 v1 差太多時，那個月會記為「偏離計畫」。"
                    "想多還負債，用「額外還款」分頁。")
         current = view.state.allocation
-        # 第 4 步只有預備金、目標儲蓄、投資（決策 D-136）；舊計畫裡還有金額的用途照樣列出
+        # 第 4 步只有預備金、目標儲蓄、投資（決策 D-139）；舊計畫裡還有金額的用途照樣列出
         keys = [k for k in ALLOCATION_LABELS if k in ("emergency", "goal", "invest") or getattr(current, k)]
         values = current.model_dump()
         cols = st.columns(len(keys))
@@ -772,20 +772,71 @@ def _diff_text(key: str, diff: dict) -> str:
     return f"{value:+d} 個月"
 
 
-def _curve_chart(cf) -> None:  # noqa: ANN001 — replay.Counterfactual
-    """兩條資產曲線（橫軸第幾天、縱軸淨值），改選的那天畫一條垂直線。"""
+CF_ORIGINAL_COLOR = "#9AA5B1"      # 「原本」灰色
+CF_ALTERNATIVE_COLOR = "#0F7C80"   # 「如果當初」青綠
+CF_UP_COLOR = "#2E7D32"            # 每月差額為正（綠）
+CF_DOWN_COLOR = "#E07B00"          # 每月差額為負（橘）
+
+
+def _month_ends(pid: str, cf) -> list[tuple[int, int]]:  # noqa: ANN001 — replay.Counterfactual
+    """每個月月底那一天：[(第幾個月, 第幾天)]；月份邊界用引擎的 month_day 與 last_day_of_month（D-136）。"""
+    market = daily.context(pid).market
     n = len(cf.original.curve)
-    frame = pd.DataFrame({"day": list(range(1, n + 1)) * 2, "net_worth": cf.original.curve + cf.alternative.curve,
-                          "route": ["原本"] * n + ["如果當初"] * n})
+    return [(market.month_day(d)[0], d) for d in range(1, n + 1) if d == n or market.last_day_of_month(d)]
+
+
+def _curve_chart(cf, pid: str) -> None:  # noqa: ANN001 — replay.Counterfactual
+    """兩條資產曲線（每月月底一個點，橫軸第幾個月）、兩線之間填色、改選的月份畫虛線；下方是每月差額長條圖（D-136）。"""
+    ends = _month_ends(pid, cf)
+    month_of_choice = daily.context(pid).market.month_day(cf.day)[0]
+    frame = pd.DataFrame({"month": [m for m, _ in ends],
+                          "原本": [cf.original.curve[d - 1] for _, d in ends],
+                          "如果當初": [cf.alternative.curve[d - 1] for _, d in ends]})
+    frame["差額"] = frame["如果當初"] - frame["原本"]
+    x = {"field": "month", "type": "quantitative", "title": "第幾個月", "axis": {"tickMinStep": 1, "format": "d"}}
+    y_scale = {"zero": False}
+    color = {"field": "route", "type": "nominal", "title": None,
+             "scale": {"domain": ["原本", "如果當初"], "range": [CF_ORIGINAL_COLOR, CF_ALTERNATIVE_COLOR]},
+             "legend": {"orient": "top"}}
+    routes = {"fold": ["原本", "如果當初"], "as": ["route", "net_worth"]}
     spec = {"height": 260, "layer": [
-        {"mark": {"type": "line", "tooltip": True},
-         "encoding": {"x": {"field": "day", "type": "quantitative", "title": "第幾天"},
-                      "y": {"field": "net_worth", "type": "quantitative", "title": "淨值（元）", "scale": {"zero": False}},
-                      "color": {"field": "route", "type": "nominal", "title": None,
-                                "sort": ["原本", "如果當初"]}}},
-        {"mark": {"type": "rule", "strokeDash": [4, 4], "color": "#888"},
-         "encoding": {"x": {"datum": cf.day, "type": "quantitative"}}}]}
+        {"mark": {"type": "area", "opacity": 0.18, "color": CF_ALTERNATIVE_COLOR},
+         "encoding": {"x": x, "y": {"field": "原本", "type": "quantitative", "title": "淨值（元）", "scale": y_scale},
+                      "y2": {"field": "如果當初"}}},
+        {"transform": [routes],
+         "mark": {"type": "line", "point": {"filled": True, "size": 45}, "tooltip": True},
+         "encoding": {"x": x, "y": {"field": "net_worth", "type": "quantitative", "title": "淨值（元）",
+                                    "scale": y_scale},
+                      "color": color}},
+        {"data": {"values": [{"month": month_of_choice, "label": "改選"}]},
+         "layer": [{"mark": {"type": "rule", "strokeDash": [4, 4], "color": "#555"},
+                    "encoding": {"x": {"field": "month", "type": "quantitative"}}},
+                   {"mark": {"type": "text", "align": "left", "dx": 4, "dy": -4, "baseline": "top", "color": "#555"},
+                    "encoding": {"x": {"field": "month", "type": "quantitative"}, "y": {"value": 0},
+                                 "text": {"field": "label"}}}]}]}
     st.vega_lite_chart(frame, spec, width="stretch")
+    st.caption("每月差額（如果當初 − 原本）")
+    bars = {"height": 140, "layer": [
+        {"mark": {"type": "bar", "tooltip": True},
+         "encoding": {"x": {"field": "month", "type": "ordinal", "title": "第幾個月", "axis": {"labelAngle": 0}},
+                      "y": {"field": "差額", "type": "quantitative", "title": "差額（元）"},
+                      "color": {"condition": {"test": "datum['差額'] >= 0", "value": CF_UP_COLOR},
+                                "value": CF_DOWN_COLOR}}},
+        {"mark": {"type": "rule", "color": "#555"}, "encoding": {"y": {"datum": 0}}}]}
+    st.vega_lite_chart(frame, bars, width="stretch")
+
+
+def _cf_metrics(cf) -> None:  # noqa: ANN001 — replay.Counterfactual
+    """結果頂部的三個數字：值為「如果當初」，delta 為差額（cf.alternative 與 cf.diff，不在畫面重算）。"""
+    alt = {i.key: i.value for i in cf.alternative.indicators}
+    months, rate, net = cf.diff.get("emergency_months"), cf.diff.get("savings_rate"), cf.diff.get("net_worth")
+    cols = st.columns(3)
+    cols[0].metric("年底淨值", money(cf.alternative.net_worth),
+                   None if net is None else f"{net:+,} 元")
+    cols[1].metric("預備金月數", months_text(alt.get("liquidity")),
+                   None if months is None else f"{months:+.1f} 個月")
+    cols[2].metric("平均儲蓄率", INDICATOR_TEXT["savings"](alt.get("savings")),
+                   None if rate is None else f"{rate * 100:+.1f} 個百分點")
 
 
 def _what_if(pid: str) -> None:
@@ -816,7 +867,7 @@ def _what_if(pid: str) -> None:
             st.session_state[key + "_coach"] = _cf_coach(pid, day, option, labels[option])
         cf = st.session_state.get(key)
         if cf is not None:
-            _what_if_result(cf, st.session_state.get(key + "_coach"))
+            _what_if_result(cf, st.session_state.get(key + "_coach"), pid)
 
 
 def _cf_coach(pid: str, day: int, option: str, label: str):  # noqa: ANN202 — PlanReply | None
@@ -832,35 +883,48 @@ def _cf_coach(pid: str, day: int, option: str, label: str):  # noqa: ANN202 — 
         return None
 
 
-def _what_if_result(cf, reply) -> None:  # noqa: ANN001 — replay.Counterfactual, PlanReply | None
-    """平行人生的結果：曲線、對照表、分歧與跳過的操作、教練解釋。"""
-    if not cf.exact:
-        st.warning("這一年有部分日子是舊紀錄，只能重跑事件的選擇，買賣與存提沒有重跑，結果僅供參考。")
-    st.markdown(f"**第 {cf.day} 天・{cf.event_title}**：原本「{cf.original_option['label']}」→ "
-                f"如果當初「{cf.new_option['label']}」")
-    _curve_chart(cf)
-    rows = []
-    for o, a in zip(cf.original.indicators, cf.alternative.indicators, strict=True):
-        show = INDICATOR_TEXT[o.key]
-        rows.append({"指標": o.label, "原本": f"{LIGHT_ICON[o.light]} {show(o.value)}",
-                     "如果當初": f"{LIGHT_ICON[a.light]} {show(a.value)}", "差額": _diff_text(o.key, cf.diff)})
-    rows.append({"指標": "年底淨值", "原本": money(cf.original.net_worth), "如果當初": money(cf.alternative.net_worth),
-                 "差額": f"{cf.diff['net_worth']:+,} 元"})
-    rows.append({"指標": "參考等第", "原本": cf.original.reference_grade, "如果當初": cf.alternative.reference_grade,
-                 "差額": "不同" if cf.diff["grade_changed"] else "相同"})
-    st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
-    st.markdown(f"- 改選之後，有 **{len(cf.diverged_days)} 天**的事件因此不同")
-    if cf.defaults_used:
-        with st.expander(f"這些日子用了預設選項（{len(cf.defaults_used)} 天）"):
-            st.markdown("  \n".join(f"- 第 {d.day} 天・{d.title}：{d.option_label}" for d in cf.defaults_used))
-    if cf.skipped:
-        with st.expander(f"這些操作被跳過（{len(cf.skipped)} 筆）"):
-            st.markdown("  \n".join(f"- 第 {k.day} 天：{k.text}（{k.reason}）" for k in cf.skipped))
-    if reply is not None:
-        st.markdown("**教練解釋**")
-        from ui.plan_page import _coach_message, _render_message
+CF_CHANGED_BG = "background-color: #FFF4D6; font-weight: bold"   # 對照表：燈號不同的列
 
-        _render_message(_coach_message(reply))
+
+def _what_if_result(cf, reply, pid: str) -> None:  # noqa: ANN001 — replay.Counterfactual, PlanReply | None
+    """平行人生的結果（D-136）：放在有框的「軌跡比較」區塊，三個數字、曲線與每月差額、對照表（燈號不同的列標色）、
+    分歧與跳過的操作、教練解釋。"""
+    with st.container(border=True):
+        st.markdown("#### 軌跡比較")
+        if not cf.exact:
+            st.warning("這一年有部分日子是舊紀錄，只能重跑事件的選擇，買賣與存提沒有重跑，結果僅供參考。")
+        st.markdown(f"**第 {cf.day} 天・{cf.event_title}**：原本「{cf.original_option['label']}」→ "
+                    f"如果當初「{cf.new_option['label']}」")
+        _cf_metrics(cf)
+        _curve_chart(cf, pid)
+        rows, changed = [], []
+        for o, a in zip(cf.original.indicators, cf.alternative.indicators, strict=True):
+            show = INDICATOR_TEXT[o.key]
+            rows.append({"指標": o.label, "原本": f"{LIGHT_ICON[o.light]} {show(o.value)}",
+                         "如果當初": f"{LIGHT_ICON[a.light]} {show(a.value)}", "差額": _diff_text(o.key, cf.diff)})
+            changed.append(o.light != a.light)
+        rows.append({"指標": "年底淨值", "原本": money(cf.original.net_worth),
+                     "如果當初": money(cf.alternative.net_worth), "差額": f"{cf.diff['net_worth']:+,} 元"})
+        rows.append({"指標": "參考等第", "原本": cf.original.reference_grade, "如果當初": cf.alternative.reference_grade,
+                     "差額": "不同" if cf.diff["grade_changed"] else "相同"})
+        changed += [False, False]
+        table = pd.DataFrame(rows)
+        styled = table.style.apply(lambda row: [CF_CHANGED_BG if changed[row.name] else ""] * len(row), axis=1)
+        st.dataframe(styled, hide_index=True, width="stretch")
+        if any(changed):
+            st.caption("標色的列：燈號和原本不同。")
+        st.markdown(f"- 改選之後，有 **{len(cf.diverged_days)} 天**的事件因此不同")
+        if cf.defaults_used:
+            with st.expander(f"這些日子用了預設選項（{len(cf.defaults_used)} 天）"):
+                st.markdown("  \n".join(f"- 第 {d.day} 天・{d.title}：{d.option_label}" for d in cf.defaults_used))
+        if cf.skipped:
+            with st.expander(f"這些操作被跳過（{len(cf.skipped)} 筆）"):
+                st.markdown("  \n".join(f"- 第 {k.day} 天：{k.text}（{k.reason}）" for k in cf.skipped))
+        if reply is not None:
+            st.markdown("**教練解釋**")
+            from ui.plan_page import _coach_message, _render_message
+
+            _render_message(_coach_message(reply))
 
 
 def _ai_review(pid: str, rerun: bool = False) -> dict | None:

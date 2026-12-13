@@ -1,4 +1,4 @@
-"""第四輪試玩回饋（2026-12-13，決策 D-134–D-142）：排序可以不排完、第 4 步只有三個用途、第 5 步隱藏、
+"""第四輪試玩回饋（2026-12-13，決策 D-137–D-145）：排序可以不排完、第 4 步只有三個用途、第 5 步隱藏、
 模擬中設定定期定額、新角色小雅、進度條；暫存資料庫，不呼叫 LLM。"""
 
 from collections.abc import Iterator
@@ -30,7 +30,7 @@ def temp_db(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
     load_config.cache_clear()
 
 
-# ---------------------------------------------------------------- 排序（D-134）
+# ---------------------------------------------------------------- 排序（D-137）
 
 
 def test_ranking_can_be_partial_but_not_duplicated() -> None:
@@ -70,7 +70,7 @@ def test_default_allocation_without_or_with_partial_ranking() -> None:
     assert calc.default_allocation(only_debt, r).total() == surplus     # 排到的都不適用時也不會出錯
 
 
-# ---------------------------------------------------------------- 三個用途（D-136）
+# ---------------------------------------------------------------- 三個用途（D-139）
 
 
 def test_only_three_slots_and_alt_rejects_debt_extra() -> None:
@@ -87,7 +87,7 @@ def test_only_three_slots_and_alt_rejects_debt_extra() -> None:
     assert picked is not None and picked[1].debt_extra == 0 and picked[1].insurance == 0
 
 
-# ---------------------------------------------------------------- 第 5 步隱藏（D-137）
+# ---------------------------------------------------------------- 第 5 步隱藏（D-140）
 
 
 def test_display_numbers_skip_hidden_step() -> None:
@@ -128,7 +128,7 @@ def test_finish_plan_upgrades_old_progress() -> None:
     assert 5 in flow.finish_plan(pid).completed
 
 
-# ---------------------------------------------------------------- 定期定額放進模擬中（D-139）
+# ---------------------------------------------------------------- 定期定額放進模擬中（D-142）
 
 
 def test_set_dca_on_day_zero_then_buys_on_payday() -> None:
@@ -182,7 +182,7 @@ def test_legacy_state_keeps_plan_dca() -> None:
     assert state.dca_set is False and days.dca_code(state, daily.context(pid)) == "0050"
 
 
-# ---------------------------------------------------------------- 新角色小雅（D-140）
+# ---------------------------------------------------------------- 新角色小雅（D-143）
 
 
 def test_xiaoya_persona_and_daily_details() -> None:
@@ -201,7 +201,7 @@ def test_xiaoya_persona_and_daily_details() -> None:
     assert daily.today(pid).person.occupation.startswith("大學生")
 
 
-# ---------------------------------------------------------------- 進度條（D-141）
+# ---------------------------------------------------------------- 進度條（D-144）
 
 
 def test_progress_value_and_stage() -> None:

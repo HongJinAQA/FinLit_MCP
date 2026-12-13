@@ -104,7 +104,7 @@ def test_check_alt_rejects_bad_proposals() -> None:
     three = Allocation(emergency=4000, goal=2400, invest=1600)
     same = json.loads(_proposal({"emergency": 50, "goal": 30, "invest": 20}))
     assert flow.check_alt(profile, three, same)[3] == ["和你的方案沒有差異"]
-    assert flow.unmet_needs(profile, 3) == ["emergency"]           # 額外還債不再是第 4 步的用途（D-136）
+    assert flow.unmet_needs(profile, 3) == ["emergency"]           # 額外還債不再是第 4 步的用途（D-139）
     debt = json.loads(_proposal({"debt_extra": 20, "emergency": 60, "goal": 20}))
     assert flow.check_alt(profile, USER, debt)[3] == ["用了不適用的用途"]
     assert flow.check_alt(profile, USER, json.loads(_proposal({"insurance": 20, "invest": 80})))[3] == ["用了不適用的用途"]

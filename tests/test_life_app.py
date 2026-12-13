@@ -133,7 +133,7 @@ def test_persona_plays_year_on_screen() -> None:
 
 def test_start_page_shows_person_budget_and_dca() -> None:
     """開始頁：角色細節、生活支出怎麼變成每天的花費、計畫 v1、預備金目標；定期定額不在開始頁，
-    開始後在每日頁頂端選（決策 D-139）；開始後是第 0 天。"""
+    開始後在每日頁頂端選（決策 D-142）；開始後是第 0 天。"""
     pid = ready_for_life()
     flow.go_to(pid, LIFE_STEP)
     app = _app(pid)
@@ -281,8 +281,10 @@ def test_trade_button_reserve_and_fill(monkeypatch: pytest.MonkeyPatch) -> None:
     view = daily.today(pid)
     assert view.log.trading and view.state.life.shares("0050") == 5 and view.state.orders == []
     assert any("預約單成交" in m.value for m in app.markdown)
-    expected = daily.shares_for_amount(pid, "0050", "buy", 2000)
-    app.text_input(key="life_trade_amount_3").set_value("2,000").run()
+    # 前兩天的隨機事件可能花掉不少現金：下單金額取現金的一半（以百元為單位，最多 2,000 元），避免現金不足而不成交
+    amount = min(2000, view.state.life.cash // 200 * 100)
+    expected = daily.shares_for_amount(pid, "0050", "buy", amount)
+    app.text_input(key="life_trade_amount_3").set_value(f"{amount:,}").run()
     _button(app, "送出").click().run()
     assert not app.exception and expected > 0 and daily.today(pid).state.life.shares("0050") == 5 + expected
     assert any("過去的日子" in m.value for m in app.markdown)
@@ -306,7 +308,8 @@ def _finish_year_fast(pid: str) -> None:
 
 
 def test_what_if_panel_shows_two_curves_table_and_coach(monkeypatch: pytest.MonkeyPatch) -> None:
-    """年終的「如果當初…」：選一天與另一個選項 → 重跑 → 兩條曲線、對照表、分歧說明與教練解釋（假教練）。"""
+    """年終的「如果當初…」：選一天與另一個選項 → 重跑 → 「軌跡比較」區塊有三個 metric（年底淨值、預備金月數、
+    平均儲蓄率）、兩張圖（曲線與每月差額）、對照表、分歧說明與教練解釋（假教練；D-136）。"""
     import shared.entry as entry
     from system2.plan_answer import PlanReply
 
@@ -331,8 +334,12 @@ def test_what_if_panel_shows_two_curves_table_and_coach(monkeypatch: pytest.Monk
     assert option.options and "其他（自己寫）" not in option.options
     _button(app, "重跑這一年").click().run()
     assert not app.exception
-    assert _charts(app) == charts + 1
+    assert _charts(app) == charts + 2
+    metrics = [m.label for m in app.metric]
+    assert metrics == ["年底淨值", "預備金月數", "平均儲蓄率"]
+    assert app.metric[0].delta   # 年底淨值的差額一定有；儲蓄率可能是 None
     text = _page_text(app)
+    assert "軌跡比較" in text and "每月差額（如果當初 − 原本）" in text
     assert "如果當初" in text and "差額" in text and "年底淨值" in text and "的事件因此不同" in text
     assert "兩條路線用的是同一段行情" in text
     assert asked and asked[0]["trigger"] == "counterfactual" and asked[0]["counterfactual"]["day"] == day

@@ -62,8 +62,8 @@ def test_step_buttons_advance_and_set_nav(monkeypatch: pytest.MonkeyPatch) -> No
     """照按鈕從第 1 步走到第 4 步；每完成一步，側欄選單的值由程式明確設定為新步驟，並捲回頂端。
 
     瀏覽器會記住選單的舊選項；只刪掉 session_state 的值時，下一次互動會被送回舊步驟（第 2 步按完跳回第 1 步）。
-    第 2 步要寫下擔心的事才能完成；五件事的排序可以只排一部分，選過的項目不會出現在其他選單（決策 D-134）。
-    第 3 步沒有確認勾選框，按「下一步」就完成（決策 D-135）；每頁上方有返回按鈕（決策 D-142）。
+    第 2 步要寫下擔心的事才能完成；五件事的排序可以只排一部分，選過的項目不會出現在其他選單（決策 D-137）。
+    第 3 步沒有確認勾選框，按「下一步」就完成（決策 D-138）；每頁上方有返回按鈕（決策 D-145）。
     """
     import shared.entry as entry
     import ui.plan_page as plan_page
@@ -109,7 +109,7 @@ def test_step_buttons_advance_and_set_nav(monkeypatch: pytest.MonkeyPatch) -> No
 
 def test_steps_render_for_persona_without_llm() -> None:
     """第 4 步只有三個用途；存「我的方案」後出現 AI 的方案、選定後顯示唯讀的取捨卡片，直接開始模擬；
-    第 5 步「我的規劃書」不再出現，模擬財務人生顯示為第 5 步（決策 D-136、D-137）。"""
+    第 5 步「我的規劃書」不再出現，模擬財務人生顯示為第 5 步（決策 D-139、D-140）。"""
     pid = xiaochen_at(4)
     app = _plan_app(pid)
     assert not app.exception
@@ -207,7 +207,7 @@ def test_chat_box_is_fixed_height_with_messages_inside(monkeypatch: pytest.Monke
 
 
 def test_step4_target_hints_and_money_input() -> None:
-    """第 4 步：預備金目標與每月金額在同一框，即時說明第幾個月達到（決策 D-138）；金額輸入接受千分位，不合法時顯示錯誤。"""
+    """第 4 步：預備金目標與每月金額在同一框，即時說明第幾個月達到（決策 D-141）；金額輸入接受千分位，不合法時顯示錯誤。"""
     pid = xiaochen_at(4)
     app = _plan_app(pid)
     assert not [n for n in app.number_input if str(n.key).startswith("plan_s4_1_w_")]

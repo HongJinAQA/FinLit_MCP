@@ -147,7 +147,7 @@ def test_turn_is_logged_with_masked_pii_and_intake_trigger() -> None:
 
 
 def test_ranking_worries_and_years_are_verified() -> None:
-    """排序可以只排一部分但不能重複（D-134）；擔心的事與「一年」換成 12 個月的目標都可以記下。"""
+    """排序可以只排一部分但不能重複（D-137）；擔心的事與「一年」換成 12 個月的目標都可以記下。"""
     pid = _self_profile()
     ranking = ["emergency_fund", "goal_saving", "high_interest_debt", "insurance", "investing"]
     llm = FakeLLM([_out({"priority_ranking": ranking, "worries": "怕存不到錢",

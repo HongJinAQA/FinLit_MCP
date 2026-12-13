@@ -78,11 +78,13 @@ def _system_text(llm: FakeLLM) -> str:
 
 
 def test_qa_with_pid_calls_plan_summary() -> None:
-    """有 pid：答案卷最後一筆是 get_plan_summary（有編號），金額 5 萬來自訊息；有說明；存取紀錄寫知識問答、D。"""
+    """有 pid：答案卷倒數第二筆是 get_plan_summary（有編號），最後一筆是預備金參考範圍的 search_docs（D-135）；
+    金額 5 萬來自訊息；有說明；存取紀錄寫知識問答、D。"""
     pid = _linked()
     outcome, llm = _run(_qa(QUESTION, pid))
     rec = _summary(outcome)
-    assert rec is not None and rec is outcome.records[-1] and rec.ref == len(outcome.records)
+    assert rec is not None and rec is outcome.records[-2] and rec.ref == len(outcome.records) - 1
+    assert outcome.records[-1].tool == "search_docs" and outcome.records[-1].args == {"query": co.EMERGENCY_QUERY, "k": 1}
     assert rec.args == {"amount": 50000, "amount_source": "message", "brief": True}
     assert rec.result.status == "ok" and rec.caller == "coordinator"
     check = rec.result.data["invest_check"]
@@ -159,7 +161,7 @@ def test_coach_pre_trade_uses_order_amount(monkeypatch: pytest.MonkeyPatch) -> N
     preview = next(r for r in outcome.records if r.tool == "preview_trade")
     bought = sum(line["amount"] for line in preview.result.data["lines"] if line["side"] == "buy")
     rec = _summary(outcome)
-    assert rec is outcome.records[-1] and rec.args == {"amount": bought, "amount_source": "order", "brief": True}
+    assert rec is outcome.records[-2] and rec.args == {"amount": bought, "amount_source": "order", "brief": True}
     assert "invest_check" in rec.result.data
     text = json.dumps(rec.result.data, ensure_ascii=False)
     for term in ("ETF1", "STK1", "BOND1", "2024"):
@@ -169,6 +171,21 @@ def test_coach_pre_trade_uses_order_amount(monkeypatch: pytest.MonkeyPatch) -> N
                           account_id=account_id, trigger="chat", plan_pid=pid)
     outcome, llm = _run(chat, "你目前的帳戶如何呢？")
     assert _summary(outcome).args["amount"] == 0 and co.ASK_AMOUNT_NOTE in _system_text(llm)
+
+
+def test_summary_note_tone_and_no_a10() -> None:
+    """D-134：SUMMARY_NOTE 要求提到高利負債、不用指令式建議與「高風險」評斷、以問題結尾；
+    D-135：沒有 pid 或檔案未完成時不另查預備金範圍；qa 與 coach 不啟用 A10。"""
+    for phrase in ("high_interest_first 為 true 時，回答必須提到使用者有高利負債", "「建議先…再…」", "「高風險配置」",
+                   "緊急預備金的常見參考範圍", "最後用一個問題請使用者自己判斷"):
+        assert phrase in co.SUMMARY_NOTE
+    for req in (_qa(QUESTION, None), _qa(QUESTION, _linked(complete=False))):
+        outcome, _ = _run(req)
+        assert not any(r.args.get("query") == co.EMERGENCY_QUERY for r in outcome.records)
+    outcome, _ = _run(_qa(QUESTION, _linked()))
+    a10 = [e for e in outcome.events if e.rule == "A10"]
+    assert all(e.detail.get("skipped", True) or e.passed for e in a10)
+    assert "A10" not in co.TurnSettings.from_config().audit.enabled_rules
 
 
 def test_capability_is_derived_only() -> None:

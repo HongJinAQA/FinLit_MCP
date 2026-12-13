@@ -2,9 +2,9 @@
 
 - money_input：顯示千分位的金額輸入框。st.number_input 不支援千分位格式，所以改用 st.text_input（決策 D-90）。
 - stat_cards：數字一定完整顯示的指標卡（第 18.1 節，決策 D-114）。st.metric 在欄位變窄時會把數字截成「52,623…」。
-- run_with_progress：等待 AI 時的進度條與文字說明（試玩回饋，決策 D-141）。
-- scroll_to_top：換頁後捲回頂端（決策 D-142）。
-- info_cards：初步分析報告的卡片（決策 D-135）。
+- run_with_progress：等待 AI 時的進度條與文字說明（試玩回饋，決策 D-144）。
+- scroll_to_top：換頁後捲回頂端（決策 D-145）。
+- info_cards：初步分析報告的卡片（決策 D-138）。
 """
 
 import html

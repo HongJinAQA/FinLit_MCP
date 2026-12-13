@@ -168,6 +168,11 @@ def test_counterfactual_is_repeatable(year: Year) -> None:
 # ---------------------------------------------------------------- 分歧
 
 
+def _choice(log: days.DayLog) -> ChoiceInput | None:
+    """這一天記錄的選擇（沒有時為 None）。"""
+    return next((i.choice for i in log.inputs if i.kind == "choice"), None)
+
+
 def test_divergence_rules(year: Year) -> None:
     """第 N 天之前完全相同；之後同一事件沿用原選擇，不同事件用預設選項；diverged_days 正確。"""
     original = replay.replay(year.ctx, year.day0, year.logs)
@@ -186,7 +191,8 @@ def test_divergence_rules(year: Year) -> None:
         same = (orig.event is not None and alt_log.event is not None
                 and (orig.event.source, orig.event.id) == (alt_log.event.source, alt_log.event.id))
         if alt_log.event is not None and same:
-            assert alt_log.inputs[0].choice == orig.inputs[0].choice
+            # 選擇之前可能有下單或調整（D-113），所以比對 kind 為 choice 的那一筆，不是 inputs[0]
+            assert _choice(alt_log) == _choice(orig)
             assert alt_log.day not in defaults
         elif alt_log.event is not None:
             assert alt_log.day in defaults

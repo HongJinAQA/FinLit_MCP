@@ -187,7 +187,7 @@ def start_daily(profile_id: str, dca_code: str | None = None, setup: DailySetup 
         return LifePlan(**existing["plan"])
     _, state = flow.load_state(profile_id)
     if flow.LIFE_STEP - 1 not in state.completed:
-        # 第 5 步的規劃書不再顯示，選定方案時一併完成（決策 D-137）
+        # 第 5 步的規劃書不再顯示，選定方案時一併完成（決策 D-140）
         raise life.LifeError("請先在第 4 步「方案試算與比較」選定一個方案")
     allocation = flow.chosen_allocation(profile_id)
     if allocation is None:
@@ -352,7 +352,7 @@ def current_dca(profile_id: str) -> str | None:
 
 
 def set_dca(profile_id: str, day: int, version: int, code: str | None) -> None:
-    """模擬中設定定期定額標的（決策 D-139）。
+    """模擬中設定定期定額標的（決策 D-142）。
 
     第 0 天（還沒過第 1 天）直接改第 0 天的狀態，平行人生重跑時從這個狀態開始；
     之後的日子記成當天的調整（set_dca），重跑時照順序套用。

@@ -72,7 +72,7 @@ SCROLL_TOP = "plan_scroll_top"
 
 
 def _reset_nav() -> None:
-    """讓側欄回到目前的步驟（完成一步後呼叫），並在下一次畫面捲回頂端（決策 D-142）。
+    """讓側欄回到目前的步驟（完成一步後呼叫），並在下一次畫面捲回頂端（決策 D-145）。
 
     只刪掉選單的值不夠：選單以 key 辨認（Streamlit 1.66），瀏覽器會在下一次互動時送回舊的選項，
     畫面因此跳回舊步驟、按鈕的點擊也會遺失。所以這裡只做標記，由 sidebar 在建立選單前明確設定新值。
@@ -87,7 +87,7 @@ def step_label(step: int) -> str:
 
 
 def back_button(pid: str, step: int) -> None:
-    """每一頁上方的返回按鈕（試玩回饋，決策 D-142）：回到上一個步驟；第 1 步回到選擇角色的開始頁。"""
+    """每一頁上方的返回按鈕（試玩回饋，決策 D-145）：回到上一個步驟；第 1 步回到選擇角色的開始頁。"""
     prev = [n for n in flow.VISIBLE_STEPS if n < step]
     if prev:
         label = f"← 回到第 {flow.display_no(prev[-1])} 步「{flow.STEP_TITLES[prev[-1]]}」"
@@ -162,7 +162,7 @@ def start_page() -> None:
 def sidebar(profile: PlanProfile, state: flow.StepState) -> int | str:
     """側欄：角色卡、步驟進度與頁面選擇；回傳選擇的步驟（內部編號）或其他頁面的名稱。
 
-    第 5 步「我的規劃書」不顯示，之後的步驟重新編號（決策 D-137）。
+    第 5 步「我的規劃書」不顯示，之後的步驟重新編號（決策 D-140）。
     """
     with st.sidebar:
         st.subheader(f"👤 {profile.display_name}")
@@ -232,7 +232,7 @@ RANK_SOURCE = "plan_rank_source"
 
 
 def ranking_options(position: int, values: list[str]) -> list[str]:
-    """第 position 個排序選單的選項：空白＋還沒被其他位置選走的項目（選過的不再出現，決策 D-134）。"""
+    """第 position 個排序選單的選項：空白＋還沒被其他位置選走的項目（選過的不再出現，決策 D-137）。"""
     taken = {v for i, v in enumerate(values) if i != position and v != RANK_BLANK}
     return [RANK_BLANK] + [k for k in PRIORITY_LABELS if k not in taken]
 
@@ -264,7 +264,7 @@ def _save_ranking(pid: str) -> None:
 
 
 def ranking_section(pid: str, profile: PlanProfile) -> None:
-    """五件事的排序（試玩回饋，決策 D-134）：可以只排幾項或不排；選過的項目不會再出現在其他選單；改了就自動存檔。
+    """五件事的排序（試玩回饋，決策 D-137）：可以只排幾項或不排；選過的項目不會再出現在其他選單；改了就自動存檔。
 
     放在資料確認表外面：表單裡的選單要按送出才會更新，選項就沒辦法即時拿掉已選的項目。
     """
@@ -402,7 +402,7 @@ LIGHT_TEXT = {"green": "綠燈", "yellow": "黃燈", "red": "紅燈"}
 
 
 def report_cards(profile: PlanProfile, rep: dict) -> list[dict]:
-    """初步分析報告的卡片（試玩回饋，決策 D-135）：每項指標一張，燈號決定左邊的顏色，數值、AI 的說明與參考範圍放在一起。"""
+    """初步分析報告的卡片（試玩回饋，決策 D-138）：每項指標一張，燈號決定左邊的顏色，數值、AI 的說明與參考範圍放在一起。"""
     metrics = calc.report_metrics(profile, service.rules())
     texts = {i["key"]: i["text"] for i in rep["items"]}
     cards = []
@@ -441,7 +441,7 @@ def load_report(pid: str, rerun: bool = False) -> dict:
 
 
 def step3(pid: str, profile: PlanProfile, state: flow.StepState) -> None:
-    """步驟 3：初步分析報告（只描述現況），每項指標一張卡片；看完直接進下一步（決策 D-135）。"""
+    """步驟 3：初步分析報告（只描述現況），每項指標一張卡片；看完直接進下一步（決策 D-138）。"""
     back_button(pid, 3)
     st.header("③ 初步分析報告")
     rep = load_report(pid)
@@ -509,7 +509,7 @@ def _low_text(m: dict) -> str:
 
 
 def shown_slots(profile: PlanProfile, items: list[dict] | None = None) -> list[str]:
-    """畫面上列出的分配用途：第 4 步適用的三個用途，加上舊方案裡還有金額的用途（決策 D-136）。"""
+    """畫面上列出的分配用途：第 4 步適用的三個用途，加上舊方案裡還有金額的用途（決策 D-139）。"""
     usable = calc.applicable_slots(profile)
     used = {k for s in items or [] for k, v in s["allocation"].model_dump().items() if v}
     return [k for k in ALLOCATION_LABELS if k in usable or k in used]
@@ -561,7 +561,7 @@ def _compare_table(items: list[dict], slots: list[str] | None = None) -> pd.Data
 
 
 TARGET_NOTE = "一般常見 3 到 6 個月，只是參考；合理的月數會因收入穩定度、家人支援與保險而不同。"
-# 三個用途的說明（試玩回饋：預備金與目標儲蓄容易搞混，決策 D-138）
+# 三個用途的說明（試玩回饋：預備金與目標儲蓄容易搞混，決策 D-141）
 SLOT_HELP = {
     "emergency": "應付失業、生病、機車大修這類「沒預料到」的支出；放在隨時領得到的帳戶，平常不動用。"
                  "存多少用「可以撐幾個月的必要支出」來看。",
@@ -597,7 +597,7 @@ def _target_input(pid: str, state: flow.StepState, locked: bool) -> float:
 
 
 def emergency_status(summary: dict, target: float) -> dict:
-    """預備金目標換算成金額（決策 D-138）：每月必要支出、目標金額、目前流動存款與還差多少。"""
+    """預備金目標換算成金額（決策 D-141）：每月必要支出、目標金額、目前流動存款與還差多少。"""
     months = summary["emergency_months"]
     liquid = summary["liquid_assets"]
     outflow = round(liquid / months) if months else 0
@@ -624,7 +624,7 @@ ALT_SOURCE = {"llm": "AI 依你的資產與負債提出", "rule": "AI 暫時無�
 
 
 def _user_editor(pid: str, profile: PlanProfile, state: flow.StepState, summary: dict, locked: bool) -> float:
-    """「你的方案」（方案槽 1）：預備金目標與三個用途的金額放在一起（決策 D-136、D-138），存檔後自動請 AI 提出第二個方案。
+    """「你的方案」（方案槽 1）：預備金目標與三個用途的金額放在一起（決策 D-139、D-141），存檔後自動請 AI 提出第二個方案。
 
     回傳預備金目標月數。
     """
@@ -727,7 +727,7 @@ def load_tradeoff_draft(pid: str, rerun: bool = False) -> dict | None:
 
 
 def tradeoff_card(pid: str, locked: bool) -> None:
-    """選定方案後的唯讀卡片：這個方案放棄了什麼、要承擔什麼風險（取代第 5 步的規劃書，決策 D-137）。"""
+    """選定方案後的唯讀卡片：這個方案放棄了什麼、要承擔什麼風險（取代第 5 步的規劃書，決策 D-140）。"""
     chosen = flow.chosen_scenario(pid)
     if chosen is None:
         return
@@ -749,7 +749,7 @@ def tradeoff_card(pid: str, locked: bool) -> None:
 def step4(pid: str, profile: PlanProfile, state: flow.StepState) -> None:
     """步驟 4：你設計一個方案、AI 提出第二個，用同一組指標比較，選定一個（第 16.3 節；不評好壞）。
 
-    選定後顯示唯讀的取捨卡片，直接進入模擬財務人生（第 5 步的規劃書不再顯示，決策 D-137）。
+    選定後顯示唯讀的取捨卡片，直接進入模擬財務人生（第 5 步的規劃書不再顯示，決策 D-140）。
     """
     back_button(pid, 4)
     st.header("④ 方案試算與比較")
@@ -1096,7 +1096,7 @@ def render() -> None:
     """理財規劃練習室的進入點（app.py 呼叫）。"""
     purge_once()
     if st.session_state.pop(SCROLL_TOP, False):
-        scroll_to_top()          # 換步驟後捲回頂端（決策 D-142），在產生報告等耗時的內容之前送出
+        scroll_to_top()          # 換步驟後捲回頂端（決策 D-145），在產生報告等耗時的內容之前送出
     pid = _pid()
     if pid is None:
         start_page()

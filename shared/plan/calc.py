@@ -597,7 +597,7 @@ def validate_profile(profile: PlanProfile, rules: PlanRules) -> CalcResult:
 
     完整度 = 七個檢查項目中已滿足的比例：收入、支出、資產、負債（或勾選沒有負債）、三種保險都已回答，
     以及規劃流程修訂新增的目標、擔心的事（docs/spec/architecture_flow.md 第 5.3 節）。
-    優先順序可以只排一部分或不排，不算進完整度（試玩回饋，決策 D-134）。
+    優先順序可以只排一部分或不排，不算進完整度（試玩回饋，決策 D-137）。
     missing 的順序固定，第 2 步的追問也依這個順序。
     """
     checks = {
@@ -695,7 +695,7 @@ def report_metrics(profile: PlanProfile, rules: PlanRules) -> list[dict]:
 
 
 def applicable_slots(profile: PlanProfile) -> set[str]:
-    """適用的分配用途：第 4 步只有預備金、目標儲蓄、投資三個用途（試玩回饋，決策 D-136）。
+    """適用的分配用途：第 4 步只有預備金、目標儲蓄、投資三個用途（試玩回饋，決策 D-139）。
 
     額外還債與保費從方案試算中拿掉：負債的最低還款已先從結餘扣除，額外還款在模擬財務人生中隨時可以做。
     """
@@ -706,7 +706,7 @@ def applicable_slots(profile: PlanProfile) -> set[str]:
 def default_allocation(profile: PlanProfile, rules: PlanRules) -> Allocation:
     """滑桿起點：依使用者的排序，把每月結餘依 default_weights 分給前幾個適用的用途（決策 D-38）。
 
-    排序可以只排一部分或不排（決策 D-134）：沒有排到任何適用的用途時，平均分給三個用途。
+    排序可以只排一部分或不排（決策 D-137）：沒有排到任何適用的用途時，平均分給三個用途。
     結餘 ≤ 0 時全部為 0。這是起點，不是推薦。
     """
     return allocation_for_ranking(profile, rules, profile.priority_ranking)
