@@ -779,3 +779,9 @@ AI 的方案的流程：第 4 步按「存好我的方案」→ `flow.save_scena
    - `tests/test_profile_link.py`：有 pid、沒有 pid、沒有原始金額、金額規則、incomplete、coach pre_trade、只有 D、答案卷預算、investment_check、金額抽取、工具邊界、側欄、提示詞原文。
    - `tests/test_profile_live.py`：連線，小陳問「我想拿 5 萬元買 0050，可以嗎？」。
    - `tests/test_app.py` 的知識問答測試改用 `_qa_app()` 先切到知識問答。
+
+### P1 補充：財務摘要的回答語氣（D-134、D-135）
+
+- `system2/coordinator.py` 的 `SUMMARY_NOTE`：財務摘要讀得到時放進答案卷的說明。要求回答依序寫四句（比例與月數、高利負債、知識庫的預備金參考範圍、一個問題），不得出現「建議先」「高風險」等字。提示詞檔 tutor_v2、coach_v2 不變。
+- `_plan_link` 在 get_plan_summary 之後固定呼叫一次 `search_docs(EMERGENCY_QUERY, k=1)`，讓回答引用得到 A-01 的「3 至 6 個月生活費」。沒有 pid、檔案未完成或摘要讀取失敗時不查。
+- 測試：`tests/test_profile_link.py::test_summary_note_tone_and_no_a10`（說明的句子、什麼情況不查、qa 與 coach 不啟用 A10）；`tests/test_profile_live.py` 多驗證「高利」、沒有「建議先」與「高風險」。
