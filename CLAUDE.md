@@ -110,7 +110,7 @@ Commit 訊息的里程碑代號為 [C0] 至 [C2]，例如 feat(life): [C1] add c
 Commit 訊息的里程碑代號為 [P0]、[P1]，例如 feat(profile): [P1] link plan summary to qa and coach。
 
 ## Git 與 GitHub
-1. 遠端儲存庫在 GitHub：開發用的 HongJinAQA/FinLit_MCP（私有），另有公開版 HongJinAQA/FinLit-MCP（只有一個初始 commit、不含 docs/course/，由私有 main 匯出）；main 分支必須隨時可以執行。
+1. 遠端儲存庫在 GitHub（HongJinAQA/FinLit_MCP，2026-12-13 起公開）；main 分支必須隨時可以執行。不得提交課程講義等第三方著作或個人資料。
 2. 每個里程碑開一個短分支（名稱見「S2 改版連續開發」；臨時修正用 fix-簡述）。開始前先執行 git switch main 與 git pull，再用 git switch -c 建立分支；合併後刪除該分支（本機與遠端）。
 3. 驗收指令全部通過後才 commit；一個 commit 只做一件事，一個里程碑可以有多個 commit。
 4. Commit 訊息格式：類型(範圍): [里程碑] 英文摘要。類型用 feat、fix、test、docs、chore，例如：feat(sim): [M8] add stock split handling；修正檢查項目用 fix(db): [A-L1] summary。

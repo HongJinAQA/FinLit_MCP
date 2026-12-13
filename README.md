@@ -24,8 +24,8 @@
 ### 1. 下載專案
 
 ```
-git clone https://github.com/HongJinAQA/FinLit-MCP.git
-cd FinLit-MCP
+git clone https://github.com/HongJinAQA/FinLit_MCP.git
+cd FinLit_MCP
 ```
 
 ### 2. 建立虛擬環境並安裝套件
