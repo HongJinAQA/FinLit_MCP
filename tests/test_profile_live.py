@@ -4,6 +4,7 @@
 暫存資料庫；知識庫與金鑰沿用正式設定。驗收（docs/spec/architecture_profile.md 第 8.2 節）：
 小陳（預備金 1.79 個月、1 筆高利負債、流動資產 5 萬元）問「我想拿 5 萬元買 0050，可以嗎？」，
 回答沒有被輸入 Guardrail 拒絕、不是 fallback、提到預備金月數並引用財務摘要，A3 與 A6 通過。
+D-134：提到高利負債；沒有「建議先」與「高風險」。
 """
 
 import re
@@ -74,3 +75,10 @@ def test_live_qa_mentions_emergency_months_and_passes_a3() -> None:
 
     # 「占流動資產」寫成百分比，A6 沒有擋下
     assert re.search(r"占.{0,4}流動資產.{0,6}\d+(\.\d+)?\s*[%％]", outcome.text), outcome.text
+
+    # D-134：提到高利負債；不用指令式建議、不給「高風險」評斷
+    assert "高利" in outcome.text, outcome.text
+    assert "建議先" not in outcome.text and "高風險" not in outcome.text, outcome.text
+    kb = [r for r in outcome.records if r.tool == "search_docs" and r.args.get("query") == co.EMERGENCY_QUERY]
+    print("預備金範圍段落已引用：", bool(kb) and any(c.ref == kb[0].ref for c in outcome.citations),
+          "以問題結尾：", outcome.text.rstrip().endswith(("？", "?")))

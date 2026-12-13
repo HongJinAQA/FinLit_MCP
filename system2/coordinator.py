@@ -50,7 +50,15 @@ RATE_KEYWORDS = ("重貼現", "擔保放款", "短期融通", "央行利率", "�
 NO_SUMMARY_NOTE = ("財務摘要：本輪沒有使用者的財務摘要（尚未在「理財規劃練習」完成「蒐集資料」，或未開啟連接）。"
                    "如果問題與投資或下單有關，請照規則中「沒有財務摘要時」的做法處理。")
 SUMMARY_NOTE = ("財務摘要：get_plan_summary 的工具結果是這位使用者在「理財規劃練習」整理的財務狀況，只有衍生數值與比例。"
-                "invest_check 是「這筆錢」（來源見 amount_source）相對於他的資產與預備金的比較。")
+                "invest_check 是「這筆錢」（來源見 amount_source）相對於他的資產與預備金的比較。"
+                "invest_check.high_interest_first 為 true 時，回答必須提到使用者有高利負債。"
+                "回答只陳述事實、不下指令：不要用指令式的建議（例如「建議先…再…」），也不要給「高風險配置」這類評斷；"
+                "回答中不得出現「建議先」「應該先」「最好先」「高風險」這些字。"
+                "改成依序寫四句：①照財務摘要說出事實並標 [n]（「這筆錢占流動資產的 X% [n]，投入後預備金剩 X 個月 [n]」）；"
+                "②high_interest_first 為 true 時一定要寫「你有 N 筆高利負債 [n]」，N 照抄 high_interest_count；"
+                "③引用知識庫中緊急預備金的常見參考範圍並標 [n]（「知識庫的常見參考範圍是 X 至 Y 個月的生活費 [n]」）；"
+                "④最後用一個問題請使用者自己判斷（例如「對照這個範圍，你覺得這筆錢現在投入適合你嗎？」）。")
+EMERGENCY_QUERY = "緊急預備金的建議金額 幾個月生活費"   # 財務摘要已連接時固定查一次，讓回答能引用參考範圍
 ASK_AMOUNT_NOTE = ("財務摘要沒有 invest_check：訊息中沒有、或有不只一個打算投入的金額。"
                    "如果問題與投資或下單有關，請只對照預備金月數與高利負債，並請使用者說明打算投入多少錢。")
 INVEST_AMOUNT_MAX = 100_000_000
@@ -314,6 +322,7 @@ def _plan_link(run: _Run, sheet: AnswerSheet, amount: int, source: str) -> None:
     """有連接的規劃檔案時，簽發只有 D 的憑證並呼叫 get_plan_summary（編號放進答案卷）；沒有時加 NO_SUMMARY_NOTE。
 
     docs/spec/architecture_profile.md 第 3.1 節；呼叫完把憑證收回，Agent 之後的工具呼叫拿不到。
+    摘要讀得到時再固定查一次緊急預備金的參考範圍（D-135），讓回答能引用知識庫而不是自己下判斷。
     """
     pid = run.req.plan_pid
     if not pid or flow.link_status(pid) != "ready":
@@ -328,6 +337,7 @@ def _plan_link(run: _Run, sheet: AnswerSheet, amount: int, source: str) -> None:
     if rec.result.status == "failed":
         sheet.notes.append(NO_SUMMARY_NOTE)
         return
+    sheet.records.append(run.tool("search_docs", {"query": EMERGENCY_QUERY, "k": 1}))
     sheet.notes.append(SUMMARY_NOTE)
     if "invest_check" not in rec.result.data:
         sheet.notes.append(ASK_AMOUNT_NOTE)
