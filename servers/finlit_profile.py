@@ -16,7 +16,7 @@ from typing import Literal
 from fastmcp import FastMCP
 
 from servers.common import failed, ok, register_tools, run_stdio, tool_function
-from servers.plan_common import (CapabilityError, PlanCaller, authorize, brief_summary, derived_summary,
+from servers.plan_common import (Capability, CapabilityError, PlanCaller, authorize, brief_summary, derived_summary,
                                  formulas_view, has_raw, hide_amounts, log_access)
 from shared.plan import calc, report, service
 from shared.plan.models import Allocation, Withdrawal, WithdrawUse
@@ -34,6 +34,8 @@ AMOUNT_MAX = 100_000_000
 # 知識問答與投資練習讀取時，存取紀錄的用途（docs/spec/architecture_profile.md 第 4.4 節）
 MODE_PURPOSES = {"qa": "知識問答：回答前對照財務摘要", "coach": "投資練習：回答前對照財務摘要"}
 SUMMARY_ROWS = (3, 6, 12)
+UNUSED_SLOTS = ("debt_extra", "insurance")      # 已從第 4 步拿掉的用途（決策 D-139）
+WITHDRAWAL_FIELDS = ("withdraw_use", "withdraw_amount", "withdrawal", "recovery_month", "recovered")
 # 客戶模式第 1、2 步的客戶資料表只有事實、沒有指標：避免教練在規劃師自己判斷之前說出系統的結論
 FACT_ONLY_STEPS = 2
 FACT_FIELDS = ("month", "income_stability", "client", "monthly_income", "annual_income", "cash", "total_assets",
@@ -45,6 +47,16 @@ DERIVED_FORMULAS = ("每月結餘", "儲蓄率", "預備金月數", "每月還�
 def _forbidden(tool: str, exc: CapabilityError) -> ToolResult:
     """憑證問題一律回傳 FORBIDDEN。"""
     return failed(tool, SOURCE, str(exc) if str(exc).startswith("FORBIDDEN") else f"FORBIDDEN: {exc}")
+
+
+def _compact(item: dict, has_withdrawal: bool) -> dict:
+    """客戶模式的方案結果加上了客戶要求，答案卷的長度有限：拿掉第 4 步已不使用的用途（值為 0）與沒有動用存款時的空欄位。"""
+    def slots(values: dict) -> dict:
+        """只留三個用途，以及舊方案裡還有金額的用途。"""
+        return {k: v for k, v in values.items() if v or k not in UNUSED_SLOTS}
+
+    result = {k: slots(v) if k in ("shares", "allocation") and isinstance(v, dict) else v for k, v in item.items()}
+    return result if has_withdrawal else {k: v for k, v in result.items() if k not in WITHDRAWAL_FIELDS}
 
 
 def _view_data(data: dict, raw: bool) -> dict:
@@ -107,7 +119,7 @@ def try_allocation(debt_extra: int = 0, emergency: int = 0, insurance: int = 0, 
     """試算一種每月結餘分配（額外還債、存預備金、保費、目標儲蓄、投資，單位：元／月）在 months 個月後的結果。
 
     可以加上一次性動用現有存款（含預備金），在第 1 個月月初發生。分配合計不得超過每月結餘，動用不得超過流動存款。
-    投資以投入本金計算，不假設任何報酬。
+    投資以投入本金計算，不假設任何報酬。替客戶規劃時另有 requirements：客戶的每項要求是否符合。
 
     Args:
         debt_extra: 每月額外還債金額
@@ -125,6 +137,8 @@ def try_allocation(debt_extra: int = 0, emergency: int = 0, insurance: int = 0, 
         capability = authorize(cap, "D")
     except CapabilityError as exc:
         return _forbidden("try_allocation", exc)
+    from shared.plan import flow
+
     if not 1 <= months <= 60:
         raise ValueError("months 必須介於 1 與 60")
     allocation = Allocation(debt_extra=debt_extra, emergency=emergency, insurance=insurance, goal=goal,
@@ -136,7 +150,8 @@ def try_allocation(debt_extra: int = 0, emergency: int = 0, insurance: int = 0, 
     if errors:
         # 錯誤訊息含流動存款或負債合計：沒有 R 權限時不能給（決策 D-65）
         raise ValueError(errors[0] if raw else "動用金額超過可動用的存款或負債合計，或沒有負債可以還")
-    result = calc.simulate(profile, allocation, months, service.rules(), withdrawal=withdrawal)
+    result = calc.simulate(profile, allocation, months, service.rules(), withdrawal=withdrawal,
+                           reserved=calc.reserved_amount(profile))
     d = result.data
     data = {
         "allocation": d["allocation"], "months": months, "interest_paid_total": d["interest_paid_total"],
@@ -146,19 +161,23 @@ def try_allocation(debt_extra: int = 0, emergency: int = 0, insurance: int = 0, 
         "coverage_after": d["coverage_after"], "has_withdrawal": withdrawal.amount > 0,
         "withdraw_use": withdrawal.use if withdrawal.amount > 0 else None,
     }
+    requirements = calc.requirement_checks(profile, allocation, service.rules(), withdrawal, horizon=flow._horizon())
+    data["requirements"] = requirements if raw else hide_amounts(requirements)
     if raw:
+        data["reserved"] = d["reserved"]
         data["withdrawal"] = d["withdrawal"]
         data["rows"] = [r for r in d["rows"] if r["month"] in SUMMARY_ROWS or r["month"] == months]
         data["net_worth_end"] = d["net_worth_end"]
+    if profile.is_client:
+        data = _compact(data, withdrawal.amount > 0)
     log_access(capability, "try_allocation", "R" if raw else "D", ["allocation"], None, caller)
     return ok("try_allocation", SOURCE, data)
 
 
 @tool_function(SOURCE)
 def get_plan_scenarios(cap: str = "", caller: Caller = "agent", view: ScenarioView = "") -> ToolResult:
-    """讀取使用者在第 4 步存的方案（最多 3 個）與同一組比較指標：各用途佔每月結餘的比例、是否動用存款、預備金覆蓋
-    月數（動用後、最低點、回補與達到使用者目標的月份）、目標與高利負債的月份、突發支出的影響，以及哪些方案幾乎相同。
-    不比較好壞。
+    """讀取使用者在第 4 步存的方案（最多 3 個）與同一組比較指標：各用途佔可分配金額的比例、是否動用存款、預備金覆蓋
+    月數（動用後、最低點、回補與達到使用者目標的月份）、目標與高利負債的月份、突發支出的影響、是否符合客戶的每項要求，以及哪些方案幾乎相同。不比較好壞。
 
     沒有原始金額權限時只回傳比例與月份；有權限時加上每月金額、動用金額、利息與現金缺口。
 
@@ -182,9 +201,9 @@ def get_plan_scenarios(cap: str = "", caller: Caller = "agent", view: ScenarioVi
         log_access(capability, "get_plan_scenarios", "D", ["scenarios"], None, caller)
         return ok("get_plan_scenarios", SOURCE, data)
     profile = service.require_profile(capability.pid)
-    surplus = service.summary(profile).data["surplus"]
     raw = has_raw(capability)
     rules = service.rules()
+    base = calc.allocatable(profile, rules)
     items = []
     for s in flow.scenarios(capability.pid):
         alloc = s["allocation"].model_dump()
@@ -192,8 +211,8 @@ def get_plan_scenarios(cap: str = "", caller: Caller = "agent", view: ScenarioVi
         shock = m.get("shock") or {}
         item = {
             "slot": s["slot"], "name": s["name"], "chosen": s["chosen"], "feasible": not s["errors"],
-            "shares": {k: calc.ratio(v / surplus) if surplus > 0 else None for k, v in alloc.items()},
-            **flow.coverage_view(s),
+            "shares": {k: calc.ratio(v / base) if base > 0 else None for k, v in alloc.items()},
+            **flow.coverage_view(s), "requirements": s["requirements"],
             "high_interest_free_month": m.get("high_interest_free_month"),
             "goals": [{k: g[k] for k in ("name", "deadline", "reach_month", "within_deadline")}
                       for g in m.get("goals", [])],
@@ -205,7 +224,7 @@ def get_plan_scenarios(cap: str = "", caller: Caller = "agent", view: ScenarioVi
         if raw:
             item.update({"allocation": alloc, "withdraw_amount": s["withdrawal"].amount, "interest_12": m.get("interest_12"),
                          "shock_amount": shock.get("amount"), "cash_shortfall": shock.get("cash_shortfall")})
-        items.append(item)
+        items.append(_compact(item, s["withdrawal"].amount > 0) if profile.is_client else item)
     data = {"scenarios": items, "warnings": flow.scenario_warnings(capability.pid),
             "scenario_min": rules.scenario_min, "scenario_max": rules.scenario_max,
             "detail_level": "raw" if raw else "derived", "rule_version": rules.version}
@@ -285,12 +304,17 @@ def get_plan_raw(fields: list[RawField], purpose: str, cap: str = "", caller: Ca
 
 @tool_function(SOURCE)
 def propose_plan_update(field: str, value: float, reason: str, cap: str = "", caller: Caller = "agent") -> ToolResult:
-    """提出修改使用者資料的建議。不會直接修改：畫面會顯示確認卡，使用者按「確認」後才生效。
+    """提出修改建議。不會直接修改：畫面會顯示確認卡，使用者按「確認」後才生效。
+
+    替客戶規劃時：客戶的資料唯讀，只能調整規劃師自己的方案（方案 1）的每月分配，field 用 allocation:emergency（預備金）、
+    allocation:goal（目標儲蓄）或 allocation:invest（投資）。分配合計有上下限，增加一個用途時通常要再呼叫一次、減少另一個用途；
+    同時提出的調整會合併成一張確認卡。結果的 feasible 為 false 時，合併後還不可行，problem 說明原因。
+    使用者用自己的數字規劃時：field 用收支、資產、負債的欄位，不能用 allocation:。
 
     Args:
-        field: 要修改的欄位：income:名稱、expense:名稱、asset:名稱，或 debt:名稱:balance、debt:名稱:annual_rate、
-            debt:名稱:min_payment（名稱必須是使用者資料中已有的項目）
-        value: 新的值（金額為元；annual_rate 為小數，例如 0.15）
+        field: 要修改的欄位。替客戶規劃：allocation:emergency、allocation:goal、allocation:invest。自己的數字：income:名稱、
+            expense:名稱、asset:名稱、debt:名稱:balance、debt:名稱:annual_rate、debt:名稱:min_payment（名稱必須是已有的項目）
+        value: 新的值，不是增減的差額（金額為元，分配為每月金額；annual_rate 為小數，例如 0.15）
         reason: 修改理由（2 到 100 字，使用者看得到）
         cap: 能力憑證（由系統綁定）
         caller: 呼叫者（由系統綁定）
@@ -302,11 +326,31 @@ def propose_plan_update(field: str, value: float, reason: str, cap: str = "", ca
     text = reason.strip()
     if not 2 <= len(text) <= 100:
         raise ValueError("reason 必須是 2 到 100 字")
+    if service.require_profile(capability.pid).is_client:
+        return _propose_allocation(capability, field, value, text, caller)
     stored = value if field.endswith(":annual_rate") else int(round(value))
     pending_id = service.propose_change(capability.pid, field, stored, text)
     log_access(capability, "propose_plan_update", "W", [field], text, caller)
     return ok("propose_plan_update", SOURCE, {"pending_id": pending_id, "field": field, "value": stored,
                                               "status": "pending", "note": "使用者在畫面上按「確認」後才會生效"})
+
+
+def _propose_allocation(capability: Capability, field: str, value: float, reason: str, caller: Caller) -> ToolResult:
+    """客戶模式：提議調整規劃師自己方案的一個用途；鎖定、用途不對或還沒有方案時為 BAD_ARGS。"""
+    from shared.plan import flow
+
+    amount = int(round(value))
+    try:
+        result = flow.propose_allocation(capability.pid, field, amount, reason)
+    except flow.StepError as exc:
+        raise ValueError(str(exc)) from exc
+    problem = result["errors"][0] if result["errors"] else None
+    if problem is not None and not has_raw(capability):
+        problem = hide_amounts(problem)
+    log_access(capability, "propose_plan_update", "W", [field], reason, caller)
+    return ok("propose_plan_update", SOURCE, {
+        "pending_id": result["pending_id"], "field": field, "value": amount, "status": "pending",
+        "feasible": problem is None, "problem": problem, "note": "規劃師在畫面上按「確認」後才會生效"})
 
 
 @tool_function(SOURCE)

@@ -67,3 +67,40 @@ def test_requirement_needs_its_fields() -> None:
         Requirement(id="x", kind="slot_min", amount=1, text="每月投入")
     with pytest.raises(ValidationError):
         Requirement(id="x", kind="goal_deadline", text="存到錢")
+
+
+# ---------------------------------------------------------------- 每月保留、實際會花掉的錢（第 1.2 節）
+
+
+def test_reserved_money_is_spent_not_saved() -> None:
+    """阿美保留的 2,000 元是要花掉的：試算時不會留在現金，預備金月數只因分配到預備金的錢增加。"""
+    profile = load_persona("plan_amei").to_profile("c")
+    allocation = Allocation(emergency=500, invest=500)
+    reserved = calc.reserved_amount(profile)
+    assert reserved == 2000 and calc.allocatable(profile, rules()) == 1000
+    kept = calc.simulate(profile, allocation, 12, rules()).data
+    spent = calc.simulate(profile, allocation, 12, rules(), reserved=reserved).data
+    assert (kept["cash_end"], spent["cash_end"]) == (20000 + 2500 * 12, 20000 + 500 * 12)
+    assert spent["unallocated"] == 0 and spent["reserved"] == 2000
+    full = calc.scenario_metrics(profile, allocation, rules(), 12, reserved=reserved).data
+    loose = calc.scenario_metrics(profile, allocation, rules(), 12).data
+    assert full["shock"]["cash_shortfall"] > loose["shock"]["cash_shortfall"]
+    assert full["coverage_after"] == loose["coverage_after"]
+
+
+def test_reserved_money_is_capped_by_what_is_left() -> None:
+    """分掉聚會的錢時，保留的只剩沒分配的部分；全部分完時為 0，不會變成負的現金。"""
+    profile = load_persona("plan_amei").to_profile("c")
+    part = calc.simulate(profile, Allocation(emergency=2500), 1, rules(), reserved=2000).data
+    none = calc.simulate(profile, Allocation(emergency=3000), 1, rules(), reserved=2000).data
+    assert (part["reserved"], part["unallocated"], none["reserved"], none["cash_end"]) == (500, 0, 0, 23000)
+
+
+def test_reserve_larger_than_surplus_keeps_old_profiles_usable() -> None:
+    """改版前的阿美每月結餘只有 1,000 元，放不下 2,000 元的保留：可分配金額等於每月結餘，不會是負數。"""
+    profile = load_persona("plan_amei").to_profile("c")
+    old = profile.model_copy(update={"expenses": [
+        e.model_copy(update={"monthly": 6000}) if e.name == "娛樂" else e for e in profile.expenses]})
+    assert calc.allocatable(old, rules()) == calc.summarize(old, rules()).data["surplus"] == 1000
+    assert calc.default_allocation(old, rules()).total() == 1000
+    assert calc.reserved_amount(load_persona("plan_xiaochen").to_profile("c")) == 0

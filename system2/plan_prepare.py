@@ -26,14 +26,16 @@ STEP_NOTES: dict[int, str] = {
     3: "使用者在第 3 步「初步分析報告」：畫面上已有系統產生的報告。說明數字的意義、用提問引導；"
        "不要說他應該先做什麼，也不要評論他的優先順序。",
     4: "使用者在第 4 步「方案試算與比較」：他把每月結餘分到預備金、目標儲蓄、投資三個用途，設計一個方案，"
-       "畫面上另有 AI 依他的資產與負債提出的第二個方案；選定後畫面會顯示這個方案的取捨，接著進入模擬財務人生。"
+       "畫面上另有 AI 依他的資產與負債提出的第二個方案；選定後到第 5 步寫規劃書。"
        "說明兩個方案在預備金、目標、利息與衝擊測試上的差異；不要說哪個方案比較好，用提問幫他看清楚取捨。投資以本金計算，不假設報酬。",
-    5: "使用者在第 5 步「我的規劃書」：他要分三欄寫下理由（目標、為什麼選這個方案、接受的取捨；取捨由 AI 草擬、他可以修改）。"
-       "針對還沒寫清楚的欄位提問，不替他寫。",
+    5: "使用者在第 5 步「我的規劃書」：他要分三欄寫下理由（目標、為什麼選這個方案、接受的取捨）並送出，"
+       "送出後畫面才會顯示評分與 AI 整理的取捨。針對還沒寫清楚的欄位提問；不替他寫，也不要先說出這個方案的取捨有哪些。",
 }
 # 客戶模式（docs/spec/architecture_client.md 第 2.6 節）：使用者是規劃師，資料是客戶的；{name} 換成客戶的名字
 CLIENT_NOTE = ("使用者是理財規劃師，正在替客戶{name}做規劃；財務資料、目標與要求都是{name}的，不是使用者的。"
                "稱呼使用者為「你」，提到資料時說「{name}的」。客戶的數字與目標不能修改，也不要建議修改。")
+PROPOSE_NOTE = ("他明確說想改自己方案（方案 1）的每月分配時，才用 propose_plan_update 提出；每月分配的合計有上下限，"
+                "增加一個用途時，通常要同時提出減少另一個用途。")
 CLIENT_STEP_NOTES: dict[int, str] = {
     1: "使用者在第 1 步「界定範圍」：說明這次替{name}處理現金流、負債、緊急預備金、目標儲蓄與小額投資的資金配置，"
        "不含個別商品、保險與稅務規劃；可以用客戶的背景與在意的事，引導他想想第一次見面要先確認什麼。",
@@ -42,8 +44,9 @@ CLIENT_STEP_NOTES: dict[int, str] = {
        "用提問引導他看客戶資料中的哪些項目。",
     3: "使用者在第 3 步「初步分析報告」：畫面上並列他在第 2 步的判斷與系統指標。說明數字的意義、用提問引導他比較兩者；"
        "不要說他的判斷對或錯，不要說應該先處理什麼，也不要評論他的排序。",
-    4: STEP_NOTES[4].replace("他把每月結餘", "他把{name}的每月結餘").replace("依他的資產與負債", "依{name}的資產與負債"),
-    5: STEP_NOTES[5],
+    4: STEP_NOTES[4].replace("他把每月結餘", "他把{name}的每月結餘").replace("依他的資產與負債", "依{name}的資產與負債")
+    + PROPOSE_NOTE,
+    5: STEP_NOTES[5] + PROPOSE_NOTE,
 }
 TRIGGER_NOTES: dict[str, str] = {
     "step_opening": "觸發方式：step_opening。使用者剛進入這一步，請用兩三句話說明這一步要做什麼，再問一個問題。",
@@ -66,7 +69,7 @@ class PlanContext(BaseModel):
     blind_replacements: dict[str, str] = {}
 
 
-def _is_client(profile_id: str) -> bool:
+def is_client(profile_id: str) -> bool:
     """是否替客戶規劃；檔案不存在時為 False（工具會各自回報找不到）。"""
     profile = service.load_profile(profile_id)
     return profile is not None and profile.is_client
@@ -78,7 +81,7 @@ def levels_for(profile_id: str, step: int) -> list[capability.Level]:
     if service.raw_allowed(profile_id):
         levels.append("R")
     # 第 2 步由資料蒐集員處理；客戶的資料唯讀，只有第 4、5 步可以提出修改方案；模擬財務人生不能修改檔案
-    if (4 if _is_client(profile_id) else 3) <= step < LIFE_STEP:
+    if (4 if is_client(profile_id) else 3) <= step < LIFE_STEP:
         levels.append("W")
     return levels
 
@@ -124,7 +127,9 @@ def _specs(step: int, profile_id: str, message: str, wants_search: bool, client:
         specs.append(("validate_plan_profile", {}, True))
     if step in (4, 5):
         specs.append(("get_plan_scenarios", {}, True))
-    if step == 5:
+    # 舊進度可能存了三個方案：客戶模式每個方案都附上要求，再加 try_allocation 會超過答案卷的預算，
+    # 選定方案的指標已經在 get_plan_scenarios 裡，需要逐月數字時教練仍可自己呼叫
+    if step == 5 and not (client and len(flow.scenarios(profile_id)) > 2):
         allocation = flow.chosen_allocation(profile_id)
         if allocation is not None:
             withdrawal = flow.chosen_withdrawal(profile_id)

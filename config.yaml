@@ -135,6 +135,14 @@ plan:
   alt_prompt_file: "system2/prompts/plan_alt_v2.md"            # 方案設計員：AI 提出第二個方案
   tradeoff_prompt_file: "system2/prompts/plan_tradeoff_v1.md"  # 取捨草擬員
   alt_max_reruns: 3              # 每個「你的方案」最多請 AI 重新提出幾次
+  # 替客戶規劃時第 1–5 步的提示詞（docs/spec/architecture_client.md 第 6 節）；用自己的數字時沿用上面各檔
+  client_prompts:
+    version: "plan-v3"
+    coach: "system2/prompts/plan_coach_v3.md"
+    report: "system2/prompts/plan_report_v2.md"
+    alt: "system2/prompts/plan_alt_v3.md"
+    tradeoff: "system2/prompts/plan_tradeoff_v2.md"
+    grader: "system2/prompts/plan_grader_v4.md"
 # ---------- 模擬財務人生（docs/spec/architecture_life.md） ----------
 life:
   history_dir: "data/history"           # 2022 年真實行情（scripts/fetch_history.py 下載），直接讀 CSV、不匯入資料庫

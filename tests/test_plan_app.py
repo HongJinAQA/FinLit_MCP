@@ -10,7 +10,7 @@ from shared.config import load_config
 from shared.plan import flow, service
 from shared.schemas import Citation
 from tests.fakes import use_temp_config
-from tests.plan_helpers import xiaochen_at
+from tests.plan_helpers import client_at_step4, xiaochen_at
 from ui.widgets import SCROLL_TOP
 
 APP = str(Path(__file__).resolve().parent.parent / "app.py")
@@ -98,11 +98,12 @@ def test_client_pages_never_call_client_data_yours() -> None:
     app = _plan_app(pid)
     _button(app, "選定我的方案").click().run()
     app.session_state["plan_coach_open"] = False
-    for page in ["1. 界定範圍", "2. 了解客戶", "3. 初步分析報告", "4. 方案試算與比較", "資料與隱私"]:
+    for page in ["1. 界定範圍", "2. 了解客戶", "3. 初步分析報告", "4. 方案試算與比較", "5. 我的規劃書", "資料與隱私"]:
         app.sidebar.radio(key="plan_page_radio").set_value(page).run()
         assert not app.exception, page
         shown = [*app.markdown, *app.caption, *app.info, *app.warning, *app.error, *app.header, *app.subheader]
-        texts = [e.value for e in shown] + [w.label for w in (*app.button, *app.number_input, *app.toggle, *app.radio)]
+        texts = [e.value for e in shown] + [w.label for w in (*app.button, *app.number_input, *app.toggle, *app.radio,
+                                                          *app.text_area, *app.selectbox)]
         texts += [str(w.help) for w in (*app.text_input, *app.number_input)]
         texts += [str(d.value) for d in app.dataframe] + [str(p.proto.text) for p in app.get("progress")]
         found = [(w, t[:80]) for w in wrong for t in texts if w in t]
@@ -200,8 +201,7 @@ def test_client_step_two_is_read_only_with_judgment() -> None:
 
 
 def test_steps_render_for_persona_without_llm() -> None:
-    """第 4 步只有三個用途；存「我的方案」後出現 AI 的方案、選定後顯示唯讀的取捨卡片，直接開始模擬；
-    第 5 步「我的規劃書」不再出現，模擬財務人生顯示為第 5 步（決策 D-139、D-140）。"""
+    """第 4 步只有三個用途；存「我的方案」後出現 AI 的方案，選定後前往第 5 步；寫完規劃書才能開始第 6 步的模擬。"""
     pid = xiaochen_at(4)
     app = _plan_app(pid)
     assert not app.exception
@@ -223,24 +223,103 @@ def test_steps_render_for_persona_without_llm() -> None:
     _button(app, "選定我的方案").click().run()
     assert not app.exception
     state = flow.load_state(pid)[1]
-    assert {4, 5} <= set(state.completed)
-    assert any("要接受的取捨" in m.value for m in app.markdown)
-    assert flow.current_tradeoff_draft(pid) is not None
-    options = app.sidebar.radio(key="plan_page_radio").options
-    assert "5. 模擬財務人生" in options and not any("規劃書" in o for o in options)
-    assert not _scripts(app)                                  # 選定方案留在原處，不捲動
+    assert 4 in state.completed and 5 not in state.completed
+    nav = app.sidebar.radio(key="plan_page_radio")
+    assert nav.value == "5. 我的規劃書" and not any("模擬財務人生" in o for o in nav.options)
+    assert any("⑤ 我的規劃書" in h.value for h in app.header) and len(_scripts(app)) == 1
+    assert not app.chat_input                                 # 不自動打開督導：先讓玩家寫自己的理由
     for page in ["3. 初步分析報告", "4. 方案試算與比較", "學習角落", "資料與隱私"]:
         app.sidebar.radio(key="plan_page_radio").set_value(page).run()
         assert not app.exception, page
         assert len(_scripts(app)) == 1, page                  # 側欄切換後捲回頂端
         assert any("現在要做的事" in m.value for m in app.markdown) == page[0].isdigit(), page
-    assert _button(app, "← 回到第 4 步「方案試算與比較」") is not None     # 資料與隱私也有返回按鈕
+    assert _button(app, "← 回到第 5 步「我的規劃書」") is not None         # 資料與隱私也有返回按鈕
     app.sidebar.radio(key="plan_page_radio").set_value("4. 方案試算與比較").run()
+    assert not any("取捨" in m.value and "AI 的對照" in m.value for m in app.markdown)
+    _button(app, "下一步：我的規劃書").click().run()
+    _write_reason(app)
     _button(app, "下一步：開始模擬財務人生").click().run()
     assert not app.exception
-    assert app.sidebar.radio(key="plan_page_radio").value == "5. 模擬財務人生"
-    assert any("⑤ 模擬財務人生" in h.value for h in app.header)
-    assert _button(app, "← 回到第 4 步「方案試算與比較」") is not None
+    assert app.sidebar.radio(key="plan_page_radio").value == "6. 模擬財務人生"
+    assert any("⑥ 模擬財務人生" in h.value for h in app.header)
+    assert _button(app, "← 回到第 5 步「我的規劃書」") is not None
+
+
+def _write_reason(app: AppTest) -> None:
+    """在第 5 步填好三欄理由並送出。"""
+    app.text_area(key="plan_s5_why").set_value("預備金只能撐 1.8 個月，所以先補預備金")
+    app.text_area(key="plan_s5_tradeoff").set_value("出國要延後，萬一有突發支出預備金還是不太夠")
+    _button(app, "送出理由").click().run()
+    assert not app.exception
+
+
+@pytest.mark.parametrize("own", [False, True])
+def test_plan_document_shows_ai_comparison_only_after_submission(monkeypatch: pytest.MonkeyPatch, own: bool) -> None:
+    """第 5 步：送出前沒有 AI 的對照，也不會向 AI 要；缺欄位時顯示錯誤；送出後顯示評分、回饋與對照，可以修改與下載。"""
+    import shared.entry as entry
+
+    calls: list[str] = []
+    monkeypatch.setattr(entry, "plan_tradeoff_draft",
+                        lambda pid: calls.append("draft") or flow.save_tradeoff_draft(pid, None))
+    monkeypatch.setattr(entry, "plan_grade_reason", lambda pid, fields: calls.append("grade"))
+    pid = xiaochen_at(5, own=own)
+    app = _plan_app(pid)
+    text = lambda: "\n".join(e.value for e in (*app.markdown, *app.subheader, *app.caption, *app.info))  # noqa: E731
+    assert "AI 的對照" not in "\n".join(m.value for m in app.markdown) and calls == []
+    assert ("小陳的要求" in text()) is not own and "每月分配（方案 1）" in text()
+    assert not [b for b in app.button if b.key == "plan_s5_next"]
+    _button(app, "送出理由").click().run()
+    assert any("請填寫「為什麼選這個方案」" in e.value for e in app.error) and calls == []
+    _write_reason(app)
+    assert calls == ["grade", "draft"]
+    assert "AI 的對照" in text() and "你寫的取捨" in text() and "**評分**：目標 2/2、數字 2/2、取捨 2/2" in text()
+    assert ("我接受" in flow.current_tradeoff_draft(pid)["text"]) is own       # 客戶模式不用第一人稱
+    assert any(e.label == "修改理由，重新送出" for e in app.expander)
+    assert _button(app, "下一步：開始模擬財務人生") is not None
+    again = _plan_app(pid)
+    assert any("⑤ 我的規劃書" in h.value for h in again.header)                 # 重新整理後仍在這一步看回饋
+    assert calls == ["grade", "draft"] and not again.exception                 # 已有結果時不重新呼叫
+
+
+def test_old_progress_can_skip_or_fill_in_the_plan_document() -> None:
+    """改版前略過規劃書的進度：說明可以補寫，也可以直接前往模擬；已開始的模擬只能看，不能填。"""
+    from shared.life import daily_service as daily
+
+    pid = xiaochen_at(5)
+    version, state = flow.load_state(pid)
+    state.completed, state.step = [1, 2, 3, 4, 5], 4
+    state.research = {**state.research, "reason": {"skipped": True}}
+    flow._save(pid, version, state)
+    app = _plan_app(pid)
+    app.sidebar.radio(key="plan_page_radio").set_value("5. 我的規劃書").run()
+    assert not app.exception and any("略過了規劃書" in i.value for i in app.info)
+    assert _button(app, "下一步：開始模擬財務人生") is not None and _button(app, "送出理由") is not None
+    daily.start_daily(pid)
+    app.run()
+    assert not app.exception and not [b for b in app.button if b.label == "送出理由"]
+    assert any("開始模擬前沒有寫理由" in c.value for c in app.caption)
+    _button(app, "前往模擬財務人生").click().run()
+    assert not app.exception and any("第 3、6、9 個月底開季度會議" in m.value for m in app.markdown)
+
+
+def test_step_four_reads_naturally_with_reserved_money() -> None:
+    """阿美的第 4 步：寫出可分配 1,000 元與留給聚會的 2,000 元；多分時標示不符合要求但可以存；比較表有客戶要求。"""
+    pid = client_at_step4("plan_amei")
+    app = _plan_app(pid)
+    assert any("**可分配 1,000 元**（另有 2,000 元要留給和朋友聚會）" in m.value for m in app.markdown)
+    bar = lambda: app.get("progress")[0].proto.text  # noqa: E731
+    assert bar() == "已分配 1,000 元／阿美的可分配金額 1,000 元，剛好分完"
+    app.text_input(key="plan_s4_1_goal").set_value("1,300").run()
+    assert "多分了 1,000 元，會用到和朋友聚會的錢（不符合要求）" in bar()
+    assert any("⚠️ 不符合：每月保留 2,000 元和朋友聚會" in m.value for m in app.markdown)
+    _button(app, "存好我的方案").click().run()
+    assert not app.exception
+    table = next(m.value for m in app.markdown if "客戶要求" in m.value and m.value.lstrip().startswith("|"))
+    row = next(line for line in table.splitlines() if "每月保留 2,000 元和朋友聚會" in line)
+    assert [c.strip() for c in row.strip().strip("|").split("|")][1:] == ["不符合", "符合"]
+    own = _plan_app(xiaochen_at(4, own=True))
+    assert own.get("progress")[0].proto.text == "已分配 8,000 元／每月結餘 8,000 元，剛好分完"
+    assert not any("可分配" in m.value or "符合" in m.value for m in own.markdown)
 
 
 def test_coach_panel_shows_checked_numbers(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -281,6 +360,25 @@ def test_coach_panel_shows_checked_numbers(monkeypatch: pytest.MonkeyPatch) -> N
     assert service.require_profile(pid).expenses[1].monthly == 6000
     assert not service.pending_changes(pid)
     assert change
+
+
+def test_allocation_proposal_card_updates_the_plan() -> None:
+    """督導提議調整分配：合併成一張確認卡；不可行時按確認顯示原因、不套用；可行時存回方案，輸入框換成新的金額。"""
+    pid = xiaochen_at(4)
+    flow.save_scenario(pid, 1, flow.default_allocation(service.require_profile(pid)), "我的方案")
+    flow.propose_allocation(pid, "allocation:invest", 2600, "想多投入一點")
+    app = _plan_app(pid)
+    _button(app, "待確認 1").click().run()
+    assert any("投資：1,600 元 → **2,600 元**" in m.value for m in app.markdown)
+    _button(app, "確認").click().run()
+    assert any("多 1,000 元" in e.value for e in app.error) and flow.user_scenario(pid)["allocation"].invest == 1600
+    flow.propose_allocation(pid, "allocation:emergency", 3000, "先少存一點預備金")
+    app.run()
+    _button(app, "確認").click().run()
+    assert not app.exception and not service.pending_changes(pid)
+    assert flow.user_scenario(pid)["allocation"].model_dump()["invest"] == 2600
+    assert app.text_input(key="plan_s4_1_invest").value == "2,600"
+    assert app.text_input(key="plan_s4_1_emergency").value == "3,000"
 
 
 def test_old_client_change_can_only_be_dismissed() -> None:
@@ -330,13 +428,15 @@ def test_coach_button_toggles_and_ask_coach_opens(monkeypatch: pytest.MonkeyPatc
     pid = xiaochen_at(4)
     app = _plan_app(pid)
     assert not app.chat_input
-    for label in ("收起教練", "✕ 關閉"):
-        _button(app, "問教練").click().run()
+    for label in ("收起督導", "✕ 關閉"):
+        _button(app, "問督導").click().run()
         assert [c.key for c in app.chat_input] == ["plan_chat_input"]
         _button(app, label).click().run()
         assert not app.exception and not app.chat_input
-    _button(app, "存好我的方案").click().run()
-    _button(app, "選定我的方案").click().run()
+    assert _button(_plan_app(xiaochen_at(4, own=True)), "問教練") is not None      # 自己的數字維持「教練」
+    app.session_state["plan_coach_open"] = True                                    # 同 ask_coach
+    app.session_state["plan_coach_trigger"] = {"trigger": "step_feedback", "message": "我選定了我的方案"}
+    app.run()
     assert not app.exception and app.session_state["plan_coach_open"] is True
     assert any("你選定了一個方案" in m.value for m in app.markdown)
     _button(app, "換一位客戶或重新開始").click().run()
@@ -359,6 +459,9 @@ def test_step_hints_and_privacy_callers() -> None:
     app.sidebar.radio(key="plan_page_radio").set_value("資料與隱私").run()
     assert not app.exception
     assert set(app.dataframe[0].value["讀取者"]) == {*CALLER_LABELS.values(), "someone_new"}
+    db.log_plan_access(pid, "get_fact_sheet", "D", ["indicators"], None, "agent")
+    app.run()
+    assert "督導" in set(app.dataframe[0].value["讀取者"])
 
 
 def _fixed_boxes(node) -> list:

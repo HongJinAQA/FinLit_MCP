@@ -200,6 +200,17 @@ class LearnerSettings(BaseModel):
     fields: list[str]
 
 
+class ClientPrompts(BaseModel):
+    """替客戶規劃時第 1–5 步的提示詞檔與版本（docs/spec/architecture_client.md 第 6 節）；預設值等於 config.yaml。"""
+
+    version: str = "plan-v3"
+    coach: str = "system2/prompts/plan_coach_v3.md"
+    report: str = "system2/prompts/plan_report_v2.md"
+    alt: str = "system2/prompts/plan_alt_v3.md"
+    tradeoff: str = "system2/prompts/plan_tradeoff_v2.md"
+    grader: str = "system2/prompts/plan_grader_v4.md"
+
+
 class PlanSettings(BaseModel):
     """理財規劃練習室（System 2 的 plan 模式）的設定（docs/spec/architecture_plan.md 第 4 節）；預設值等於 config.yaml。"""
 
@@ -232,6 +243,7 @@ class PlanSettings(BaseModel):
     alt_prompt_file: str = "system2/prompts/plan_alt_v1.md"
     tradeoff_prompt_file: str = "system2/prompts/plan_tradeoff_v1.md"
     alt_max_reruns: int = 3
+    client_prompts: ClientPrompts = ClientPrompts()
 
 
 class LifeV2Settings(BaseModel):
