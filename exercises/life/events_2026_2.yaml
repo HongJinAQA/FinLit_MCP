@@ -6,7 +6,7 @@
 # - topic 相同的題目同一年不重複；chain: true 的後續事件只由 follow 排程出現。
 # - 選項的效果（income、save、buy、chance、monthly、follow、insure）定義見 shared/life/daily_env.py 的 EventOption。
 version: "life-events-2026.2"
-auto_event_rate: 0.10     # 每天出現自動事件的機率
+auto_event_rate: 0.10     # 每天出現自動事件的機率；小額開銷另計在生活預算之外，單筆不宜太大（一年合計約 5,000 元以內，K6）
 
 fixed_events:
   - id: year_end_party
@@ -300,7 +300,7 @@ random_events:
     weight: 3
     when: {weekday: false}
     options:
-      - {id: bbq, label: 和朋友去吃燒肉, cost: 800, invoice: true, tags: [friends]}
+      - {id: bbq, label: 和朋友去吃燒肉, cost: 600, invoice: true, tags: [friends]}
       - {id: cheap, label: 和朋友吃平價餐廳, cost: 300, invoice: true, tags: [friends]}
       - {id: home, label: 約朋友在家裡，各帶一道菜, cost: 200, invoice: true, tags: [friends]}
       - {id: decline, label: 婉拒了，下次再約, tags: [stability]}
@@ -333,7 +333,7 @@ random_events:
     weight: 3
     when: {months: [4, 10]}
     options:
-      - {id: all, label: 趁特價買了幾件, cost: 1200, invoice: true, tags: [fun]}
+      - {id: all, label: 趁特價買了幾件, cost: 800, invoice: true, tags: [fun]}
       - {id: needed, label: 只買了需要的一兩件, cost: 500, invoice: true}
       - {id: secondhand, label: 去二手衣店挑了一件, cost: 250}
       - {id: none, label: 穿舊的就好, tags: [stability]}
@@ -345,7 +345,7 @@ random_events:
     weight: 2
     options:
       - {id: quick, label: 去快剪店, cost: 150, tags: [stability]}
-      - {id: salon, label: 去髮廊剪髮, cost: 500, tags: [fun]}
+      - {id: salon, label: 去髮廊剪髮, cost: 300, tags: [fun]}
       - {id: wait, label: 決定再撐一陣子}
   - id: coffee
     auto: true
@@ -355,7 +355,7 @@ random_events:
     weight: 2
     when: {weekday: true}
     options:
-      - {id: bulk, label: 買了 12 杯寄著慢慢喝, cost: 450, invoice: true, tags: [fun]}
+      - {id: bulk, label: 買了 6 杯寄著慢慢喝, cost: 220, invoice: true, tags: [fun]}
       - {id: one, label: 買了一杯, cost: 55, invoice: true}
       - {id: home, label: 在家自己泡, cost: 10, tags: [stability]}
   - id: temple
@@ -390,9 +390,9 @@ random_events:
     weight: 2
     when: {months: [6, 7, 8]}
     options:
-      - {id: all_day, label: 冷氣開整天, cost: 1500}
-      - {id: smart, label: 冷氣設 26 度配電風扇, cost: 600, tags: [health, family]}
-      - {id: library, label: 白天去圖書館或咖啡廳, cost: 400, tags: [growth]}
+      - {id: all_day, label: 冷氣開整天, cost: 900}
+      - {id: smart, label: 冷氣設 26 度配電風扇, cost: 350, tags: [health, family]}
+      - {id: library, label: 白天去圖書館或咖啡廳, cost: 200, tags: [growth]}
       - {id: fan, label: 多半只吹電風扇, cost: 150, tags: [stability]}
   - id: secondhand_sale
     auto: true
