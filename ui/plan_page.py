@@ -1,7 +1,8 @@
 """理財規劃練習室的畫面（docs/spec/architecture_flow.md 第 15 節；原 architecture_plan.md 第 9 節）；只負責畫面。
 
 - 步驟、評分與月份推進：shared/plan/flow.py；數字：shared/plan/service.py 與 calc.py（與 MCP 工具同一套計算）。
-- AI 教練：shared/entry.plan_reply_stream() / plan_reply()（右側面板）。
+- AI 教練：shared/entry.plan_reply_stream() / plan_reply()（右下角的圓形按鈕與浮動面板，
+  docs/spec/architecture_client.md 第 7 節）。
 - 匿名 profile_id 放在網址的 ?pid=（決策 D-03）。
 """
 
@@ -14,6 +15,7 @@ import streamlit as st
 
 from shared.db import VersionConflict
 from shared.numbers import group_digits
+from shared.life import service as life
 from shared.plan import calc, flow, intake, learning, service
 from shared.plan.models import (
     ALLOCATION_LABELS,
@@ -30,7 +32,7 @@ from shared.plan.models import (
 )
 from shared.plan.personas import list_personas
 from shared.schemas import Turn
-from ui.widgets import info_cards, money_input, run_with_progress, scroll_to_top
+from ui.widgets import info_cards, money_input, request_scroll, run_scroll_top, run_with_progress
 
 DISCLOSURE = ("理財規劃練習室是教育用的練習工具，不是投資顧問服務，也不推薦任何金融商品、保險商品或個股。"
               "畫面上的數字由系統的計算服務產生；AI 教練負責解釋與追問，回答中的數字都經過查核。")
@@ -57,7 +59,7 @@ def _pid() -> str | None:
 
 
 def _set_pid(pid: str | None) -> None:
-    """設定或清除網址中的 profile_id，並清掉這位使用者的畫面暫存。"""
+    """設定或清除網址中的 profile_id，並清掉這位使用者的畫面暫存（教練面板也會收起來）。"""
     if pid is None:
         st.query_params.clear()
     else:
@@ -68,7 +70,6 @@ def _set_pid(pid: str | None) -> None:
 
 NAV_KEY = "plan_page_radio"
 NAV_RESET = "plan_nav_reset"
-SCROLL_TOP = "plan_scroll_top"
 
 
 def _reset_nav() -> None:
@@ -78,7 +79,7 @@ def _reset_nav() -> None:
     畫面因此跳回舊步驟、按鈕的點擊也會遺失。所以這裡只做標記，由 sidebar 在建立選單前明確設定新值。
     """
     st.session_state[NAV_RESET] = True
-    st.session_state[SCROLL_TOP] = True
+    request_scroll()
 
 
 def step_label(step: int) -> str:
@@ -98,7 +99,7 @@ def back_button(pid: str, step: int) -> None:
             _go_next(pid, prev[-1])
         else:
             _set_pid(None)
-            st.session_state[SCROLL_TOP] = True
+            request_scroll()
             st.rerun()
 
 
@@ -139,11 +140,13 @@ def start_page() -> None:
             st.caption(persona.summary)
             if st.button("用這個角色練習", key=f"plan_start_{persona.id}"):
                 _set_pid(service.create_profile("persona", persona.id).profile_id)
+                request_scroll()
                 st.rerun()
     st.subheader("用我自己的數字")
     st.caption("資料只存在這台電腦的資料庫。預設不讓 AI 教練讀取你的原始金額，只給它算好的比率。")
     if st.button("從空白開始", key="plan_start_self"):
         _set_pid(service.create_profile("self").profile_id)
+        request_scroll()
         st.rerun()
     with st.expander("匯入規劃檔"):
         uploaded = st.file_uploader("選擇先前匯出的 JSON 檔", type=["json"], key="plan_import")
@@ -153,6 +156,7 @@ def start_page() -> None:
             except (ValueError, KeyError, TypeError) as exc:
                 st.error(f"無法匯入：{exc}")
             else:
+                request_scroll()
                 st.rerun()
 
 
@@ -179,9 +183,10 @@ def sidebar(profile: PlanProfile, state: flow.StepState) -> int | str:
         # 在建立選單前設定 session_state，Streamlit 會把這個值送到瀏覽器，覆蓋瀏覽器記住的舊選項
         if st.session_state.pop(NAV_RESET, False) or st.session_state.get(NAV_KEY) not in options:
             st.session_state[NAV_KEY] = current
-        page = st.radio("前往", options, key=NAV_KEY)
+        page = st.radio("前往", options, key=NAV_KEY, on_change=request_scroll)
         if st.button("換一個角色或重新開始", key="plan_restart"):
             _set_pid(None)
+            request_scroll()
             st.rerun()
     return by_label.get(page, page)
 
@@ -194,6 +199,28 @@ def _go_next(pid: str, step: int) -> None:
 
 
 # ---------------------------------------------------------------- 各步驟
+
+
+# 每一步最上方的一句話：現在要做什麼（docs/spec/architecture_client.md 第 7 節第 3 點；鍵為內部步驟編號）
+STEP_HINTS: dict[int, str] = {
+    1: "讀完這次要處理的範圍，勾選「我已閱讀並了解以上說明」，再按「確認範圍，下一步」。",
+    2: "核對收入、支出、資產、負債與目標，補齊後按「確認寫入」；完整度到 100% 就可以進入下一步。",
+    3: "看每張卡片的燈號與說明，弄清楚目前的財務狀況，再按「下一步：方案試算與比較」。",
+    4: "把每月結餘分配到三個用途並存好，和 AI 的方案比較後選定一個。",
+    6: "確認生活條件與計畫內容，再按「開始模擬」。",
+}
+# 模擬財務人生開始後、年終的說明
+LIFE_HINTS: dict[str, str] = {
+    "running": "時間會自動前進；遇到事件時做選擇，想買賣或調整資產就按「📈 下單買賣」或「⏸ 暫停並調整」。",
+    "finished": "看年終盤點與評等，找出影響最大的決定；也可以用「🔀 如果當初…」換一個選擇重跑這一年。",
+}
+
+
+def step_hint(pid: str, step: int) -> str:
+    """這一步現在要做什麼（一句話）；模擬財務人生依還沒開始、進行中、已結束而不同。"""
+    if step == flow.LIFE_STEP and life.started(pid):
+        return LIFE_HINTS["finished" if life.finished(pid) else "running"]
+    return STEP_HINTS[step]
 
 
 def step1(pid: str, state: flow.StepState) -> None:
@@ -829,6 +856,18 @@ def learning_page(state: flow.StepState) -> None:
             st.markdown(doc.body.replace("$", "\\$"))
 
 
+# 存取紀錄的讀取者（docs/spec/architecture_client.md 第 2.1 節）；沒有列出的值照原樣顯示
+CALLER_LABELS = {
+    "agent": "教練", "coordinator": "系統（回答前先查）", "intake": "資料蒐集員", "report_writer": "報告撰寫員",
+    "alt_planner": "方案設計員", "tradeoff_writer": "取捨草擬員", "plan_grader": "評分員", "life_reviewer": "年終評等",
+}
+
+
+def caller_label(caller: str) -> str:
+    """存取紀錄中讀取者的中文名稱。"""
+    return CALLER_LABELS.get(caller, caller)
+
+
 def privacy_page(pid: str, state: flow.StepState) -> None:
     """資料與隱私：同意項目、匯出、刪除與 AI 讀取紀錄。"""
     back_to_step(state, "privacy")
@@ -846,8 +885,8 @@ def privacy_page(pid: str, state: flow.StepState) -> None:
     st.subheader("AI 讀過哪些資料")
     access = flow.db.list_plan_access(pid)
     if access:
-        st.dataframe(pd.DataFrame([{"時間": a["created_at"], "工具": a["tool"], "等級": a["level"],
-                                    "欄位": "、".join(a["fields"]), "用途": a["purpose"] or ""} for a in access]),
+        st.dataframe(pd.DataFrame([{"時間": a["created_at"], "讀取者": caller_label(a["caller"]), "工具": a["tool"],
+                                    "等級": a["level"], "欄位": "、".join(a["fields"]), "用途": a["purpose"] or ""} for a in access]),
                      hide_index=True, use_container_width=True)
     else:
         st.caption("目前沒有紀錄。")
@@ -864,10 +903,25 @@ def privacy_page(pid: str, state: flow.StepState) -> None:
 
 COACH_DISCLOSURE = "教育用途，非投資建議。"
 QUOTA_PREFIX = "QuotaExceededError"
+COACH_OPEN = "plan_coach_open"
+# MCP 工具的中文名稱（「查看依據」用）；沒有列出的工具只顯示工具名稱
+TOOL_LABELS = {
+    "get_plan_summary": "財務摘要", "validate_plan_profile": "資料完整度檢查", "get_fact_sheet": "報告用的指標",
+    "try_allocation": "分配試算", "get_plan_scenarios": "方案比較", "get_plan_raw": "原始金額",
+    "propose_plan_update": "提出資料修改", "plan_cashflow": "收支試算", "plan_emergency_fund": "預備金試算",
+    "plan_debt_payoff": "還款試算", "plan_variance": "計畫與實際的差異", "get_plan_step": "目前的步驟",
+    "get_life_month": "模擬的月紀錄", "get_life_day": "模擬的每日紀錄", "get_behaviors": "行為紀錄",
+    "get_life_review": "年終盤點", "replay_counterfactual": "平行人生重跑", "search_docs": "知識庫搜尋",
+    "get_chunk": "知識庫原文", "check_claim": "說法查證", "fv_monthly": "定期投入試算",
+    "required_annual_rate": "所需報酬率試算", "annualized_return": "年化報酬試算", "recovery_gain": "回本漲幅試算",
+    "trade_cost": "交易成本試算",
+}
+TOOL_STATUS = {"ok": "成功", "failed": "失敗", "snapshot": "離線資料"}
 
 
 def ask_coach(trigger: str, message: str) -> None:
-    """請教練在下一次重新執行時回覆（步驟送出作答後呼叫）。"""
+    """打開教練面板，並請教練在下一次重新執行時回覆（步驟送出作答後呼叫）。"""
+    st.session_state[COACH_OPEN] = True
     st.session_state["plan_coach_trigger"] = {"trigger": trigger, "message": message}
 
 
@@ -886,29 +940,53 @@ def _coach_message(reply) -> dict:
     return {"role": "assistant", "content": reply.text, "ok": reply.error is None or reply.fallback,
             "checked": reply.checked, "numbers": reply.numbers, "fallback": reply.fallback,
             "formulas": [f.model_dump() for f in reply.formulas],
-            "citations": [f"[{c.no}] {c.title}" for c in reply.citations]}
+            "citations": [f"[{c.no}] {c.title}" for c in reply.citations],
+            # 開場評語的快取可能是舊版的 PlanReply，沒有 tools 欄位
+            "tools": [t.model_dump() for t in getattr(reply, "tools", [])]}
 
 
 def _render_message(msg: dict) -> None:
-    """畫出一則對話；教練的回答附上「數字已查核」與固定揭露。"""
+    """畫出一則對話；教練的回答附上「查看依據」與固定揭露。"""
     with st.chat_message(msg["role"]):
         text = group_digits(msg["content"]) if msg["role"] == "assistant" else msg["content"]
         st.markdown(text.replace("$", "\\$"))
         if msg["role"] != "assistant":
             return
-        if msg.get("numbers"):
-            label = f"✓ 數字已查核 {msg['checked']}/{msg['numbers']}"
-            with st.expander(label if msg["checked"] == msg["numbers"] else f"⚠️ {label}"):
-                for f in msg.get("formulas") or []:
-                    line = f"- **{f['name']}** = {f['formula']}"
-                    if f.get("substituted"):
-                        line += f" = {f['substituted']}"
-                    st.markdown(line)
-                if not msg.get("formulas"):
-                    st.caption("數字來自你提供的資料或本輪的計算工具。")
-        for cite in msg.get("citations") or []:
-            st.caption(f"📖 {cite}")
+        if msg.get("ok", True):
+            _evidence(msg)
         st.caption(COACH_DISCLOSURE)
+
+
+def tool_line(tool: dict) -> str:
+    """「查看依據」裡的一個工具：中文名稱、工具名稱、Server 與狀態。"""
+    name = TOOL_LABELS.get(tool["tool"])
+    shown = f"{name} `{tool['tool']}`" if name else f"`{tool['tool']}`"
+    return f"- {shown}（{tool['server']}）：{TOOL_STATUS.get(tool['status'], tool['status'])}"
+
+
+def _evidence(msg: dict) -> None:
+    """「查看依據」：查核結果、用到的 MCP 工具、計算式與引用來源（docs/spec/architecture_client.md 第 7 節第 2 點）。"""
+    numbers, checked = msg.get("numbers") or 0, msg.get("checked") or 0
+    label = "🔎 查看依據"
+    if numbers:
+        label += f"（{'✓' if checked == numbers else '⚠️'} 數字已查核 {checked}/{numbers}）"
+    with st.expander(label):
+        result = f"{numbers} 個數字中有 {checked} 個通過查核" if numbers else "這則回答沒有需要查核的數字"
+        source = "改用系統範本回答" if msg.get("fallback") else "由 AI 撰寫，沒有改用範本"
+        st.markdown(f"**查核結果**：{result}；{source}。")
+        tools = msg.get("tools")
+        if tools:
+            st.markdown("**用到的 MCP 工具**  \n" + "\n".join(tool_line(t) for t in tools))
+        else:
+            st.markdown("**用到的 MCP 工具**：" + ("沒有" if tools is not None else "這則回答沒有留下工具紀錄"))
+        if msg.get("formulas"):
+            lines = [f"- **{f['name']}** = {f['formula']}" + (f" = {f['substituted']}" if f.get("substituted") else "")
+                     for f in msg["formulas"]]
+            st.markdown("**計算式**  \n" + "\n".join(lines))
+        elif numbers:
+            st.caption("數字來自你提供的資料或本輪的計算工具。")
+        if msg.get("citations"):
+            st.markdown("**引用來源**  \n" + "\n".join(f"- 📖 {cite}" for cite in msg["citations"]))
 
 
 def _pending_cards(pid: str) -> None:
@@ -992,6 +1070,7 @@ def _prefetch(pid: str, step: int) -> None:
 CHAT_HEIGHT = 480   # 對話框固定高度（像素），超過時捲動，並自動捲到最新一則
 # 對話框內：使用者的訊息靠右（頭像在右、泡泡貼右），AI 的訊息靠左
 CHAT_CSS = """<style>
+[class*="st-key-plan_chat_box"] [data-testid="stChatMessage"] { width: auto; max-width: 85%; }
 [class*="st-key-plan_chat_box"] [data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"]) {
   flex-direction: row-reverse; margin-left: 15%;
 }
@@ -1013,11 +1092,13 @@ def chat_box(name: str):
 
 
 def coach_panel(pid: str, profile: PlanProfile, state: flow.StepState) -> None:
-    """AI 教練面板：待確認的變更、說明按鈕，接著是固定高度的對話框，輸入框緊接在下方（新的回答串流在框內最下方）。"""
-    st.subheader("🤖 AI 教練")
+    """AI 教練面板：待確認的變更、說明按鈕，接著是固定高度的對話框，輸入框緊接在下方（新的回答串流在框內最下方）。
+
+    待確認的變更數量會變，放在自己的容器裡，後面的輸入框位置才不會移動（位置移動時瀏覽器會清掉還沒送出的文字）。
+    """
     messages: list[dict] = st.session_state.setdefault(f"plan_chat_{pid}", [])
-    _prefetch(pid, state.step)
-    _pending_cards(pid)
+    with st.container():
+        _pending_cards(pid)
     pending = st.session_state.pop("plan_coach_trigger", None)
     opening = st.button("請教練說明這一步", key="plan_coach_opening")
     chat = chat_box("coach")
@@ -1033,6 +1114,67 @@ def coach_panel(pid: str, profile: PlanProfile, state: flow.StepState) -> None:
             _call_coach(pid, state.step, pending["trigger"], pending["message"], messages)
         if question:
             _call_coach(pid, state.step, "chat", question, messages)
+
+
+# 圓形按鈕與面板固定在右下角。Streamlit 沒有把主題顏色放進 CSS 變數，但 .stApp 會依主題設定 color-scheme，
+# 所以用 light-dark() 取兩種主題的底色。z-index 低於 Streamlit 的頂端列與側欄，手機上打開側欄時不會被蓋住。
+# 主要內容下方留白，捲到最底時按鈕不會擋住內容；對話框隨視窗高度縮短，輸入框一直看得到。
+COACH_CSS = """<style>
+[data-testid="stMainBlockContainer"] { padding-bottom: 8rem; }
+div:has(> .st-key-coach_slot) { position: absolute; }
+.st-key-coach_fab { position: fixed; right: 1.5rem; bottom: 1.5rem; width: 4.5rem; z-index: 1001; }
+.st-key-coach_fab button {
+  width: 4.5rem; height: 4.5rem; min-height: 4.5rem; padding: 0.25rem; border-radius: 50%;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3);
+}
+.st-key-coach_fab button > div, .st-key-coach_fab button > div > span { flex-direction: column; gap: 0; }
+.st-key-coach_fab button [data-testid="stIconEmoji"] { font-size: 1.5rem; }
+.st-key-coach_fab button p { font-size: 0.75rem; line-height: 1.2; white-space: nowrap; }
+.st-key-coach_panel {
+  position: fixed; right: 1.5rem; bottom: 7rem; z-index: 1000; box-sizing: border-box;
+  width: min(27rem, calc(100vw - 3rem)); max-height: calc(100dvh - 11.5rem); overflow-y: auto;
+  padding: 0.75rem 1rem 1rem; gap: 0.6rem; border-radius: 1rem; border: 1px solid rgba(128, 128, 128, 0.4);
+  background-color: light-dark(#ffffff, #0e1117); box-shadow: 0 8px 30px rgba(0, 0, 0, 0.3);
+}
+.st-key-coach_panel div:has(> .st-key-plan_chat_box_coach) {
+  --chat-height: clamp(8rem, calc(100dvh - 25.5rem), 30rem);
+  flex: 0 0 var(--chat-height) !important; height: var(--chat-height) !important; min-height: 0;
+}
+.st-key-coach_panel [data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarAssistant"]) {
+  max-width: 100%; margin-right: 0 !important;
+}
+@media (max-width: 640px) {
+  .st-key-coach_fab { right: 1rem; bottom: 1rem; }
+  .st-key-coach_panel { right: 0.75rem; bottom: 6.25rem; width: calc(100vw - 1.5rem); }
+}
+</style>"""
+
+
+def toggle_coach() -> None:
+    """展開或收起教練面板。"""
+    st.session_state[COACH_OPEN] = not st.session_state.get(COACH_OPEN, False)
+
+
+def floating_coach(pid: str, profile: PlanProfile, state: flow.StepState) -> None:
+    """右下角的教練：圓形按鈕，按了展開浮動面板（docs/spec/architecture_client.md 第 7 節第 1 點）。
+
+    在模擬財務人生的 fragment 之外，自動前進時不會重畫；整頁重跑時位置與 key 都不變，瀏覽器保留還沒送出的文字。
+    """
+    st.html(COACH_CSS)
+    _prefetch(pid, state.step)
+    is_open = st.session_state.get(COACH_OPEN, False)
+    waiting = len(service.pending_changes(pid))
+    with st.container(key="coach_fab"):
+        label = "收起教練" if is_open else (f"待確認 {waiting}" if waiting else "問教練")
+        st.button(label, key="plan_coach_toggle", icon=":material/close:" if is_open else "🤖", type="primary",
+                  on_click=toggle_coach)
+    if is_open:
+        with st.container(key="coach_panel"):
+            with st.container(key="coach_head", horizontal=True, vertical_alignment="center",
+                              horizontal_alignment="distribute"):
+                st.markdown("#### 🤖 AI 教練")
+                st.button("✕ 關閉", key="plan_coach_close", on_click=toggle_coach)
+            coach_panel(pid, profile, state)
 
 
 INTAKE_NOTICE = "你在對話中輸入的內容（含金額）會傳給 AI 服務處理；不想提供的話，可以直接在左邊的資料確認表填寫。"
@@ -1093,10 +1235,14 @@ def purge_once() -> None:
 
 
 def render() -> None:
-    """理財規劃練習室的進入點（app.py 呼叫）。"""
+    """理財規劃練習室的進入點（app.py 呼叫）。
+
+    教練的容器最先建立、最後才填內容：它在畫面上永遠是第一個元素，上方有沒有提示或捲動的腳本都不影響它的位置，
+    整頁重跑時瀏覽器才會保留輸入框裡還沒送出的文字；教練回答（可能要幾秒）也不會擋住主要內容。
+    """
     purge_once()
-    if st.session_state.pop(SCROLL_TOP, False):
-        scroll_to_top()          # 換步驟後捲回頂端（決策 D-145），在產生報告等耗時的內容之前送出
+    coach_slot = st.container(key="coach_slot")
+    run_scroll_top()             # 換步驟後捲回頂端（決策 D-145），在產生報告等耗時的內容之前送出
     pid = _pid()
     if pid is None:
         start_page()
@@ -1105,18 +1251,21 @@ def render() -> None:
     _, state = flow.load_state(pid)
     page = sidebar(profile, state)
     _show_flash()
-    main, side = st.columns([3, 2], gap="large")
-    with main:
-        if page == "學習角落":
-            learning_page(state)
-        elif page == "資料與隱私":
-            privacy_page(pid, state)
-        else:
-            {1: lambda: step1(pid, state), 2: lambda: step2(pid, profile, state),
-             3: lambda: step3(pid, profile, state), 4: lambda: step4(pid, profile, state),
-             6: lambda: step6(pid, profile, state)}[flow.visible_step(int(page), state.completed)]()
-    with side:
-        if page == 2:
+    step = None if page in PAGES_EXTRA else flow.visible_step(int(page), state.completed)
+    if step is not None:
+        st.markdown(f":material/flag: **現在要做的事**：{step_hint(pid, step)}")
+    if page == "學習角落":
+        learning_page(state)
+    elif page == "資料與隱私":
+        privacy_page(pid, state)
+    elif step == 2:
+        main, side = st.columns([3, 2], gap="large")      # 資料蒐集員是這一步的主要內容，留在頁面裡
+        with main:
+            step2(pid, profile, state)
+        with side:
             intake_panel(pid, profile, state)
-        else:
-            coach_panel(pid, profile, state)
+    else:
+        {1: lambda: step1(pid, state), 3: lambda: step3(pid, profile, state), 4: lambda: step4(pid, profile, state),
+         6: lambda: step6(pid, profile, state)}[step]()
+    with coach_slot:
+        floating_coach(pid, profile, state)

@@ -8,8 +8,10 @@ from streamlit.testing.v1 import AppTest
 
 from shared.config import load_config
 from shared.plan import flow, service
+from shared.schemas import Citation
 from tests.fakes import use_temp_config
 from tests.plan_helpers import xiaochen_at
+from ui.widgets import SCROLL_TOP
 
 APP = str(Path(__file__).resolve().parent.parent / "app.py")
 TIMEOUT_S = 60
@@ -45,13 +47,20 @@ def _button(app: AppTest, label: str):
     return next(b for b in app.button if b.label == label)
 
 
+def _scripts(app: AppTest) -> list[str]:
+    """這一次畫面執行的 JavaScript（捲動）。"""
+    return [h.proto.body for h in app.get("html") if "<script>" in h.proto.body]
+
+
 def test_start_page_creates_persona_profile() -> None:
     """開始頁選擇角色後建立 profile，並進入步驟 1。"""
     app = _plan_app()
     assert not app.exception
     assert any("理財規劃練習室" in t.value for t in app.title)
+    assert not _scripts(app) and not [b for b in app.button if b.key == "plan_coach_toggle"]
     _button(app, "用這個角色練習").click().run()
     assert not app.exception
+    assert any("scrollTo({top: 0})" in s for s in _scripts(app))          # 選完角色捲回頂端
     pid = app.query_params["pid"]
     pid = pid[0] if isinstance(pid, list) else pid
     assert service.load_profile(pid) is not None
@@ -78,7 +87,7 @@ def test_step_buttons_advance_and_set_nav(monkeypatch: pytest.MonkeyPatch) -> No
     assert not app.exception
     assert app.session_state[plan_page.NAV_KEY] == "2. 蒐集資料"
     assert plan_page.NAV_RESET not in app.session_state
-    assert plan_page.SCROLL_TOP not in app.session_state
+    assert SCROLL_TOP not in app.session_state
     assert any("scrollTo" in h.proto.body for h in app.get("html"))
     assert _button(app, "資料完成，下一步").disabled
     app.selectbox(key="plan_rank_0").set_value("high_interest_debt").run()
@@ -136,9 +145,12 @@ def test_steps_render_for_persona_without_llm() -> None:
     assert flow.current_tradeoff_draft(pid) is not None
     options = app.sidebar.radio(key="plan_page_radio").options
     assert "5. 模擬財務人生" in options and not any("規劃書" in o for o in options)
+    assert not _scripts(app)                                  # 選定方案留在原處，不捲動
     for page in ["3. 初步分析報告", "4. 方案試算與比較", "學習角落", "資料與隱私"]:
         app.sidebar.radio(key="plan_page_radio").set_value(page).run()
         assert not app.exception, page
+        assert len(_scripts(app)) == 1, page                  # 側欄切換後捲回頂端
+        assert any("現在要做的事" in m.value for m in app.markdown) == page[0].isdigit(), page
     assert _button(app, "← 回到第 4 步「方案試算與比較」") is not None     # 資料與隱私也有返回按鈕
     app.sidebar.radio(key="plan_page_radio").set_value("4. 方案試算與比較").run()
     _button(app, "下一步：開始模擬財務人生").click().run()
@@ -149,7 +161,7 @@ def test_steps_render_for_persona_without_llm() -> None:
 
 
 def test_coach_panel_shows_checked_numbers(monkeypatch: pytest.MonkeyPatch) -> None:
-    """教練回答下方顯示「數字已查核 n/n」與固定揭露；待確認的變更以確認卡呈現，按確認後才套用。"""
+    """教練回答下方的「查看依據」列出查核結果、MCP 工具、計算式與引用；待確認的變更以確認卡呈現，按確認後才套用。"""
     import system2.plan_answer as plan_answer
 
     pid = xiaochen_at(3)
@@ -160,21 +172,94 @@ def test_coach_panel_shows_checked_numbers(monkeypatch: pytest.MonkeyPatch) -> N
     def fake_stream(profile_id, session_id, step, trigger, message, history, caller=None, llm=None, stream=None):
         """假的串流回覆：一句通過查核的句子，最後是完整回答。"""
         reply = plan_answer.PlanReply(text="你的每月結餘是 8,000 元 [1]。", checked=1, numbers=1,
-                                      formulas=[plan_answer.FormulaView(name="每月結餘", formula="收入 − 支出")])
+                                      formulas=[plan_answer.FormulaView(name="每月結餘", formula="收入 − 支出")],
+                                      tools=[plan_answer.ToolUse(tool="get_plan_summary", server="finlit-profile",
+                                                                 status="ok"),
+                                             plan_answer.ToolUse(tool="new_tool", server="finlit-x", status="failed")],
+                                      citations=[Citation(no=1, ref=1, kind="plan", title="財務摘要", chunk_id=None,
+                                                          source_url=None, version_date=None, data_date=None)])
         yield plan_stream.PlanStreamEvent(type="sentence", text="你的每月結餘是 8,000 元 [1]。")
         yield plan_stream.PlanStreamEvent(type="done", reply=reply)
 
     monkeypatch.setattr(plan_stream, "plan_reply_stream", fake_stream)
     app = _plan_app(pid)
+    _button(app, "待確認 1").click().run()                    # 有待確認的變更時，圓形按鈕顯示數量
     app.chat_input(key="plan_chat_input").set_value("我的狀況如何").run()
     assert not app.exception
-    assert any("數字已查核 1/1" in e.label for e in app.expander)
+    evidence = next(e for e in app.expander if "查看依據" in e.label)
+    assert "數字已查核 1/1" in evidence.label
+    text = "\n".join(m.value for m in evidence.markdown)
+    assert "1 個數字中有 1 個通過查核" in text and "沒有改用範本" in text
+    assert "財務摘要 `get_plan_summary`（finlit-profile）：成功" in text and "- `new_tool`（finlit-x）：失敗" in text
+    assert "收入 − 支出" in text and "[1] 財務摘要" in text
     assert any("教育用途，非投資建議" in c.value for c in app.caption)
     _button(app, "確認").click().run()
     assert not app.exception
     assert service.require_profile(pid).expenses[1].monthly == 6000
     assert not service.pending_changes(pid)
     assert change
+
+
+def test_evidence_without_tools_field_and_failed_reply() -> None:
+    """舊的暫存訊息與快取回覆沒有 tools 欄位時照樣顯示；改用範本時說明；失敗的回答不顯示依據。"""
+    import ui.plan_page as plan_page
+    from system2.plan_answer import PlanReply
+
+    pid = xiaochen_at(3)
+    app = _plan_app(pid)
+    old = PlanReply(text="舊的回答", fallback=True)
+    del old.__dict__["tools"]                                 # 模擬更新前放進快取的物件
+    assert plan_page._coach_message(old)["tools"] == []
+    app.session_state[f"plan_chat_{pid}"] = [
+        {"role": "user", "content": "問題一"}, {"role": "assistant", "content": "更新前的回答", "fallback": True},
+        {"role": "user", "content": "問題二"}, {"role": "assistant", "content": "額度用完", "ok": False}]
+    app.session_state["plan_coach_open"] = True
+    app.run()
+    assert not app.exception
+    shown = [e for e in app.expander if "查看依據" in e.label]
+    assert len(shown) == 1
+    text = "\n".join(m.value for m in shown[0].markdown)
+    assert "沒有留下工具紀錄" in text and "改用系統範本回答" in text
+
+
+def test_coach_button_toggles_and_ask_coach_opens(monkeypatch: pytest.MonkeyPatch) -> None:
+    """圓形按鈕展開與收起面板，面板裡也有關閉鈕；主要內容不分欄；ask_coach 會自動打開面板；換角色後收起。"""
+    import shared.entry as entry
+    from system2.plan_answer import PlanReply
+    from system2.plan_stream import PlanStreamEvent
+
+    monkeypatch.setattr(entry, "plan_reply_stream", lambda *a, **k: iter(
+        [PlanStreamEvent(type="done", reply=PlanReply(text="你選定了一個方案。"))]))
+    pid = xiaochen_at(4)
+    app = _plan_app(pid)
+    assert not app.chat_input
+    for label in ("收起教練", "✕ 關閉"):
+        _button(app, "問教練").click().run()
+        assert [c.key for c in app.chat_input] == ["plan_chat_input"]
+        _button(app, label).click().run()
+        assert not app.exception and not app.chat_input
+    _button(app, "存好我的方案").click().run()
+    _button(app, "選定我的方案").click().run()
+    assert not app.exception and app.session_state["plan_coach_open"] is True
+    assert any("你選定了一個方案" in m.value for m in app.markdown)
+    _button(app, "換一個角色或重新開始").click().run()
+    assert "plan_coach_open" not in app.session_state and len(_scripts(app)) == 1
+
+
+def test_step_hints_and_privacy_callers() -> None:
+    """每一個顯示的步驟都有一句說明；存取紀錄的讀取者顯示中文，不認得的照原樣。"""
+    from shared import db
+    from ui.plan_page import CALLER_LABELS, STEP_HINTS
+
+    assert set(STEP_HINTS) == set(flow.VISIBLE_STEPS)
+    pid = xiaochen_at(3)
+    for caller in [*CALLER_LABELS, "someone_new"]:
+        db.log_plan_access(pid, "get_fact_sheet", "D", ["indicators"], None, caller)
+    app = _plan_app(pid)
+    assert any(STEP_HINTS[3] in m.value for m in app.markdown)
+    app.sidebar.radio(key="plan_page_radio").set_value("資料與隱私").run()
+    assert not app.exception
+    assert set(app.dataframe[0].value["讀取者"]) == {*CALLER_LABELS.values(), "someone_new"}
 
 
 def _fixed_boxes(node) -> list:

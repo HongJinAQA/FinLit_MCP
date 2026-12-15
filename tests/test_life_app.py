@@ -5,8 +5,10 @@
 第 18 節（Y6）：指標卡顯示完整數字、有選擇事件時也可以下單、隨時可以看總結、持股的目前報酬。
 """
 
+import json
 import re
 from collections.abc import Iterator
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -408,3 +410,151 @@ def test_cards_trade_during_choice_summary_and_profit() -> None:
     s = daily.summary(pid)
     assert s.invest_cost == sum(r.cost for r in s.holdings) and s.invest_profit == s.market_value - s.invest_cost
     assert "目前報酬" in _page_text(app)
+
+
+def _scripts(app: AppTest) -> list[str]:
+    """這一次畫面執行的 JavaScript（捲動）。"""
+    return [h.proto.body for h in app.get("html") if "<script>" in h.proto.body]
+
+
+def _pending_day(pid: str, strip_cost: bool = False) -> tuple[int, list[dict]]:
+    """用服務前進到第一個同時有免費與付費選項的選擇事件；strip_cost 時把存檔改成沒有 cost 的舊格式。"""
+    from shared import db
+    from shared.life.days import ChoiceInput
+
+    daily.start_daily(pid, None)
+    while True:
+        view = daily.today(pid)
+        pending = view.state.pending
+        if pending is None:
+            daily.next_day(pid, view.state.day, f"p-{view.state.day}")
+            continue
+        costs = [o["cost"] for o in pending.options[:-1]]
+        if 0 in costs and max(costs) > 0:
+            break
+        daily.choose(pid, view.state.day, view.version, ChoiceInput(option_id=pending.options[0]["id"]))
+    if strip_cost:
+        row = db.list_life_days(pid, view.state.day, view.state.day)[0]
+        for option in row["state"]["pending"]["options"]:
+            del option["cost"]
+        with closing(db._connect()) as conn, conn:
+            conn.execute("UPDATE life_days SET state_json = ? WHERE profile_id = ? AND day = ?",
+                         (json.dumps(row["state"], ensure_ascii=False), pid, view.state.day))
+    return view.state.day, pending.options
+
+
+def _asks(app: AppTest, day: int) -> bool:
+    """畫面是否問了付款帳戶。"""
+    return any(r.key == f"life_pay_choice_{day}" for r in app.radio)
+
+
+def test_payment_question_only_for_paid_options() -> None:
+    """付款帳戶只在選到要付錢的選項時才問；「其他（自己寫）」選支出才問（K2）；不問時沿用預設帳戶。"""
+    pid = ready_for_life()
+    flow.go_to(pid, LIFE_STEP)
+    day, options = _pending_day(pid)
+    app = _app(pid)
+    for option in options[:-1]:
+        app.radio(key=f"life_choice_{day}").set_value(option["label"]).run()
+        assert _asks(app, day) == (option["cost"] > 0), option
+    app.radio(key=f"life_choice_{day}").set_value("其他（自己寫）").run()
+    for kind, asked in (("expense", True), ("income", False), ("none", False)):
+        app.radio(key=f"life_free_kind_{day}").set_value(kind).run()
+        assert _asks(app, day) == asked, kind
+    free = next(o for o in options if o["cost"] == 0)
+    app.radio(key=f"life_choice_{day}").set_value(free["label"]).run()
+    _button(app, "確定").click().run()
+    log = daily.today(pid).log
+    assert not app.exception and log.event.option_id == free["id"] and log.inputs[-1].choice.pay_from is None
+
+
+def test_old_pending_without_cost_keeps_asking() -> None:
+    """舊存檔的選項沒有 cost：沿用原本的顯示，一律問付款帳戶。"""
+    pid = ready_for_life()
+    flow.go_to(pid, LIFE_STEP)
+    day, options = _pending_day(pid, strip_cost=True)
+    assert "cost" not in daily.today(pid).state.pending.options[0]
+    app = _app(pid)
+    for label in [o["label"] for o in options]:
+        app.radio(key=f"life_choice_{day}").set_value(label).run()
+        assert not app.exception and _asks(app, day), label
+
+
+def _coach_path(app: AppTest) -> list[int]:
+    """教練輸入框在畫面樹中的位置（瀏覽器依位置與 key 決定要不要保留輸入中的文字）。"""
+    def find(node, path: list[int]) -> list[int] | None:  # noqa: ANN001
+        for index, child in getattr(node, "children", {}).items():
+            if getattr(child, "key", None) == "plan_chat_input":
+                return [*path, index]
+            found = find(child, [*path, index])
+            if found:
+                return found
+        return None
+
+    path = find(app.main, [])
+    assert path is not None
+    return path
+
+
+def test_coach_panel_survives_auto_advance() -> None:
+    """自動前進（含遇到事件的整頁重跑）時，教練面板保持展開，輸入框的 id 與位置都不變，且不在自動前進的 fragment 裡。
+
+    還沒送出的文字存在瀏覽器，AppTest 看不到；元件的 id 與位置不變就是瀏覽器保留文字的條件（另以真的瀏覽器看過）。
+    """
+    pid = ready_for_life()
+    flow.go_to(pid, LIFE_STEP)
+    app = _app(pid)
+    _button(app, "開始模擬").click().run()
+    assert any("scrollTo({top: 0})" in s for s in _scripts(app))             # 開始模擬捲回頂端
+    _button(app, "問教練").click().run()
+    chat = app.chat_input(key="plan_chat_input")
+    before = (chat.proto.id, _coach_path(app))
+    start = daily.today(pid).state.day
+    saw_pending = False
+    for _ in range(30):
+        app.session_state["life_last_tick"] = 0.0                              # 讓這一次重跑剛好到前進的時間
+        app.run()
+        assert not app.exception and app.session_state["plan_coach_open"] is True
+        chat = app.chat_input(key="plan_chat_input")
+        assert (chat.proto.id, _coach_path(app)) == before
+        if daily.today(pid).state.pending is not None:
+            saw_pending = True
+            break
+    assert saw_pending and daily.today(pid).state.day > start
+    app.session_state["plan_flash"] = ("warning", "測試提示")                 # 上方多出提示時位置也不變
+    app.run()
+    assert any("測試提示" in w.value for w in app.warning) and _coach_path(app) == before[1]
+
+
+def test_trade_button_scrolls_even_when_day_advances() -> None:
+    """「📈 下單買賣」捲到下單區；按下時剛好到了前進的時間也不會遺失；按過一次後不再重複捲動。年終捲回頂端。"""
+    pid = ready_for_life()
+    flow.go_to(pid, LIFE_STEP)
+    app = _app(pid)
+    _button(app, "開始模擬").click().run()
+    _button(app, "下一天").click().run()
+    _choose_first(app)
+    for _ in range(5):
+        app.session_state["life_last_tick"] = 0.0
+        day = daily.today(pid).state.day
+        _button(app, "📈 下單買賣").click().run()
+        assert not app.exception and daily.today(pid).state.day == day
+        assert [s for s in _scripts(app) if ".st-key-life_adjust" in s and "scrollIntoView" in s]
+        assert any(t.label == "買賣" for t in app.tabs)
+        app.run()
+        assert not _scripts(app)
+        _button(app, "▶ 自動前進").click().run()
+        app.session_state["life_last_tick"] = 0.0
+        app.run()
+        _choose_first(app)
+    from shared.life.days import ChoiceInput
+
+    while (view := daily.today(pid)).state.day < view.days or view.state.pending is not None:
+        if view.state.pending is not None:
+            daily.choose(pid, view.state.day, view.version, ChoiceInput(option_id=view.state.pending.options[0]["id"]))
+        else:
+            daily.fast_forward(pid, view.state.day, f"e-{view.state.day}")
+    app.run()
+    _button(app, "過完這一年，看年終盤點").click().run()
+    assert not app.exception and life.finished(pid)
+    assert any("scrollTo({top: 0})" in s for s in _scripts(app))
