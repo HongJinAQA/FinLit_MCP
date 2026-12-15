@@ -233,6 +233,15 @@ class PlanSettings(BaseModel):
     alt_max_reruns: int = 3
 
 
+class LifeV2Settings(BaseModel):
+    """模擬財務人生規則版本 2 的檔案（docs/spec/architecture_client.md 第 4.1 節）；預設值等於 config.yaml。"""
+
+    events_file: str = "exercises/life/events_2026_2.yaml"
+    cards_file: str = "exercises/life/cards_2026_2.yaml"
+    market_file: str = "exercises/life/market_2026_2.yaml"
+    rules_file: str = "rules/life_rules_2026_2.yaml"
+
+
 class LifeSettings(BaseModel):
     """模擬財務人生的設定（docs/spec/architecture_life.md）；預設值等於 config.yaml。"""
 
@@ -255,6 +264,7 @@ class LifeSettings(BaseModel):
     quiet_max_days: int = 7               # 一次最多帶過幾天
     feed_days: int = 60
     chart_days: int = 120
+    v2: LifeV2Settings = LifeV2Settings()
 
 
 class Config(BaseModel):
