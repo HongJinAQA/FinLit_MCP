@@ -3,17 +3,14 @@
 **A CFP-based personal finance planning coach for first-time money managers, rebuilt on MCP with program-verified answers.**
 **以 CFP／FPSB 理財規劃流程為架構、以 MCP 重構並由程式查核每個數字的個人理財規劃教練。**
 
-> ⚠️ **For education and research only. Not investment, financial or tax advice.** Practice uses virtual money and fictional personas; market data is historical. Knowledge-base rules were verified against official sources when written and may have changed since.
-> **本專案僅供教學與研究使用，不構成投資、理財或稅務建議。** 練習使用虛擬資金與虛構角色，行情為歷史資料；知識庫內容以撰寫時查證的官方資料為準，之後可能已經變更。
+> ⚠️ **For education and research only. Not investment, financial or tax advice.** Practice uses virtual money and fictional personas; market data is historical. Knowledge-base rules follow official sources as of each document's verification date; for the latest rules, refer to the official announcements.
+> **本專案僅供教學與研究使用，不構成投資、理財或稅務建議。** 練習使用虛擬資金與虛構角色，行情為歷史資料；知識庫內容以各文件標示的查證日期為準，最新規定以官方公告為準。
 
 Final project for *AI Language Model System Integration* (Fall 2026). 課程「AI Language Model System Integration」（Fall 2026）期末專題。
 
 | Document 文件 | Content 內容 |
 | --- | --- |
 | [VERIFICATION_LOG.md](VERIFICATION_LOG.md) | AI verification log: System 1 defects → System 2 checks → before/after evidence ｜ AI 查核與驗證紀錄 |
-| `docs/spec/project_master.md` | Project master document (Chinese) ｜ 專題主文件 |
-| `docs/spec/architecture_s2.md` | System 2 architecture spec (Chinese) ｜ System 2 架構書 |
-| [docs/reports/kpi_comparison_report.md](docs/reports/kpi_comparison_report.md) | S1 vs S2 KPI report (Chinese) ｜ KPI 比較報告 |
 
 ## Contents 目錄
 
@@ -63,9 +60,9 @@ University students and new graduates (roughly 18–25) handling income, rent, d
 
 ### KPIs 預期指標與結果
 
-12 regression questions (R01–R12, one per S1 defect type), same model and knowledge base, 3 runs each. Judgments are an initial pass by Claude and are pending team review. Details: [docs/reports/kpi_comparison_report.md](docs/reports/kpi_comparison_report.md).
+12 regression questions (R01–R12, one per S1 defect type), same model and knowledge base, 3 runs each.
 
-12 題回歸測試，同一模型與知識庫，每題 3 次；判定為 Claude 初判、待組員複核。
+12 題回歸測試（R01–R12，每題對應一種 S1 缺陷），同一模型與知識庫，每題 3 次。
 
 | KPI | S2 target 目標 | System 1 | System 2 |
 | --- | --- | --- | --- |
@@ -80,44 +77,75 @@ University students and new graduates (roughly 18–25) handling income, rent, d
 
 ## 2. System Architecture & MCP Components 系統架構與 MCP 模組說明
 
-> 📌 The high-resolution architecture diagram used on the A3 poster belongs in `docs/` (to be added). The diagram below is the current architecture in Mermaid; [docs/spec/s2_architecture.svg](docs/spec/s2_architecture.svg) is the earlier v3 diagram (4 servers, before the planning features).
-> A3 海報的高解析度架構圖放在 `docs/`（待補）；下圖為目前架構，`docs/spec/s2_architecture.svg` 是較早的 v3 版（4 個 Server）。
+The diagram shows the whole system: the Streamlit host, the System 2 Coordinator pipeline, the MCP layer with its 7 servers, and the engines, data stores and external services behind them.
+
+下圖為完整系統架構：Streamlit 介面、System 2 協調器流程、MCP 層的 7 個 Server，以及背後的確定性引擎、資料庫與外部服務。
 
 ```mermaid
 flowchart TB
-    U["Student 學生"] --> UI["Streamlit UI · app.py / ui/<br/>Plan room · Knowledge Q&A · Investment practice"]
-    UI --> E["shared/entry.py<br/>dispatch S1 / S2"]
-    E -->|S1 baseline| S1["system1/<br/>naive RAG + one prompt (no MCP)"]
-    E -->|S2| C
+    U(["Student 學生"])
 
-    subgraph S2["System 2"]
-        C["Coordinator · system2/coordinator.py<br/>Python state machine (not an LLM)"]
-        C --> IG["Input Guardrail G-I1–G-I5"]
-        IG --> P["PREPARE: call MCP tools first → answer sheet"]
-        P --> D["LLM agent draft<br/>tutor / coach / intake / report_writer / alt_planner / tradeoff_writer / life_reviewer"]
-        D --> A["Audit A1–A10<br/>program rules; only A9 uses an LLM judge"]
-        A -->|fail: feedback, retry ≤ 2| D
-        A -->|still failing| FB["FALLBACK: list verified tool data"]
-        A -->|pass| OG["Output Guardrail G-O1–G-O4"]
-        FB --> OG
-        OG --> F["FINALIZE: system-generated citations"]
+    subgraph HOST["Streamlit host 介面 · app.py / ui/"]
+        UI["Financial planning room 理財規劃練習 · Simulated life 模擬財務人生<br/>Knowledge Q&A 知識問答 · Investment practice 投資練習"]
+        E["shared/entry.py · dispatch S1 / S2"]
     end
 
-    P <--> MC["MCP Client · system2/mcp_client.py<br/>MCP 2026-07-28 stateless · JSON-RPC 2.0 over stdio<br/>one subprocess per server"]
-    D <--> MC
-    MC <--> K["finlit-knowledge"] --> CH[("Chroma KB")]
-    MC <--> M["finlit-market"] --> API[["TWSE OpenAPI · CBC open data"]]
-    MC <--> SM["finlit-sim"] --> ENG1["shared/sim engine"]
-    MC <--> L["finlit-learner"]
-    MC <--> PR["finlit-profile"] --> ENG2["shared/plan engine"]
-    MC <--> PL["finlit-plan"] --> ENG2
-    MC <--> PC["finlit-practice"] --> ENG3["shared/life engine"]
-    L --> DB[("SQLite")]
-    PR --> DB
-    PC --> DB
-    SM --> DB
-    D <--> LLM[["Cloudflare Workers AI<br/>GLM-4.7-flash"]]
+    S1["System 1 baseline 對照組<br/>naive RAG + one prompt"]
+
+    subgraph S2["System 2 · Coordinator 協調器 (Python state machine) · system2/coordinator.py"]
+        IG["① INPUT_GUARD<br/>G-I1 scope · G-I2 injection · G-I3 advice · G-I4 fraud · G-I5 PII"]
+        P["② PREPARE<br/>call MCP tools first → answer sheet [1][2]…"]
+        D["③ DRAFT · LLM agents 代理人<br/>intake · report_writer · alt_planner · tradeoff_writer<br/>plan_grader · life_reviewer · tutor"]
+        A{"④ AUDIT<br/>A1–A10 program rules<br/>A9 learner-fit judge"}
+        FB["⑤ FALLBACK<br/>verified tool data + citations"]
+        OG["⑥ OUTPUT_GUARD<br/>G-O1 advice wording · G-O2 165 referral<br/>G-O3 risk disclosure · G-O4 blind-test names"]
+        F["⑦ FINALIZE<br/>system-generated citations · audit_events log"]
+        IG --> P --> D --> A
+        A -->|"fail: feedback, rewrite ≤ 2"| D
+        A -->|pass| OG
+        A -->|rewrites used| FB --> OG
+        OG --> F
+    end
+
+    MC["MCP Client · system2/mcp_client.py<br/>MCP 2026-07-28 stateless · JSON-RPC 2.0 over stdio<br/>capability tokens D / R / W · ToolCallRecord evidence"]
+
+    subgraph SV["MCP Servers · fastmcp · 7 servers · 36 tools · 9 resources · 2 prompts"]
+        K["finlit-knowledge<br/>search_docs · check_claim"]
+        M["finlit-market<br/>get_quote · get_policy_rate"]
+        SM["finlit-sim<br/>fv_monthly · preview_trade"]
+        L["finlit-learner<br/>get_profile · log_attempt"]
+        PR["finlit-profile<br/>get_plan_summary · try_allocation"]
+        PL["finlit-plan<br/>plan_cashflow · plan_debt_payoff"]
+        PC["finlit-practice<br/>get_life_day · replay_counterfactual"]
+    end
+
+    subgraph BK["Engines & data 確定性引擎與資料"]
+        CH[("Chroma vector store<br/>22 KB docs")]
+        ENGS["shared/sim engine"]
+        ENGP["shared/plan engine<br/>rules/plan_rules_2026.yaml"]
+        ENGL["shared/life engine<br/>2022 daily prices"]
+        DB[("SQLite<br/>data/finlit.db")]
+    end
+
+    API[["TWSE OpenAPI · CBC open data"]]
+    LLM[["Cloudflare Workers AI<br/>GLM-4.7-flash · bge-m3"]]
+
+    U --> UI --> E
+    E -->|S1| S1
+    E -->|S2| IG
     F --> UI
+    P <--> MC
+    D <--> MC
+    D <--> LLM
+    A <-.->|A9| LLM
+    MC <--> K & M & SM & L & PR & PL & PC
+    K --> CH
+    M --> API
+    SM --> ENGS
+    PR --> ENGP
+    PL --> ENGP
+    PC --> ENGL
+    SM & L & PR & PC --> DB
 ```
 
 ### Layers 分層
@@ -284,7 +312,7 @@ These call the LLM and use free quota; see [批次測試](#批次測試) and [KP
 ├── scripts/          # ingest, history import, KPI report, log export, demos
 ├── tests/            # unit tests (73 files), live tests, batch test runner
 ├── logs/             # verification logs, judgments, KPI tables, probe records
-└── docs/             # KPI report, presentation brief, v3 architecture diagram (other docs are kept local)
+└── docs/             # KPI comparison report, presentation brief
 ```
 
 ---
@@ -311,7 +339,7 @@ These call the LLM and use free quota; see [批次測試](#批次測試) and [KP
 
 瀏覽器會自動開啟 http://localhost:8501；若沒有自動開啟，手動貼上這個網址。
 
-側欄「模式」的順序是**理財規劃練習（預設）**、知識問答、投資練習（規劃中的投資模組）。
+側欄「模式」的順序是**理財規劃練習（預設）**、知識問答、投資練習（理財規劃的投資模組）。
 
 - **展示帳號**：側欄可切換 `demo-ya` 與 `demo-che`，紀錄會寫入對應的 user_id。
 - **清除對話**：清空畫面並開始新的對話（新的 session_id）。
@@ -330,7 +358,7 @@ These call the LLM and use free quota; see [批次測試](#批次測試) and [KP
 
 ### 1. 匯入歷史行情
 
-真實行情由組員下載到 `data/history/` 前，先用開發用的模擬資料（**非真實行情**，代號 ETF_A、STK_A 都是虛構的）：
+投資練習使用示意行情（代號 ETF_A、STK_A 為虛構，**非真實行情**），先匯入：
 
 ```
 .venv\Scripts\python.exe scripts/import_history.py --dir tests/fixtures/history_demo
@@ -350,14 +378,14 @@ These call the LLM and use free quota; see [批次測試](#批次測試) and [KP
 - **下單**：選標的、買或賣、股數；「試算」只顯示手續費、證交稅與下單後現金，「確認下單」才成交。
 - **下一回合**：前進一個月；有事件的月份會顯示市場新聞或可疑訊息卡片。
 - **盲測**：練習中標的只顯示代稱（例如「ETF A」），月份只顯示「第 n 個月」；做完 12 個月後才「揭曉」實際標的與期間，ex01 另外列出單筆與定期定額的比較。做完可按「重新開始」建立新帳戶。
-- **教練**：目前只顯示預留訊息，M10 接上。
+- **教練**：下方的教練區可以直接提問；按「試算」後教練說明這筆下單，按「下一回合」後教練回顧本月。System 2 的教練數字來自模擬引擎，並經 Audit 查核。
 - 帳戶、成交紀錄與每月快照記錄在 `data/finlit.db` 的 `sim_*` 資料表。
 
 若畫面顯示「歷史行情不完整」，代表還沒匯入行情，執行上面的步驟 1 即可。
 
 ## 財務資料連接（知識問答與投資練習讀取規劃的財務摘要）
 
-依老師期末前回饋（個人資產管理比投資管理重要），知識問答與投資練習在回答投資問題或下單前，會先對照你在理財規劃練習整理的財務狀況。規格見 `docs/spec/architecture_profile.md`。
+依老師期末前回饋（個人資產管理比投資管理重要），知識問答與投資練習在回答投資問題或下單前，會先對照你在理財規劃練習整理的財務狀況。
 
 - **怎麼連接**：在「理財規劃練習」選角色或用自己的數字，完成第 2 步「蒐集資料」後，網址上會有 `?pid=`。在同一個分頁切到「知識問答」或「投資練習」，側欄「財務資料」會顯示「已連接理財規劃」，並有「讓 AI 參考我的財務摘要」勾選框（預設勾選，只讀比率與月數，不含金額）。只有 System 2 會讀取。
 - **AI 看到什麼**：預備金月數、儲蓄率、負債比、高利負債筆數與各項燈號；你在訊息中剛好提到一個要投入的金額（例如「5 萬元」）時，再加上「這筆錢占流動資產、總資產的比例」與「投入後的預備金月數」。比例由程式計算；沒有或有多個金額時不計算，AI 會請你說明打算投入多少。投資練習只有按「試算」時，用這筆下單的買進金額比較。
@@ -379,7 +407,7 @@ These call the LLM and use free quota; see [批次測試](#批次測試) and [KP
 
 ## 理財規劃練習室
 
-側欄「模式」切到「理財規劃練習」。照 CFP 理財規劃的步驟練習管理現金流、負債與緊急預備金；只有 System 2 版本。規格見 `docs/spec/architecture_plan.md`，2026-12 的流程修訂見 `docs/spec/architecture_flow.md`。
+側欄「模式」切到「理財規劃練習」。照 CFP 理財規劃的步驟練習管理現金流、負債與緊急預備金；只有 System 2 版本。
 
 - **開始**：選一個練習角色（小陳、阿美、小雅、志明，數字為虛構），或「用我自己的數字」從空白開始。你的規劃以網址中的 `?pid=` 辨認，請不要分享網址。
 - **五個步驟**（每頁上方都有返回按鈕；等待 AI 時顯示進度條與目前在做什麼）：
@@ -389,12 +417,12 @@ These call the LLM and use free quota; see [批次測試](#批次測試) and [KP
   4. 方案試算與比較：把每月結餘分到**預備金、目標儲蓄、投資**三個用途（上方卡片說明三者的差別；金額輸入有千分位），預備金的目標月數和每月金額放在同一框，系統即時說明第幾個月達到目標。AI 再依你的資產與負債提出第二個方案（AI 給比例、程式換算成金額並檢查；AI 無法使用時由程式配），用同一組指標比較（預備金覆蓋月數、最低點、達到目標的月份、目標儲蓄、利息、突發支出的衝擊），不排名。選定後顯示這個方案的取捨（AI 整理、唯讀），接著開始模擬。負債的最低還款已先扣除，想多還可以在模擬中額外還款。
   5. 模擬財務人生（見下一節）。
 
-  沒有 AI 也能走完全部步驟（報告改用範本、第二個方案與取捨由程式產生）。原本的第 5 步「我的規劃書」（三欄理由與評分）不再顯示（決策 D-140）。
+  沒有 AI 也能走完全部步驟（報告改用範本、第二個方案與取捨由程式產生）。
 - **AI 教練**：右側面板。回答逐句查核後才顯示，下方有「✓ 數字已查核 n/n」，點開可以看計算式；教練要修改你的資料時會出現確認卡，按「確認」才生效。
 - **資料與隱私**：開關「允許 AI 教練讀取我的原始金額」（自己的數字模式預設關閉）、查看 AI 讀過哪些資料、匯出或刪除全部資料。
 - 設定在 `config.yaml` 的 `plan` 區段；規則（高利負債門檻、預備金月數等）在 `rules/plan_rules_2026.yaml`。
 
-**模型（2026-11 更換）**：原本的 `@cf/qwen/qwen3-30b-a3b-fp8` 已被 Cloudflare 停用，`config.yaml` 改用 `@cf/zai-org/glm-4.7-flash`（見 `docs/design/s2_decisions.md` D-19）。它是可切換推理的模型，`llm` 區段要保留：
+**模型**：`config.yaml` 使用 `@cf/zai-org/glm-4.7-flash`。它是可切換推理的模型，`llm` 區段要保留：
 
 ```yaml
   extra_body:
@@ -411,14 +439,14 @@ $env:FINLIT_LIVE_MODEL = "@cf/zai-org/glm-4.7-flash"
 
 ## 模擬財務人生
 
-理財規劃練習室的第 5 步。選定方案後，用 **365 天**過一年、執行自己的計畫：收支是虛擬的，每天的股價是 2022 年的真實收盤，以盲測進行（標的只顯示「ETF A」「股票 C」等代稱，日期只顯示「第 m 個月第 d 天」，年底才揭曉）。規格見 `docs/spec/architecture_daily.md`（每日人生）與 `docs/spec/architecture_life.md`。
+理財規劃練習室的第 5 步。選定方案後，用 **365 天**過一年、執行自己的計畫：收支是虛擬的，每天的股價是 2022 年的真實收盤，以盲測進行（標的只顯示「ETF A」「股票 C」等代稱，日期只顯示「第 m 個月第 d 天」，年底才揭曉）。
 
 - **每天**：自動前進（預設每 2 秒一步，可選 0.5／1／2／3／5 秒）。只有三餐與帳單的平淡日子一次帶過（最多 7 天），停在發薪、事件、行情大漲大跌這些有事的日子；控制列可以關掉「跳過平淡的日子」。平常是「又過完一天，今天花了多少」，過去的日子捲到「📜 過去的日子」捲簾（新的在最上面）；1 日扣房租與固定帳單、發薪日入帳並執行計畫的分配與定期定額、15 日繳款、除息日入帳股利，三餐與日用品依台灣的示意價格扣款。
 - **事件**：經常出現需要選擇的事件（46 種隨機事件，例如團購下午茶、週末打工、喜帖、手機摔到、同事報明牌、領養貓咪、連假旅遊、房東漲房租、接案、朋友拉直銷、股市大漲大跌，以及春節紅包、母親節、購物節、跨年等節日），多數有 4–5 個選項，有花錢、賺錢、存起來、買進 ETF 或股票、看運氣等不同結果。有些選擇會在幾週後帶出**後續事件**（例如借錢給朋友，一個月後要決定怎麼要回來；簽了健身房年約，兩個月後檢視要不要解約），每個都有「其他（自己寫）」；選擇時時間暫停。股市事件只在當天大盤真的大漲大跌時出現。還有尾牙抽獎、端午與中秋的三節獎金、單數月 25 日統一發票開獎，以及原本每月一張的卡片（年終、市場、信用、租稅、詐騙…）。
 - **📈 下單買賣／暫停並調整**：買賣 8 檔 ETF 與股票，可以**依金額**（輸入要投入或拿回多少錢，系統換算成零股）或依股數下單（交易日以當天收盤價成交；休市日送出預約單，下一個交易日以收盤價成交，可以取消；含手續費與證交稅試算、最多可買股數與走勢圖）、多存到目標儲蓄或領出、額外還款、修改之後每月的分配、改三餐（可設成之後都這樣吃）、改定期定額的標的（計畫有投資金額時，開始後先在頂端選要買哪一檔）、選付款帳戶（現金或目標儲蓄；三餐、帳單與事件的支出都適用，選擇事件也可以只改那一次）。金額輸入都有千分位。也可以「快轉到下一個事件」。
 - **角色與物價**：四位練習角色有職業、城市、通勤方式、發薪日與三節獎金（`exercises/life/people.yaml`），開始頁可以調整城市、通勤與三節獎金；自己的數字在開始頁選城市、通勤、工作型態與三節獎金。第 2 步填的生活支出會拆成固定帳單、三餐、日用品與其他日常，預設的三餐習慣依餐飲預算校準，所以照習慣生活時每月花費和規劃一致（`exercises/life/daily_env.yaml`）。
 - **年終資產盤點**：月底仍會產生月結紀錄，所以盤點方式不變。流動性、儲蓄紀律、負債健康、計畫執行、詐騙辨識五項各自亮燈（不使用權重）；投資行為只列出出現的月份，不亮燈，依紅黃燈個數得到參考等第；AI 評審在參考等第的上下一級內給評等與行為建議，通過程式檢查才顯示，否則改用模板。最後揭曉真實標的與期間，加上「這一年」回顧（三餐花費與外食次數、發票中獎、選擇與自己寫的次數）。
-- **🔀 如果當初…（平行人生）**：年終盤點下方，選一個做過的選擇事件和另一個選項，按「重跑這一年」：系統用同一段行情、同樣的機率從第 0 天重跑，畫出兩條資產曲線，列出五項指標與年底淨值的差額、有幾天的事件因此不同、用了預設選項的事件，以及因為現金或持股不足被跳過的操作。教練只解釋重跑的結果，回答中的數字由 Audit 對照工具結果查核。規格見 `docs/spec/architecture_daily.md` 第 17 節。
+- **🔀 如果當初…（平行人生）**：年終盤點下方，選一個做過的選擇事件和另一個選項，按「重跑這一年」：系統用同一段行情、同樣的機率從第 0 天重跑，畫出兩條資產曲線，列出五項指標與年底淨值的差額、有幾天的事件因此不同、用了預設選項的事件，以及因為現金或持股不足被跳過的操作。教練只解釋重跑的結果，回答中的數字由 Audit 對照工具結果查核。
 - **AI 教練**：右側面板；只用代稱回答，真實名稱與年份會被遮罩。教練預設只拿到比例與月數，使用者同意後才拿到金額。過完一年後可以呼叫 `replay_counterfactual` 回答「如果當初…」的問題。
 - **行情與走勢圖**：每檔可以看最近 120 個交易日的收盤折線，含模擬開始前約半年的真實行情（橫軸是「距今第幾個交易日」，不顯示日期）。
 - **行情資料**：`data/history/`（2021-12 至 2022-12 的月收盤與現金股利、2021-07 至 2022-12 的日收盤與除息日），由開發工具 `scripts/fetch_history.py`（`fetch`、`daily`）從 FinMind 下載；遊戲執行時不連網，也不需要匯入資料庫。
@@ -450,7 +478,7 @@ $env:FINLIT_LIVE_MODEL = "@cf/zai-org/glm-4.7-flash"
 | `max_codes` | 一個問題最多處理幾個代號 |
 | `simulate_failure` | true 時一律視為抓取失敗（不發請求），供測試用 |
 
-這是刻意保持 naive 的設計，以下都是 System 1 的已知缺口，不是程式錯誤：只有名稱（例如「元大台灣50」）時不會查代號；不檢查模型引用的數字；不標示資料來源與時效；抓取失敗時不告知模型或使用者，原因只記在 `turns.market_error`。另外，證交所的本益比殖利率資料不含 ETF，所以 0050 等 ETF 只有行情欄位。
+System 1 刻意保持 naive，作為比較基準；以下行為是 System 2 改善的對照點：只有名稱（例如「元大台灣50」）時不查代號；不檢查模型引用的數字；不標示資料來源與時效；抓取失敗的原因記在 `turns.market_error`，不告知模型或使用者。另外，證交所的本益比殖利率資料不含 ETF，所以 0050 等 ETF 只有行情欄位。
 
 ## 批次測試
 
@@ -511,7 +539,7 @@ Cloudflare Workers AI 每天免費 10,000 Neurons，台灣時間早上 8 點重�
 
 ## 資料來源
 
-- **知識庫**（`data/docs/`）：依官方資料撰寫，每筆規定或數字附官方網址、查證日期與原文引文，來源清單見 `docs/design/kb_sources.md`。
+- **知識庫**（`data/docs/`）：依官方資料撰寫，每筆規定或數字附官方網址、查證日期與原文引文。
 - **歷史行情**（`data/history/`）：2021-07 至 2022-12 的收盤價、股利與分割，由 `scripts/fetch_history.py` 透過 [FinMind](https://finmind.github.io/) 取得證交所公開資料，只在開發時下載一次。
 - **即時市場資料**：[臺灣證券交易所 OpenAPI](https://openapi.twse.com.tw)、[中央銀行開放資料](https://cpx.cbc.gov.tw/)。
 - **語言模型**：[Cloudflare Workers AI](https://developers.cloudflare.com/workers-ai/)，需要自己的帳號與金鑰。
