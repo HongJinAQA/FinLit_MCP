@@ -914,7 +914,7 @@ TOOL_LABELS = {
     "get_life_review": "年終盤點", "replay_counterfactual": "平行人生重跑", "search_docs": "知識庫搜尋",
     "get_chunk": "知識庫原文", "check_claim": "說法查證", "fv_monthly": "定期投入試算",
     "required_annual_rate": "所需報酬率試算", "annualized_return": "年化報酬試算", "recovery_gain": "回本漲幅試算",
-    "trade_cost": "交易成本試算",
+    "trade_cost": "交易成本試算", "get_quarter_review": "讀取季度檢討",
 }
 TOOL_STATUS = {"ok": "成功", "failed": "失敗", "snapshot": "離線資料"}
 
