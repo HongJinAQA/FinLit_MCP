@@ -58,7 +58,7 @@ def test_start_page_creates_persona_profile() -> None:
     assert not app.exception
     assert any("理財規劃練習室" in t.value for t in app.title)
     assert not _scripts(app) and not [b for b in app.button if b.key == "plan_coach_toggle"]
-    _button(app, "用這個角色練習").click().run()
+    _button(app, "替阿美規劃").click().run()
     assert not app.exception
     assert any("scrollTo({top: 0})" in s for s in _scripts(app))          # 選完角色捲回頂端
     pid = app.query_params["pid"]
@@ -67,11 +67,71 @@ def test_start_page_creates_persona_profile() -> None:
     assert any("界定範圍" in h.value for h in app.header)
 
 
+def test_start_page_shows_client_cards_and_self_mode_below() -> None:
+    """開始頁：說明玩家是規劃師；四張客戶卡各有背景、第一句話、目標、在意的事與 2 項要求；自己的數字收在 expander。"""
+    from shared.plan.client import VALUE_LABELS
+    from shared.plan.personas import list_personas
+
+    app = _plan_app()
+    text = "\n".join(m.value for m in app.markdown)
+    assert "你是理財規劃師" in text
+    for persona in list_personas():
+        info = persona.client
+        goal = persona.profile["goals"][0]
+        for part in (persona.title, info.background, info.opening, goal["name"], f"{goal['amount']:,} 元",
+                     "、".join(VALUE_LABELS[v] for v in info.values), *[r.text for r in info.requirements]):
+            assert part in text, (persona.id, part)
+        assert _button(app, f"替{persona.profile['display_name']}規劃").proto.type == "primary"
+    box = next(e for e in app.expander if e.label == "改用我自己的數字")
+    assert [b.label for b in box.button] == ["從空白開始"]
+    box.button[0].click().run()
+    assert not app.exception and any("服務範圍" in m.value and "不含個別商品、保險與稅務規劃" in m.value for m in app.markdown)
+    assert not any("之後的主題" in m.value or "客戶" in m.value for m in app.markdown)
+
+
+def test_client_pages_never_call_client_data_yours() -> None:
+    """客戶模式的每一頁都對規劃師說話：客戶的數字寫「小陳的」；自己的數字維持「你的」。"""
+    wrong = ("你的每月結餘", "你的目標", "你的預備金", "你的資產", "你的資料", "你的指標", "你的原始金額", "我的原始金額",
+             "我的規劃檔", "你最擔心", "你沒有", "你的理財", "角色", "你的擔心")
+    pid = xiaochen_at(4)
+    flow.save_scenario(pid, 1, flow.default_allocation(service.require_profile(pid)), "我的方案")
+    app = _plan_app(pid)
+    _button(app, "選定我的方案").click().run()
+    app.session_state["plan_coach_open"] = False
+    for page in ["1. 界定範圍", "2. 了解客戶", "3. 初步分析報告", "4. 方案試算與比較", "資料與隱私"]:
+        app.sidebar.radio(key="plan_page_radio").set_value(page).run()
+        assert not app.exception, page
+        shown = [*app.markdown, *app.caption, *app.info, *app.warning, *app.error, *app.header, *app.subheader]
+        texts = [e.value for e in shown] + [w.label for w in (*app.button, *app.number_input, *app.toggle, *app.radio)]
+        texts += [str(w.help) for w in (*app.text_input, *app.number_input)]
+        texts += [str(d.value) for d in app.dataframe] + [str(p.proto.text) for p in app.get("progress")]
+        found = [(w, t[:80]) for w in wrong for t in texts if w in t]
+        assert not found, (page, found)
+        assert any("小陳" in t for t in texts), page
+    own = _plan_app(xiaochen_at(2, own=True))
+    assert any("現在蒐集的是你本人的資料" in m.value for m in own.markdown)
+    assert any("蒐集資料" in h.value for h in own.header)
+
+
+def test_step_three_shows_judgment_beside_system_lights() -> None:
+    """第 3 步：你的判斷（最大風險與順序）和系統的紅、黃燈指標並列，不寫對錯；自己的數字沒有這一塊。"""
+    pid = xiaochen_at(2)
+    flow.save_judgment(pid, ["investing", "goal_saving"], "goals")
+    flow.complete_data(pid)
+    text = "\n".join(m.value for m in _plan_app(pid).markdown)
+    assert "✏️ 你的判斷" in text and "**最大的風險**：目標所需（系統指標：沒有燈號）" in text
+    assert "開始投資 → 為目標儲蓄" in text
+    red = next(line for line in text.splitlines() if line.startswith("**🔴 紅燈**"))
+    assert "預備金可撐月數" in red and "高利負債" in red
+    assert not any(word in text for word in ("答對", "答錯", "正確答案", "判斷正確"))
+    assert "📊 系統指標" not in "\n".join(m.value for m in _plan_app(xiaochen_at(3, own=True)).markdown)
+
+
 def test_step_buttons_advance_and_set_nav(monkeypatch: pytest.MonkeyPatch) -> None:
     """照按鈕從第 1 步走到第 4 步；每完成一步，側欄選單的值由程式明確設定為新步驟，並捲回頂端。
 
     瀏覽器會記住選單的舊選項；只刪掉 session_state 的值時，下一次互動會被送回舊步驟（第 2 步按完跳回第 1 步）。
-    第 2 步要寫下擔心的事才能完成；五件事的排序可以只排一部分，選過的項目不會出現在其他選單（決策 D-137）。
+    第 2 步（客戶）要選出最大的風險才能完成；五件事的排序可以只排一部分，選過的項目不會出現在其他選單（決策 D-137）。
     第 3 步沒有確認勾選框，按「下一步」就完成（決策 D-138）；每頁上方有返回按鈕（決策 D-145）。
     """
     import shared.entry as entry
@@ -80,16 +140,16 @@ def test_step_buttons_advance_and_set_nav(monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.setattr(entry, "plan_prefetch_opening", lambda *a, **k: None)
     monkeypatch.setattr(entry, "plan_cached_opening", lambda *a, **k: None)
     app = _plan_app()
-    _button(app, "用這個角色練習").click().run()
-    assert _button(app, "← 回到選擇角色") is not None
+    _button(app, "替阿美規劃").click().run()
+    assert _button(app, "← 回到選擇客戶") is not None
     app.checkbox(key="plan_s1_accept").check().run()
     _button(app, "確認範圍，下一步").click().run()
     assert not app.exception
-    assert app.session_state[plan_page.NAV_KEY] == "2. 蒐集資料"
+    assert app.session_state[plan_page.NAV_KEY] == "2. 了解客戶"
     assert plan_page.NAV_RESET not in app.session_state
     assert SCROLL_TOP not in app.session_state
     assert any("scrollTo" in h.proto.body for h in app.get("html"))
-    assert _button(app, "資料完成，下一步").disabled
+    assert _button(app, "完成判斷，下一步").disabled
     app.selectbox(key="plan_rank_0").set_value("high_interest_debt").run()
     assert not app.exception
     pid = app.query_params["pid"]
@@ -97,10 +157,9 @@ def test_step_buttons_advance_and_set_nav(monkeypatch: pytest.MonkeyPatch) -> No
     assert service.require_profile(pid).priority_ranking == ["high_interest_debt"]   # 選了就存
     assert len(app.selectbox(key="plan_rank_1").options) == 5                          # 空白＋其餘四項
     assert not any("還清高利負債" in o for o in app.selectbox(key="plan_rank_1").options)
-    app.text_area(key="plan_s2_worries").set_value("卡債利息太高")
-    _button(app, "確認寫入").click().run()
-    assert not app.exception
-    _button(app, "資料完成，下一步").click().run()
+    app.radio(key="plan_s2_risk").set_value("emergency_months").run()
+    assert not app.exception and flow.load_state(pid)[1].risk_pick == "emergency_months"
+    _button(app, "完成判斷，下一步").click().run()
     assert not app.exception
     assert app.sidebar.radio(key=plan_page.NAV_KEY).value == "3. 初步分析報告"
     assert any("初步分析報告" in h.value for h in app.header)
@@ -114,6 +173,30 @@ def test_step_buttons_advance_and_set_nav(monkeypatch: pytest.MonkeyPatch) -> No
     _button(app, "← 回到第 3 步「初步分析報告」").click().run()
     assert not app.exception
     assert app.sidebar.radio(key=plan_page.NAV_KEY).value == "3. 初步分析報告"
+
+
+def test_client_step_two_is_read_only_with_judgment() -> None:
+    """客戶模式的第 2 步：資料只能看，沒有可編輯的表格、資料蒐集員與指標；回到這一步時保留選過的判斷。"""
+    pid = xiaochen_at(2)
+    app = _plan_app(pid)
+    assert not app.exception
+    assert any("了解客戶" in h.value for h in app.header) and not any("蒐集" in h.value for h in app.header)
+    subheads = [h.value for h in app.subheader]
+    assert "🔒 小陳的資料" in subheads and "✏️ 你的判斷" in subheads
+    text = "\n".join(m.value for m in app.markdown)
+    assert "36,000 元" in text and "出國旅遊：12 個月內存到 60,000 元" in text and "每月至少投入 1,000 元" in text
+    assert "8,000 元" in text                                   # 餐飲；不顯示結餘率、燈號等指標
+    assert not any(word in text for word in ("結餘率", "紅燈", "🔴", "負債比", "每月結餘"))
+    assert not app.text_area and not app.number_input and not app.chat_input and not app.dataframe
+    assert not [b for b in app.button if b.label == "確認寫入"]
+    assert [s.key for s in app.selectbox] == [f"plan_rank_{i}" for i in range(5)]
+    app.radio(key="plan_s2_risk").set_value("goals").run()
+    app.selectbox(key="plan_rank_0").set_value("goal_saving").run()
+    again = _plan_app(pid)
+    assert again.radio(key="plan_s2_risk").value == "goals"
+    assert again.selectbox(key="plan_rank_0").value == "goal_saving"
+    profile = service.require_profile(pid)
+    assert profile.worries == "目標所需" and profile.priority_ranking == ["goal_saving"]
 
 
 def test_steps_render_for_persona_without_llm() -> None:
@@ -135,8 +218,8 @@ def test_steps_render_for_persona_without_llm() -> None:
     assert [s["slot"] for s in items] == ["1", "2"] and items[1]["source"] == "rule"
     assert items[1]["allocation"].debt_extra == 0 and items[1]["allocation"].insurance == 0
     assert any(h.value.startswith("AI 的方案") for h in app.subheader)
-    rows = next(str(df.value.index.tolist()) for df in app.dataframe if "預備金達到你的目標" in str(df.value.index.tolist()))
-    assert "預備金達到你的目標（3 個月）" in rows and "每月額外還債" not in rows and "動用存款" not in rows
+    rows = next(str(df.value.index.tolist()) for df in app.dataframe if "預備金達到小陳的目標" in str(df.value.index.tolist()))
+    assert "預備金達到小陳的目標（3 個月）" in rows and "每月額外還債" not in rows and "動用存款" not in rows
     _button(app, "選定我的方案").click().run()
     assert not app.exception
     state = flow.load_state(pid)[1]
@@ -164,7 +247,7 @@ def test_coach_panel_shows_checked_numbers(monkeypatch: pytest.MonkeyPatch) -> N
     """教練回答下方的「查看依據」列出查核結果、MCP 工具、計算式與引用；待確認的變更以確認卡呈現，按確認後才套用。"""
     import system2.plan_answer as plan_answer
 
-    pid = xiaochen_at(3)
+    pid = xiaochen_at(3, own=True)                            # 客戶的資料唯讀，自己的數字才有確認卡
     change = service.propose_change(pid, "expense:餐飲", 6000, "想少吃外食")
 
     import system2.plan_stream as plan_stream
@@ -198,6 +281,20 @@ def test_coach_panel_shows_checked_numbers(monkeypatch: pytest.MonkeyPatch) -> N
     assert service.require_profile(pid).expenses[1].monthly == 6000
     assert not service.pending_changes(pid)
     assert change
+
+
+def test_old_client_change_can_only_be_dismissed() -> None:
+    """改版前替客戶提出的變更：面板說明資料唯讀，沒有「確認」，只能取消。"""
+    from shared import db
+
+    pid = xiaochen_at(3)
+    db.add_pending_change(pid, "expense:餐飲", 6000, "改版前提出的")
+    app = _plan_app(pid)
+    _button(app, "待確認 1").click().run()
+    assert not app.exception and any(service.CLIENT_READ_ONLY in c.value for c in app.caption)
+    assert not [b for b in app.button if b.label == "確認"]
+    _button(app, "不要").click().run()
+    assert not app.exception and not service.pending_changes(pid)
 
 
 def test_evidence_without_tools_field_and_failed_reply() -> None:
@@ -242,21 +339,23 @@ def test_coach_button_toggles_and_ask_coach_opens(monkeypatch: pytest.MonkeyPatc
     _button(app, "選定我的方案").click().run()
     assert not app.exception and app.session_state["plan_coach_open"] is True
     assert any("你選定了一個方案" in m.value for m in app.markdown)
-    _button(app, "換一個角色或重新開始").click().run()
+    _button(app, "換一位客戶或重新開始").click().run()
     assert "plan_coach_open" not in app.session_state and len(_scripts(app)) == 1
 
 
 def test_step_hints_and_privacy_callers() -> None:
     """每一個顯示的步驟都有一句說明；存取紀錄的讀取者顯示中文，不認得的照原樣。"""
     from shared import db
-    from ui.plan_page import CALLER_LABELS, STEP_HINTS
+    from ui.plan_page import CALLER_LABELS, CLIENT_STEP_HINTS, STEP_HINTS
 
     assert set(STEP_HINTS) == set(flow.VISIBLE_STEPS)
     pid = xiaochen_at(3)
     for caller in [*CALLER_LABELS, "someone_new"]:
         db.log_plan_access(pid, "get_fact_sheet", "D", ["indicators"], None, caller)
     app = _plan_app(pid)
-    assert any(STEP_HINTS[3] in m.value for m in app.markdown)
+    assert any(CLIENT_STEP_HINTS[3].format(name="小陳") in m.value for m in app.markdown)
+    assert set(CLIENT_STEP_HINTS) <= set(STEP_HINTS)
+    assert any(STEP_HINTS[3] in m.value for m in _plan_app(xiaochen_at(3, own=True)).markdown)
     app.sidebar.radio(key="plan_page_radio").set_value("資料與隱私").run()
     assert not app.exception
     assert set(app.dataframe[0].value["讀取者"]) == {*CALLER_LABELS.values(), "someone_new"}
@@ -274,12 +373,12 @@ def _fixed_boxes(node) -> list:
 
 
 def test_chat_box_is_fixed_height_with_messages_inside(monkeypatch: pytest.MonkeyPatch) -> None:
-    """第 2 步的對話放在固定高度、可捲動的對話框內，並注入「使用者靠右、AI 靠左」的樣式。"""
+    """自己的數字：第 2 步的對話放在固定高度、可捲動的對話框內，並注入「使用者靠右、AI 靠左」的樣式。"""
     import shared.entry as entry
     import ui.plan_page as plan_page
     from system2.plan_answer import IntakeReply
 
-    pid = xiaochen_at(2)
+    pid = xiaochen_at(2, own=True)
     monkeypatch.setattr(entry, "plan_intake", lambda *a, **k: IntakeReply(text="收到，房租是 9,000 元。"))
     app = _plan_app(pid)
     app.chat_input(key="plan_intake_input").set_value("房租 9000").run()
@@ -300,7 +399,7 @@ def test_step4_target_hints_and_money_input() -> None:
     assert not app.exception
     assert flow.target_months(flow.load_state(pid)[1]) == 5.0
     assert any("目標金額" in c.value for c in app.caption)
-    assert any("還差" in m.value and "個月**達到你的目標 5 個月" in m.value for m in app.markdown)
+    assert any("還差" in m.value and "個月**達到小陳的目標 5 個月" in m.value for m in app.markdown)
     app.text_input(key="plan_s4_1_emergency").set_value("3000").run()
     assert app.text_input(key="plan_s4_1_emergency").value == "3,000"
     assert any("還差 1,000 元" in str(pr.proto.text) for pr in app.get("progress"))

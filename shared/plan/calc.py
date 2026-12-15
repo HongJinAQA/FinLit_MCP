@@ -34,6 +34,7 @@ MISSING_LABELS: dict[str, str] = {
     "debts": "負債清單，或勾選「我沒有負債」", "insurance": "醫療、意外、壽險三題都要回答",
     "goals": "至少一個目標（金額與期限）", "worries": "你最擔心的事",
 }
+CLIENT_MISSING_LABELS: dict[str, str] = {"worries": "你判斷的最大風險"}      # 客戶模式只缺規劃師的判斷
 SCHEDULE_PREVIEW_MONTHS = 24
 _STATUS_RANK = {"urgent": 0, "needed": 0, "later": 1, "ok": 2, "na": 3}
 
@@ -610,7 +611,7 @@ def validate_profile(profile: PlanProfile, rules: PlanRules) -> CalcResult:
         "goals": bool(profile.goals),
         "worries": len(profile.worries.strip()) >= 2,
     }
-    labels = MISSING_LABELS
+    labels = {**MISSING_LABELS, **(CLIENT_MISSING_LABELS if profile.is_client else {})}
     missing = [labels[k] for k, ok in checks.items() if not ok]
     anomalies: list[str] = []
     income = sum(i.monthly for i in profile.incomes)
@@ -815,12 +816,12 @@ def withdrawal_errors(profile: PlanProfile, withdrawal: Withdrawal | None) -> li
     errors = []
     liquid = liquid_total(profile)
     if withdrawal.amount > liquid:
-        errors.append(f"動用 {fmt(withdrawal.amount)} 元超過你的流動存款 {fmt(liquid)} 元；"
+        errors.append(f"動用 {fmt(withdrawal.amount)} 元超過{profile.owner}的流動存款 {fmt(liquid)} 元；"
                       f"最多只能動用 {fmt(liquid)} 元。")
     if withdrawal.use == "debt_extra":
         debt_total = sum(d.balance for d in profile.debts if d.balance > 0)
         if debt_total == 0:
-            errors.append("你沒有負債，動用存款的用途請選目標儲蓄或投資。")
+            errors.append(f"{profile.owner}沒有負債，動用存款的用途請選目標儲蓄或投資。")
         elif withdrawal.amount > debt_total:
             errors.append(f"動用 {fmt(withdrawal.amount)} 元超過負債合計 {fmt(debt_total)} 元；"
                           f"還債最多只需要 {fmt(debt_total)} 元。")
@@ -836,7 +837,8 @@ def validate_allocation(profile: PlanProfile, allocation: Allocation, rules: Pla
     """
     surplus = summarize(profile, rules).data["surplus"]
     if surplus <= 0:
-        return [f"每月結餘是 {fmt(surplus)} 元，沒有可以分配的錢；請回第 2 步確認收支。"]
+        hint = "" if profile.is_client else "；請回第 2 步確認收支"      # 客戶的收支不能改
+        return [f"每月結餘是 {fmt(surplus)} 元，沒有可以分配的錢{hint}。"]
     errors = []
     total = allocation.total()
     floor = allocatable(profile, rules)      # 客戶要求每月保留的錢可以不分配；分配掉時只會標示不符合要求
@@ -848,7 +850,7 @@ def validate_allocation(profile: PlanProfile, allocation: Allocation, rules: Pla
         errors.append(f"分配合計 {fmt(total)} 元，比每月結餘 {fmt(surplus)} 元多 {fmt(total - surplus)} 元；"
                       f"請從任一個用途減少 {fmt(total - surplus)} 元。")
     if allocation.debt_extra > 0 and not any(d.balance > 0 for d in profile.debts):
-        errors.append("你沒有負債，額外還債請填 0。")
+        errors.append(f"{profile.owner}沒有負債，額外還債請填 0。")
     return errors + withdrawal_errors(profile, withdrawal)
 
 
@@ -1014,16 +1016,17 @@ def scenario_metrics(profile: PlanProfile, allocation: Allocation, rules: PlanRu
 
 
 def emergency_hints(coverage_after: float | None, target_months: float, rules: PlanRules, user_set: bool,
-                    withdrew: bool = True) -> list[str]:
+                    withdrew: bool = True, owner: str = "") -> list[str]:
     """預備金的中性提示（第 18.5 節）：不阻擋、不給建議，只描述覆蓋月數與目標、參考範圍的關係。
 
-    withdrew 為 False（方案沒有動用存款）時寫「目前」，不寫「動用後」。
+    withdrew 為 False（方案沒有動用存款）時寫「目前」，不寫「動用後」。owner 為客戶的名字（空字串代表使用者自己）；目標月數是使用者設定的。
     """
     hints = []
     lo, hi = rules.emergency_months_min, rules.emergency_months_target
     if coverage_after is not None and coverage_after < target_months:
         whose = f"你設定的 {target_months:g} 個月" if user_set else f"一般常見的 {target_months:g} 個月"
-        hints.append(f"{'動用後' if withdrew else '目前'}預備金可撐 {coverage_after:.1f} 個月，低於{whose}。")
+        whom = f"{owner}的" if owner else ""
+        hints.append(f"{'動用後' if withdrew else '目前'}{whom}預備金可撐 {coverage_after:.1f} 個月，低於{whose}。")
     if user_set and target_months < lo:
         hints.append(f"你設定的目標 {target_months:g} 個月低於一般常見的 {lo:g} 到 {hi:g} 個月；"
                      "合理的月數會因收入穩定度、家人支援與保險而不同。")

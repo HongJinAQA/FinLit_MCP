@@ -10,7 +10,7 @@ from shared.config import load_config
 from shared.plan import flow, learning, service
 from shared.plan.models import Allocation
 from tests.fakes import use_temp_config
-from tests.plan_helpers import REASON, finish_data, two_scenarios
+from tests.plan_helpers import REASON, finish_data, self_xiaochen, two_scenarios, xiaochen_at
 
 
 @pytest.fixture(autouse=True)
@@ -67,8 +67,8 @@ def test_cannot_skip_steps() -> None:
 
 
 def test_step_two_needs_worries_not_ranking() -> None:
-    """完整度 7 項：練習角色已有數字與目標，還缺擔心的事（排序可以不排，D-137）；自己的數字從空白開始。"""
-    pid = service.create_profile("persona", "plan_xiaochen").profile_id
+    """完整度 7 項：數字與目標都有、還缺擔心的事時不能完成（排序可以不排，D-137）；自己的數字從空白開始。"""
+    pid = self_xiaochen()
     flow.complete_scope(pid, True)
     result = service.validate(service.require_profile(pid)).data
     assert result["missing_keys"] == ["worries"]
@@ -81,9 +81,43 @@ def test_step_two_needs_worries_not_ranking() -> None:
     assert service.validate(service.require_profile(own)).data["missing_keys"][0] == "income"
 
 
+def test_client_needs_risk_pick_and_judgment_is_saved() -> None:
+    """客戶模式的第 2 步：要選出最大風險才能完成；一次存排序與風險，擔心的事設為指標名稱（第 1.4 節）。"""
+    pid = service.create_profile("persona", "plan_xiaochen").profile_id
+    with pytest.raises(flow.StepError, match="第 1 步"):
+        flow.save_judgment(pid, [], "goals")
+    with pytest.raises(flow.StepError, match="第 1 步"):
+        flow.go_to(pid, 3)
+    flow.complete_scope(pid, True)
+    with pytest.raises(flow.StepError, match="第 2 步「了解客戶」"):
+        flow.go_to(pid, 4)
+    profile = service.require_profile(pid)
+    service.save_profile(profile.model_copy(update={"worries": "改版前寫的擔心"}))
+    with pytest.raises(flow.StepError, match="最大風險"):
+        flow.complete_data(pid)
+    flow.save_judgment(pid, ["goal_saving"], None)            # 先排序、還沒選風險
+    assert flow.load_state(pid)[1].risk_pick is None
+    assert service.require_profile(pid).worries == "改版前寫的擔心"
+    for ranking, risk in ((["investing", "investing"], "goals"), ([], "卡債")):
+        with pytest.raises(flow.StepError):
+            flow.save_judgment(pid, ranking, risk)
+    state = flow.save_judgment(pid, ["goal_saving", "investing"], "protection_gap")
+    saved = service.require_profile(pid)
+    assert state.risk_pick == "protection_gap" and saved.worries == "保障缺口"
+    assert saved.priority_ranking == ["goal_saving", "investing"]
+    flow.save_judgment(pid, ["goal_saving", "investing"], "protection_gap")
+    assert service.require_profile(pid).version == saved.version      # 沒有改變：不寫入，報告不會過期
+    flow.complete_data(pid)
+    flow.ensure_report(pid)
+    worry = flow.confirm_report(pid, True).research["worry"]
+    assert worry["worry_items"] == ["protection_gap"] and worry["overlap"] == ["protection_gap"]
+    with pytest.raises(flow.StepError, match="資料確認表"):
+        flow.save_judgment(xiaochen_at(2, own=True), [], "goals")
+
+
 def test_report_template_and_confirm_records_research() -> None:
     """第 3 步：範本報告涵蓋七項、只描述現況；確認時可以調整排序，並寫入擔心對照。"""
-    pid = service.create_profile("persona", "plan_xiaochen").profile_id
+    pid = self_xiaochen()
     _through_step(pid, 2)
     rep = flow.ensure_report(pid)
     assert rep["source"] == "template" and len(rep["items"]) == 7

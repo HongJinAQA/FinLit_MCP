@@ -134,7 +134,7 @@ def test_plan_report_uses_template_when_llm_fails() -> None:
 
 def test_confirm_after_ai_report_records_worry_research() -> None:
     """AI 報告之後確認：寫入擔心對照（自覺問題 vs. 指標顯示的問題）。"""
-    pid = xiaochen_at(3)
+    pid = xiaochen_at(3, own=True)
     plan_answer.plan_report(pid, llm=FakeLLM([_ai()]))
     state = flow.confirm_report(pid, True)
     worry = state.research["worry"]

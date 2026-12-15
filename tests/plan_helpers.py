@@ -36,14 +36,39 @@ def xiaochen_full(profile_id: str = "p-test") -> PlanProfile:
         "worries": "卡債的利息好像很高"})
 
 
-def finish_data(pid: str, ranking: list[str] | None = None, worries: str = "卡債利息太高，預備金也不夠") -> None:
-    """補上第 2 步的排序與擔心的事（練習角色的檔案已有數字與目標），並完成第 2 步；需要暫存資料庫。"""
+def finish_data(pid: str, ranking: list[str] | None = None, worries: str = "卡債利息太高，預備金也不夠",
+                risk: str = "high_interest_debt") -> None:
+    """完成第 2 步；需要暫存資料庫。客戶：存規劃師的排序與最大風險（risk）；自己的數字：存排序與擔心的事（worries）。"""
     from shared.plan import flow, service
 
     profile = service.require_profile(pid)
-    service.save_profile(profile.model_copy(update={"priority_ranking": list(ranking or RANKING),
-                                                    "worries": worries}))
+    order = list(ranking or RANKING)
+    if profile.is_client:
+        flow.save_judgment(pid, order, risk)
+    else:
+        service.save_profile(profile.model_copy(update={"priority_ranking": order, "worries": worries}))
     flow.complete_data(pid)
+
+
+def self_xiaochen() -> str:
+    """「用自己的數字」建立和小陳相同的資料（可以修改的檔案），回傳 profile_id；需要暫存資料庫。"""
+    from shared.plan import service
+
+    pid = service.create_profile("self").profile_id
+    service.save_profile(xiaochen_full(pid).model_copy(update={
+        "mode": "self", "persona_id": None, "priority_ranking": [], "worries": ""}))
+    service.set_consent(pid, service.CONSENT_RAW, True)
+    return pid
+
+
+def write_profile(profile: PlanProfile) -> PlanProfile:
+    """直接寫入資料庫：模擬改版前玩家改過數字的客戶檔案（service.save_profile 現在會拒絕）。"""
+    from shared import db
+    from shared.plan import service
+
+    db.save_plan_profile(profile.profile_id, profile.mode, profile.persona_id, profile.model_dump(mode="json"),
+                         profile.version)
+    return service.require_profile(profile.profile_id)
 
 
 def two_scenarios(pid: str) -> int:
@@ -81,11 +106,14 @@ def ready_for_life(persona_id: str = "plan_xiaochen", profile_id: str | None = N
     return pid
 
 
-def xiaochen_at(step: int) -> str:
-    """建立小陳並走到第 step 步（之前的步驟都完成）；回傳 profile_id；需要暫存資料庫。"""
+def xiaochen_at(step: int, own: bool = False) -> str:
+    """建立小陳並走到第 step 步（之前的步驟都完成）；回傳 profile_id；需要暫存資料庫。
+
+    own 為 True 時改成「用自己的數字」填同樣的資料（可以修改的檔案）。
+    """
     from shared.plan import flow, service
 
-    pid = service.create_profile("persona", "plan_xiaochen").profile_id
+    pid = self_xiaochen() if own else service.create_profile("persona", "plan_xiaochen").profile_id
     if step > 1:
         flow.complete_scope(pid, True)
     if step > 2:

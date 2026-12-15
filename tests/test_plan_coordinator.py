@@ -101,7 +101,7 @@ def test_tool_outside_allowlist_is_not_allowed() -> None:
 
 def test_agent_update_only_creates_pending_change() -> None:
     """LLM 呼叫 propose_plan_update 只建立待確認的變更；資料不變，存取紀錄的 caller 為 agent。"""
-    pid = xiaochen_at(3)
+    pid = xiaochen_at(3, own=True)
     call = llm_reply(tool_calls=[tool_call("propose_plan_update",
                                            {"field": "expense:餐飲", "value": 6000, "reason": "想少吃外食"})])
     result = reply(pid, 3, "我想把餐飲改成 6,000 元", FakeLLM([call, "已經幫你提出變更，請在畫面上按確認。"]))
