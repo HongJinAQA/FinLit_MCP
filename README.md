@@ -11,8 +11,8 @@ Final project for *AI Language Model System Integration* (Fall 2026). 課程「A
 | Document 文件 | Content 內容 |
 | --- | --- |
 | [VERIFICATION_LOG.md](VERIFICATION_LOG.md) | AI verification log: System 1 defects → System 2 checks → before/after evidence ｜ AI 查核與驗證紀錄 |
-| [docs/spec/project_master.md](docs/spec/project_master.md) | Project master document (Chinese) ｜ 專題主文件 |
-| [docs/spec/architecture_s2.md](docs/spec/architecture_s2.md) | System 2 architecture spec (Chinese) ｜ System 2 架構書 |
+| `docs/spec/project_master.md` | Project master document (Chinese) ｜ 專題主文件 |
+| `docs/spec/architecture_s2.md` | System 2 architecture spec (Chinese) ｜ System 2 架構書 |
 | [docs/reports/kpi_comparison_report.md](docs/reports/kpi_comparison_report.md) | S1 vs S2 KPI report (Chinese) ｜ KPI 比較報告 |
 
 ## Contents 目錄
@@ -284,7 +284,7 @@ These call the LLM and use free quota; see [批次測試](#批次測試) and [KP
 ├── scripts/          # ingest, history import, KPI report, log export, demos
 ├── tests/            # unit tests (73 files), live tests, batch test runner
 ├── logs/             # verification logs, judgments, KPI tables, probe records
-└── docs/             # spec/ (architecture), design/ (decisions), reports/
+└── docs/             # KPI report, presentation brief, v3 architecture diagram (other docs are kept local)
 ```
 
 ---
@@ -511,7 +511,7 @@ Cloudflare Workers AI 每天免費 10,000 Neurons，台灣時間早上 8 點重�
 
 ## 資料來源
 
-- **知識庫**（`data/docs/`）：依官方資料撰寫，每筆規定或數字附官方網址、查證日期與原文引文，來源清單見 [docs/design/kb_sources.md](docs/design/kb_sources.md)。
+- **知識庫**（`data/docs/`）：依官方資料撰寫，每筆規定或數字附官方網址、查證日期與原文引文，來源清單見 `docs/design/kb_sources.md`。
 - **歷史行情**（`data/history/`）：2021-07 至 2022-12 的收盤價、股利與分割，由 `scripts/fetch_history.py` 透過 [FinMind](https://finmind.github.io/) 取得證交所公開資料，只在開發時下載一次。
 - **即時市場資料**：[臺灣證券交易所 OpenAPI](https://openapi.twse.com.tw)、[中央銀行開放資料](https://cpx.cbc.gov.tw/)。
 - **語言模型**：[Cloudflare Workers AI](https://developers.cloudflare.com/workers-ai/)，需要自己的帳號與金鑰。
