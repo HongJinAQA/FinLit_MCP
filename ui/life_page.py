@@ -37,11 +37,11 @@ FEED_CSS = """<style>
 @keyframes life-roll-in { from { opacity: 0; transform: translateY(-12px); } to { opacity: 1; transform: none; } }
 </style>"""
 FEED_KINDS = ("income", "event", "invest", "debt", "market", "action")   # 捲簾只列這些（三餐與帳單太瑣碎）
-TRADE_TAB = "買賣"
+TRADE_TAB, ALLOCATION_TAB, SAVE_TAB = "下單買賣", "調整分配", "存錢與還款"   # 暫停時只有這 3 個分頁（第 4.6 節）
+MORE_LABEL = "更多：定期定額、三餐、付款帳戶"
 ADJUST_KEY = "life_adjust"   # 調整資產（含下單）區塊的容器；「📈 下單買賣」會捲到這裡
 SUMMARY_KEY = "life_summary_open"
 CIRCLED = {1: "①", 2: "②", 3: "③", 4: "④", 5: "⑤", 6: "⑥"}
-DCA_TAB = "定期定額"
 MEETING_DECISIONS = {"keep": "維持原計畫", "adjust": "調整分配"}
 HIGH_INTEREST_TEXT = {"none": "沒有高利負債", "cleared": "已還清", "reduced": "比上次少", "not_reduced": "沒有減少"}
 MAX_MONTHLY = 10_000_000     # 每月分配一格的上限（元）
@@ -265,7 +265,7 @@ def _status(view: daily.TodayView) -> None:
     stat_cards([
         ("現金", money(view.cash)),
         ("目標儲蓄", money(view.goal), f"付款帳戶：{PAY_FROM_LABELS[state.pay_from]}",
-         "在「暫停並調整」的「付款帳戶」分頁修改"),
+         "在「暫停並調整」的「更多」修改"),
         ("投資市值", money(view.market_value), invest_sub),
         ("負債合計", money(view.debt_total)),
         ("預備金", months_text(view.emergency_months)),
@@ -284,7 +284,7 @@ def _pause() -> None:
 
 
 def _open_trade() -> None:
-    """「下單買賣」：停止時間、打開買賣分頁並捲到下單區。"""
+    """「下單買賣」：停止時間、打開下單分頁並捲到下單區。"""
     st.session_state["life_running"] = False
     st.session_state["life_tab"] = TRADE_TAB
     request_scroll(ADJUST_KEY)
@@ -704,7 +704,7 @@ def _dca_card(pid: str, view: daily.TodayView) -> None:
     with st.container(border=True):
         st.markdown(f"**📈 你的計畫每月投資 {money(state.allocation.invest)}，還沒選定期定額要買哪一檔**")
         st.caption("發薪日會自動用投資的金額買進（休市時延到下一個交易日）；沒有設定時，投資的金額留在現金。"
-                   "可以先看下面的行情再決定，之後也可以在「暫停並調整」的「定期定額」分頁更改。")
+                   "可以先看下面的行情再決定，之後也可以在「暫停並調整」的「更多」更改。")
         _dca_picker(pid, view, "life_dca_card")
 
 
@@ -722,70 +722,92 @@ def _act(pid: str, view: daily.TodayView, action: DayAction) -> None:
 
 
 def _adjust(pid: str, view: daily.TodayView) -> None:
-    """暫停時的調整：買賣、存錢與領錢、額外還款、之後每月的分配、三餐。"""
+    """暫停時的調整：下單買賣、調整分配、存錢與還款 3 個分頁；定期定額、三餐與付款帳戶收在「更多」。"""
     st.markdown("#### 🛠️ 調整資產")
-    names = [TRADE_TAB, "存錢與領錢", "額外還款", "每月分配", DCA_TAB, "三餐", "付款帳戶"]
-    trade, save, repay, alloc, dca, meals, pay = st.tabs(names, default=st.session_state.get("life_tab") or TRADE_TAB)
-    day = view.state.day
+    names = [TRADE_TAB, ALLOCATION_TAB, SAVE_TAB]
+    trade, alloc, save = st.tabs(names, default=st.session_state.get("life_tab") or TRADE_TAB)
     with trade:
         _trade_tab(pid, view)
-    with save:
-        kind = st.radio("要做什麼", ["save", "withdraw"], horizontal=True, key=f"life_save_kind_{day}",
-                        format_func={"save": "從現金多存到目標儲蓄", "withdraw": "從目標儲蓄領出來"}.get)
-        amount = money_input("金額", 0, f"life_save_amount_{day}", max_value=10_000_000)
-        if st.button("送出", key=f"life_save_go_{day}", disabled=amount <= 0):
-            _act(pid, view, DayAction(kind=kind, amount=amount))
-    with repay:
-        debts = [d for d in view.state.life.debts if d.balance > 0]
-        if not debts:
-            st.caption("目前沒有負債。")
-        else:
-            name = st.selectbox("還哪一筆", [d.name for d in debts], key=f"life_repay_name_{day}",
-                                format_func=lambda n: next(f"{d.name}（餘額 {d.balance:,} 元，年利率 "
-                                                           f"{d.annual_rate * 100:g}%）" for d in debts if d.name == n))
-            amount = money_input("金額", 0, f"life_repay_amount_{day}", max_value=10_000_000)
-            if st.button("送出", key=f"life_repay_go_{day}", disabled=amount <= 0):
-                _act(pid, view, DayAction(kind="repay", debt_name=name, amount=amount))
     with alloc:
-        st.caption("下一個發薪日起生效。和計畫 v1 差太多時，那個月會記為「偏離計畫」。"
-                   "想多還負債，用「額外還款」分頁。")
-        current = view.state.allocation
-        # 第 4 步只有預備金、目標儲蓄、投資（決策 D-139）；舊計畫裡還有金額的用途照樣列出
-        keys = [k for k in ALLOCATION_LABELS if k in ("emergency", "goal", "invest") or getattr(current, k)]
-        values = current.model_dump()
-        cols = st.columns(len(keys))
-        for col, key in zip(cols, keys):
-            with col:
-                values[key] = money_input(ALLOCATION_LABELS[key], int(getattr(current, key)), f"life_alloc_{key}_{day}",
-                                          max_value=10_000_000)
-        if st.button("儲存分配", key=f"life_alloc_go_{day}", disabled=Allocation(**values) == current):
-            _act(pid, view, DayAction(kind="set_allocation", allocation=Allocation(**values)))
-    with dca:
+        _allocation_tab(pid, view)
+    with save:
+        _save_tab(pid, view)
+    with st.expander(MORE_LABEL):
+        st.markdown("**定期定額**")
         _dca_picker(pid, view, "life_dca_tab")
-    with meals:
-        env = daily_env.load_env()
-        person = view.person
-        today_meals = view.log.meals if view.log and view.log.meals else view.state.habits
-        picks = {}
-        cols = st.columns(3)
-        for col, slot in zip(cols, MEAL_SLOTS):
-            ids = [o.id for o in env.meals[slot].options]
-            picks[slot] = col.selectbox(
-                env.meals[slot].label, ids, index=ids.index(today_meals[slot]), key=f"life_meal_{slot}_{day}",
-                format_func=lambda i, s=slot: f"{env.meals[s].get(i).label}（{daily_env.meal_price(env, s, i, person)} 元）")
-        keep = st.checkbox("之後都這樣吃", key=f"life_meal_keep_{day}")
-        if st.button("改今天的三餐", key=f"life_meal_go_{day}", disabled=picks == today_meals and not keep):
-            _act(pid, view, DayAction(kind="set_meals", meals=picks, keep_meals=keep))
-    with pay:
-        pays = list(PAY_FROM_LABELS)
-        current_pay = view.state.pay_from
-        picked = st.radio("之後的支出從哪個帳戶付", pays, index=pays.index(current_pay), format_func=PAY_FROM_LABELS.get,
-                          key=f"life_pay_from_{day}")
-        st.caption(f"目前現金 {money(view.cash)}、目標儲蓄 {money(view.goal)}。選目標儲蓄時，不夠的部分從現金付。"
-                   "三餐、日用品、帳單與事件的支出都適用；保費、轉入目標儲蓄、負債繳款與買股票不受影響。"
-                   "遇到選擇事件時，也可以只改那一次。")
-        if st.button("儲存付款帳戶", key=f"life_pay_go_{day}", disabled=picked == current_pay):
-            _act(pid, view, DayAction(kind="set_pay_from", pay_from=picked))
+        st.markdown("**三餐**")
+        _meals(pid, view)
+        st.markdown("**付款帳戶**")
+        _pay_from(pid, view)
+
+
+def _allocation_tab(pid: str, view: daily.TodayView) -> None:
+    """改之後每月的分配；規則版本 2 說明在季度會議之外修改算是離開計畫。"""
+    day = view.state.day
+    if view.engine_version >= 2:
+        st.caption("在季度會議之外改分配，算是離開計畫：和計畫差太多的月份會記為「偏離計畫」。要正式修改計畫，"
+                   "等季度會議時再調整。下一個發薪日起生效；想多還負債，用「存錢與還款」。")
+    else:
+        st.caption("下一個發薪日起生效。和計畫 v1 差太多時，那個月會記為「偏離計畫」。想多還負債，用「存錢與還款」。")
+    current = view.state.allocation
+    # 第 4 步只有預備金、目標儲蓄、投資（決策 D-139）；舊計畫裡還有金額的用途照樣列出
+    keys = [k for k in ALLOCATION_LABELS if k in ("emergency", "goal", "invest") or getattr(current, k)]
+    values = current.model_dump()
+    for col, key in zip(st.columns(len(keys)), keys):
+        with col:
+            values[key] = money_input(ALLOCATION_LABELS[key], int(getattr(current, key)), f"life_alloc_{key}_{day}",
+                                      max_value=MAX_MONTHLY)
+    if st.button("儲存分配", key=f"life_alloc_go_{day}", disabled=Allocation(**values) == current):
+        _act(pid, view, DayAction(kind="set_allocation", allocation=Allocation(**values)))
+
+
+def _save_tab(pid: str, view: daily.TodayView) -> None:
+    """現金與目標儲蓄之間的轉存，以及額外還款。"""
+    day = view.state.day
+    kind = st.radio("存錢或領錢", ["save", "withdraw"], horizontal=True, key=f"life_save_kind_{day}",
+                    format_func={"save": "從現金多存到目標儲蓄", "withdraw": "從目標儲蓄領出來"}.get)
+    amount = money_input("金額", 0, f"life_save_amount_{day}", max_value=10_000_000)
+    if st.button("送出", key=f"life_save_go_{day}", disabled=amount <= 0):
+        _act(pid, view, DayAction(kind=kind, amount=amount))
+    st.divider()
+    debts = [d for d in view.state.life.debts if d.balance > 0]
+    if not debts:
+        st.caption("額外還款：目前沒有負債。")
+        return
+    name = st.selectbox("額外還款：還哪一筆", [d.name for d in debts], key=f"life_repay_name_{day}",
+                        format_func=lambda n: next(f"{d.name}（餘額 {d.balance:,} 元，年利率 "
+                                                   f"{d.annual_rate * 100:g}%）" for d in debts if d.name == n))
+    amount = money_input("還款金額", 0, f"life_repay_amount_{day}", max_value=10_000_000)
+    if st.button("還款", key=f"life_repay_go_{day}", disabled=amount <= 0):
+        _act(pid, view, DayAction(kind="repay", debt_name=name, amount=amount))
+
+
+def _meals(pid: str, view: daily.TodayView) -> None:
+    """改今天（或之後）的三餐。"""
+    env = daily_env.load_env()
+    day, person = view.state.day, view.person
+    today_meals = view.log.meals if view.log and view.log.meals else view.state.habits
+    picks = {}
+    for col, slot in zip(st.columns(3), MEAL_SLOTS):
+        ids = [o.id for o in env.meals[slot].options]
+        picks[slot] = col.selectbox(
+            env.meals[slot].label, ids, index=ids.index(today_meals[slot]), key=f"life_meal_{slot}_{day}",
+            format_func=lambda i, s=slot: f"{env.meals[s].get(i).label}（{daily_env.meal_price(env, s, i, person)} 元）")
+    keep = st.checkbox("之後都這樣吃", key=f"life_meal_keep_{day}")
+    if st.button("改今天的三餐", key=f"life_meal_go_{day}", disabled=picks == today_meals and not keep):
+        _act(pid, view, DayAction(kind="set_meals", meals=picks, keep_meals=keep))
+
+
+def _pay_from(pid: str, view: daily.TodayView) -> None:
+    """改預設的付款帳戶。"""
+    pays, current, day = list(PAY_FROM_LABELS), view.state.pay_from, view.state.day
+    picked = st.radio("之後的支出從哪個帳戶付", pays, index=pays.index(current), format_func=PAY_FROM_LABELS.get,
+                      key=f"life_pay_from_{day}")
+    st.caption(f"目前現金 {money(view.cash)}、目標儲蓄 {money(view.goal)}。選目標儲蓄時，不夠的部分從現金付。"
+               "三餐、日用品、帳單與事件的支出都適用；保費、轉入目標儲蓄、負債繳款與買股票不受影響。"
+               "遇到選擇事件時，也可以只改那一次。")
+    if st.button("儲存付款帳戶", key=f"life_pay_go_{day}", disabled=picked == current):
+        _act(pid, view, DayAction(kind="set_pay_from", pay_from=picked))
 
 
 def _trade_tab(pid: str, view: daily.TodayView) -> None:

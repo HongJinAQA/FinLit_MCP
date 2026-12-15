@@ -191,7 +191,7 @@ def test_start_page_shows_person_budget_and_dca() -> None:
 
 
 def test_free_text_choice_and_pause_adjust() -> None:
-    """選擇事件選「其他（自己寫）」；暫停後在「存錢與領錢」多存一筆錢。"""
+    """選擇事件選「其他（自己寫）」；暫停後只有 3 個分頁，在「存錢與還款」多存一筆錢。"""
     pid = ready_for_life()
     flow.go_to(pid, LIFE_STEP)
     app = _app(pid)
@@ -207,7 +207,7 @@ def test_free_text_choice_and_pause_adjust() -> None:
     log = daily.today(pid).log
     assert log.event.option_id == "free" and log.event.free_text == "找朋友一起分攤" and log.event.cash == -150
     _button(app, "⏸ 暫停並調整").click().run()
-    assert any(t.label == "存錢與領錢" for t in app.tabs)
+    assert [t.label for t in app.tabs] == ["下單買賣", "調整分配", "存錢與還款"]
     app.text_input(key=f"life_save_amount_{day}").set_value("1,000").run()
     save_buttons = [b for b in app.button if b.key == f"life_save_go_{day}"]
     goal = daily.today(pid).goal
@@ -234,7 +234,7 @@ def test_persona_can_adjust_living_conditions() -> None:
 
 
 def test_pay_from_goal_for_choice_and_default() -> None:
-    """付款帳戶（第 16.5 節）：選擇事件可以指定這一次從目標儲蓄付；「付款帳戶」分頁改預設帳戶。"""
+    """付款帳戶（第 16.5 節）：選擇事件可以指定這一次從目標儲蓄付；「更多」的付款帳戶改預設帳戶。"""
     pid = ready_for_life()
     flow.go_to(pid, LIFE_STEP)
     app = _app(pid)
@@ -245,7 +245,7 @@ def test_pay_from_goal_for_choice_and_default() -> None:
     day = daily.today(pid).state.day
     app.text_input(key=f"life_save_amount_{day}").set_value("5,000").run()
     next(b for b in app.button if b.key == f"life_save_go_{day}").click().run()
-    assert any(t.label == "付款帳戶" for t in app.tabs)
+    assert any(e.label.startswith("更多") and "付款帳戶" in e.label for e in app.expander)
     app.radio(key=f"life_pay_from_{day}").set_value("goal").run()
     next(b for b in app.button if b.key == f"life_pay_go_{day}").click().run()
     assert not app.exception and daily.today(pid).state.pay_from == "goal"
@@ -323,7 +323,7 @@ def test_trade_button_reserve_and_fill(monkeypatch: pytest.MonkeyPatch) -> None:
     assert not app.exception and expected > 0 and daily.today(pid).state.life.shares("0050") == 5 + expected
     assert any("過去的日子" in m.value for m in app.markdown)
     _button(app, "▶ 自動前進").click().run()
-    assert _charts(app) == 1 and not any(t.label == "買賣" for t in app.tabs)
+    assert _charts(app) == 1 and not app.tabs
 
 
 def _finish_year_fast(pid: str) -> None:
@@ -390,7 +390,7 @@ def test_cards_trade_during_choice_summary_and_profit() -> None:
     assert not trade.disabled
     trade.click().run()
     day = view.state.day
-    assert any(t.label == "買賣" for t in app.tabs) and any(r.key == f"life_choice_{day}" for r in app.radio)
+    assert any(t.label == "下單買賣" for t in app.tabs) and any(r.key == f"life_choice_{day}" for r in app.radio)
     cheap = min(view.market, key=lambda r: r.close)              # 最便宜的一檔買 1 股（角色的現金不多）
     app.selectbox(key=f"life_trade_alias_{day}").set_value(cheap.alias).run()
     app.radio(key=f"life_trade_by_{day}").set_value("shares").run()
@@ -563,7 +563,7 @@ def test_trade_button_scrolls_even_when_day_advances() -> None:
         _button(app, "📈 下單買賣").click().run()
         assert not app.exception and daily.today(pid).state.day == day
         assert [s for s in _scripts(app) if ".st-key-life_adjust" in s and "scrollIntoView" in s]
-        assert any(t.label == "買賣" for t in app.tabs)
+        assert any(t.label == "下單買賣" for t in app.tabs)
         app.run()
         assert not _scripts(app)
         _button(app, "▶ 自動前進").click().run()
@@ -704,3 +704,37 @@ def test_choice_comes_before_meeting_on_same_day() -> None:
                      (json.dumps(row, ensure_ascii=False), pid, state.day))
     app.run()
     assert app.radio(key="life_meeting_decision_1")
+
+
+def _more(app: AppTest):  # noqa: ANN202 — AppTest 的 expander
+    """「暫停並調整」裡的「更多」。"""
+    return next(e for e in app.expander if e.label.startswith("更多"))
+
+
+@pytest.mark.parametrize("version", [1, 2])
+def test_adjust_has_three_tabs_and_more(monkeypatch: pytest.MonkeyPatch, version: int) -> None:
+    """「暫停並調整」剛好 3 個分頁，其他功能都在「更多」；兩種規則版本的功能相同，
+    只有版本 2 說明在季度會議之外改分配算是離開計畫。"""
+    monkeypatch.setattr(daily, "ENGINE_VERSION", version)
+    pid = ready_for_life("plan_xiaochen", "three-tabs")
+    flow.go_to(pid, LIFE_STEP)
+    app = _app(pid)
+    _button(app, "開始模擬").click().run()
+    _button(app, "⏸ 暫停並調整").click().run()
+    _button(app, "下一天").click().run()
+    _choose_first(app, -2)
+    day = daily.today(pid).state.day
+    assert not app.exception and [t.label for t in app.tabs] == ["下單買賣", "調整分配", "存錢與還款"]
+    notes = " ".join(c.value for c in app.tabs[1].caption)
+    assert ("季度會議之外改分配，算是離開計畫" in notes) == (version == 2)
+    more = _more(app)
+    assert {f"life_dca_tab_{day}", f"life_meal_lunch_{day}"} <= {s.key for s in more.selectbox}
+    assert [r.key for r in more.radio] == [f"life_pay_from_{day}"]
+    goal = daily.today(pid).state.allocation.goal
+    app.text_input(key=f"life_alloc_goal_{day}").set_value(str(goal + 100)).run()
+    _button(app, "儲存分配").click().run()
+    debt = daily.today(pid).debt_total
+    app.text_input(key=f"life_repay_amount_{day}").set_value("500").run()
+    _button(app, "還款").click().run()
+    view = daily.today(pid)
+    assert not app.exception and view.state.allocation.goal == goal + 100 and view.debt_total == debt - 500
