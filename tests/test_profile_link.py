@@ -328,14 +328,20 @@ def test_sidebar_order_and_link(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_prompts_match_spec() -> None:
-    """tutor_v2、coach_v2 與 docs/spec/architecture_profile.md 第 5.2、5.3 節的原文一字不差（開發規則第 12 條）；設定指向 v2。"""
+    """tutor_v2、coach_v2 與 docs/spec/architecture_profile.md 第 5.2、5.3 節的原文一字不差（開發規則第 12 條）；設定指向 v2。
+
+    規格檔只留在本機、不在 GitHub 上（使用者於 2026-12-15 決定），檔案不在時跳過。
+    """
     from shared.config import PROJECT_ROOT
 
-    spec = (PROJECT_ROOT / "docs/spec/architecture_profile.md").read_text(encoding="utf-8")
+    settings = co.TurnSettings.from_config()
+    assert settings.tutor_prompt_file.endswith("tutor_v2.md") and settings.coach_prompt_file.endswith("coach_v2.md")
+    spec_path = PROJECT_ROOT / "docs/spec/architecture_profile.md"
+    if not spec_path.exists():
+        pytest.skip("docs/spec/architecture_profile.md 不在（只留在本機的規格檔）")
+    spec = spec_path.read_text(encoding="utf-8")
     for section, name in (("5.2", "tutor_v2"), ("5.3", "coach_v2")):
         block = spec[spec.index(f"### {section} {name}.md 原文"):]
         start = block.index("```text\n") + len("```text\n")
         text = block[start:block.index("\n```", start)] + "\n"
         assert (PROJECT_ROOT / f"system2/prompts/{name}.md").read_text(encoding="utf-8") == text
-    settings = co.TurnSettings.from_config()
-    assert settings.tutor_prompt_file.endswith("tutor_v2.md") and settings.coach_prompt_file.endswith("coach_v2.md")
