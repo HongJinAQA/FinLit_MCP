@@ -21,6 +21,7 @@ from shared.life.days import FREE_OPTION, MEAL_SLOTS, PAY_FROM_LABELS, ChoiceInp
 from shared.life.models import MeetingInput, MeetingRecord, OrderInput
 from shared.numbers import group_digits
 from shared.plan import flow
+from shared.plan.client import client_for, life_checks
 from shared.plan.models import ALLOCATION_LABELS, WITHDRAW_USE_LABELS, Allocation, PlanProfile
 from ui.widgets import money_input, parse_money, plain_text, request_scroll, run_scroll_to, run_with_progress, stat_cards
 
@@ -86,19 +87,19 @@ def render(pid: str, profile: PlanProfile, state: flow.StepState) -> None:
             request_scroll()
             st.rerun()
     else:
-        day_page(pid)
+        day_page(pid, profile)
 
 
 # ---------------------------------------------------------------- 開始
 
 
-def _setup(profile: PlanProfile) -> daily.DailySetup:
+def _setup(profile: PlanProfile, who: str) -> daily.DailySetup:
     """生活條件（第 16.6 節）：self 模式選城市、通勤、工作型態與三節獎金；練習角色預設為角色的值，可以調整。"""
     env = daily_env.load_env()
     persona = daily_env.person_for(profile)
     cities = [c.id for c in env.cities]
     commutes = [c.id for c in env.commutes]
-    st.markdown("**你的生活條件**（決定物價、通勤與會遇到的事件；可以自己調整）")
+    st.markdown(f"**{who}的生活條件**（決定物價、通勤與會遇到的事件；可以自己調整）")
     c1, c2, c3 = st.columns(3)
     city = c1.selectbox("住在哪裡", cities, index=cities.index(persona.city) if persona and persona.city in cities else 1,
                         key="life_city", format_func=lambda i: env.city(i).label)
@@ -117,40 +118,41 @@ def _setup(profile: PlanProfile) -> daily.DailySetup:
 
 
 def start_page(pid: str, profile: PlanProfile) -> None:
-    """開始前：玩法說明、生活條件與預算拆分、計畫 v1、定期定額標的，按「開始模擬」。"""
-    st.markdown("接下來用 **365 天** 過一年。收支是虛擬的，股價是真實的歷史行情，以盲測進行："
-                "標的只顯示代稱（例如「ETF A」），日期只顯示「第 m 個月第 d 天」，年底才揭曉。")
-    st.markdown(f"- 時間自動前進（預設每 {daily._settings().day_seconds:g} 秒一步，可以調快調慢）；"
-                "只有三餐和帳單的平淡日子會一次帶過，停在發薪、事件、行情大漲大跌這些有事的日子，"
-                "過去的日子會捲到下面的流水帳。\n"
-                "- 偶爾會遇到需要選擇的事件，每個都可以「自己寫」答案；選擇時時間會暫停。\n"
-                "- 隨時可以按「📈 下單買賣」或「暫停並調整」：買賣 ETF 與股票（休市日可以預約下一個交易日）、"
-                "多存或領出、額外還款、改每月分配、三餐或定期定額的標的。\n"
-                "- 計畫裡有投資的金額時，開始後先選「定期定額」要買哪一檔（看得到行情再決定，之後也可以改）。")
+    """開始前（新的模擬一律是規則版本 2）：玩法說明、生活條件與預算拆分、計畫 v1、定期定額標的，按「開始模擬」。"""
+    who = life.name_for(profile)
+    client = profile.mode == "persona"
+    st.markdown(f"接下來用 **365 天** 執行{'這份規劃，你替' + who + '做決定' if client else '你的規劃'}。日子會**自動前進**；"
+                "收支是虛擬的，行情是真實的歷史收盤，以盲測進行：標的只顯示代稱（例如「ETF A」），"
+                "日期只顯示「第 m 個月第 d 天」，年底才揭曉。")
+    st.markdown("- **15–20 題重要事件**：遇到時時間會停下來等你選，每一題都可以「自己寫」做法；"
+                "三餐、聚餐這類小事會自動處理，記在流水帳。\n"
+                "- **3 次季度會議**（第 3、6、9 個月底）：看這一季的數據，決定維持或調整計畫，並寫下一句理由。\n"
+                "- 需要時可以按「⏸ 暫停並調整」或「📈 下單買賣」：買賣 ETF、存錢、還款。"
+                "在季度會議之外改每月分配，算是離開計畫。")
     allocation = flow.chosen_allocation(pid)
     if allocation is None:
         st.warning("請先在第 4 步選定一個方案。")
         return
-    setup = _setup(profile)
+    setup = _setup(profile, who)
     preview = daily.preview_setup(pid, setup)
     env = daily_env.load_env()
     person = preview.person
     with st.container(border=True):
         if person.intro:
-            st.markdown(f"**你的角色**：{person.intro}")
+            st.markdown(f"**{'客戶' if client else '你的角色'}**：{person.intro}")
         st.markdown(f"職業：{person.occupation}｜城市：{env.city(person.city).label}｜"
                     f"通勤：{env.label_of(env.commutes, person.commute)}｜每月 {person.payday} 日發薪"
                     + (f"｜三節獎金每次 {person.festival_bonus:,} 元" if person.festival_bonus else ""))
         b = preview.budget
         meals = "、".join(env.meals[s].get(preview.habits[s]).label for s in MEAL_SLOTS)
-        st.markdown(f"**你的生活支出怎麼變成每天的花費**（價格為台灣常見的示意價格）  \n"
+        st.markdown(f"**{who}的生活支出怎麼變成每天的花費**（價格為台灣常見的示意價格）  \n"
                     f"- 固定帳單 {money(b.fixed)}：每月 1 日扣款（{'、'.join(b.fixed_items) or '無'}）  \n"
-                    f"- 三餐：預設 {meals}，一個月約 {money(preview.meals_month)}（依你的餐飲預算 {money(b.food)} 校準）  \n"
+                    f"- 三餐：預設 {meals}，一個月約 {money(preview.meals_month)}（依{who}的餐飲預算 {money(b.food)} 校準）  \n"
                     f"- 日用品：約兩週補貨一次，一個月約 {money(b.goods)}  \n"
                     f"- 交通與其他日常：每天約 {money(preview.other_day)}")
         if b.food_from_default:
-            st.caption("你的支出沒有餐飲項目，三餐以台灣一般價格另外計算，實際花費會比第 2 步填的多。")
-    st.markdown("**你的計畫 v1（每個發薪日執行）**  \n" + "  \n".join(
+            st.caption(f"{who}的支出沒有餐飲項目，三餐以台灣一般價格另外計算，實際花費會比第 2 步的數字多。")
+    st.markdown(f"**{who}的計畫 v1（每個發薪日執行）**  \n" + "  \n".join(
         f"{ALLOCATION_LABELS[k]}：{v:,} 元" for k, v in allocation.model_dump().items() if v) or "（沒有分配）")
     withdrawal = flow.chosen_withdrawal(pid)
     if withdrawal is not None and withdrawal.amount > 0:
@@ -160,7 +162,7 @@ def start_page(pid: str, profile: PlanProfile) -> None:
     st.markdown(f"**預備金目標**：{target:g} 個月（第 4 步設定）。投資時預備金低於這個月數，或還有高利負債，會記在行為紀錄。")
     invests = allocation.invest > 0 or (withdrawal is not None and withdrawal.amount > 0 and withdrawal.use == "invest")
     if invests:
-        st.caption("📈 定期定額要買哪一檔，開始模擬後在畫面上方選（試玩回饋：放進模擬中，看得到行情再決定）。")
+        st.caption("📈 定期定額要買哪一檔，開始模擬後在畫面上方選（看得到行情再決定）。")
     if st.button("開始模擬", key="life_start", type="primary"):
         try:
             daily.start_daily(pid, None, setup)
@@ -197,14 +199,14 @@ def _advance(pid: str, day: int, skip_quiet: bool = False) -> None:
     st.session_state["life_last_tick"] = time.time()
 
 
-def day_page(pid: str) -> None:
+def day_page(pid: str, profile: PlanProfile) -> None:
     """每日頁：計時器只在「自動前進中、沒有待選擇的事件與季度會議」時開啟（D-77）。"""
     st.html(FEED_CSS)
     view = daily.today(pid)
     running = st.session_state.setdefault("life_running", True)
     ticking = running and not _waiting(view) and not view.finished
     run_every = float(_speed()) if ticking else None
-    st.fragment(_day_body, run_every=run_every)(pid)
+    st.fragment(_day_body, run_every=run_every)(pid, profile)
 
 
 def _waiting(view: daily.TodayView) -> bool:
@@ -212,8 +214,11 @@ def _waiting(view: daily.TodayView) -> bool:
     return view.state.pending is not None or view.state.meeting is not None
 
 
-def _day_body(pid: str) -> None:
-    """每日頁的內容（fragment）：自動前進、狀態、今天、選擇、調整、流水帳與行情。"""
+def _day_body(pid: str, profile: PlanProfile) -> None:
+    """每日頁的內容（fragment）：自動前進、狀態、選擇或會議、今天、調整、流水帳；行情收在最下面。
+
+    每一段放在固定順序的容器裡：中間的段落出現或消失時，後面的位置不變，瀏覽器才會保留展開的狀態。
+    """
     view = daily.today(pid)
     state = view.state
     running = st.session_state.get("life_running", True)
@@ -233,31 +238,41 @@ def _day_body(pid: str) -> None:
             daily.finish(pid)
             request_scroll()
             st.rerun()
-    _status(view)
-    _controls(pid, view)
-    _dca_card(pid, view)
+    who = life.name_for(profile)
+    top, controls, dca, summary, question, now, adjust = (st.container() for _ in range(7))
+    with top:
+        _status(view, who)
+        _requirements(profile, view)
+    with controls:
+        _controls(pid, view)
+    with dca:
+        _dca_card(pid, view, who)
     if st.session_state.get(SUMMARY_KEY) and state.day > 0:
-        _summary(pid)
-    if state.pending is not None:
-        _choice(pid, view)
-    elif state.meeting is not None:
-        _meeting(pid, view)
-    _today(view)
+        with summary:
+            _summary(pid)
+    with question:
+        if state.pending is not None:
+            _choice(pid, view)
+        elif state.meeting is not None:
+            _meeting(pid, view)
+    with now:
+        _today(view)
     if not running and state.day > 0:
-        with st.container(key=ADJUST_KEY):
+        with adjust, st.container(key=ADJUST_KEY):
             _adjust(pid, view)             # 有選擇事件時也可以調整與下單（D-113）
         run_scroll_to(ADJUST_KEY)
     _feed(pid)
     _market(pid, view)
 
 
-def _status(view: daily.TodayView) -> None:
-    """頂端：進度、日期、現金、目標儲蓄、投資市值、負債、預備金月數。"""
+def _status(view: daily.TodayView, who: str) -> None:
+    """頂端（who 的帳戶）：進度、日期、現金、目標儲蓄、投資市值、負債、預備金月數。"""
     state, log = view.state, view.log
     st.progress(min(state.day / view.days, 1.0), text=f"第 {state.day} / {view.days} 天")
     if log is not None:
         tag = f"　🎌 {log.holiday}" if log.holiday else ("" if log.trading else "　休市")
         st.markdown(f"### {log.date_label}{tag}")
+    st.caption(f"{who}的帳戶")
     held = [r for r in view.market if r.shares]
     cost = sum(r.cost for r in held)
     profit = sum(r.profit for r in held)
@@ -273,6 +288,20 @@ def _status(view: daily.TodayView) -> None:
     ])
 
 
+def _requirements(profile: PlanProfile, view: daily.TodayView) -> None:
+    """客戶的要求與到目前為止符合的月數（小字，一直看得到）；self 模式與規則版本 1 沒有。"""
+    client = client_for(profile) if view.engine_version >= 2 else None
+    if client is None or not client.requirements:
+        return
+    months = len(view.state.marks)
+    if not months:
+        rows = [f"{r.text}（第 1 個月底開始檢查）" for r in client.requirements]
+    else:
+        rows = [f"{c['text']}（{months} 個月中有 {c['months_met']} 個月符合）"
+                for c in life_checks(client, profile, view.state.marks)]
+    st.caption(f"📋 {profile.display_name}的要求：" + "｜".join(rows))
+
+
 def _pause() -> None:
     """「暫停並調整」：停止時間。
 
@@ -281,6 +310,11 @@ def _pause() -> None:
     """
     st.session_state["life_running"] = False
     st.session_state.pop("life_tab", None)
+
+
+def _instruments(view: daily.TodayView) -> str:
+    """可以買賣的標的種類（規則版本 2 只有 ETF）。"""
+    return "ETF " if view.engine_version >= 2 else "ETF 與股票"
 
 
 def _open_trade() -> None:
@@ -296,8 +330,24 @@ def _open_summary() -> None:
     st.session_state[SUMMARY_KEY] = True
 
 
+def _speed_settings() -> None:
+    """自動前進的速度，以及要不要跳過平淡的日子。"""
+    settings = daily._settings()
+    options = settings.day_seconds_options
+    speed = st.selectbox("自動前進的速度", options, index=options.index(_speed()) if _speed() in options else 0,
+                         key="life_speed_pick", format_func=lambda s: f"每 {s:g} 秒一步")
+    if speed != _speed():
+        st.session_state["life_speed"] = speed
+        st.rerun()
+    skip = st.toggle("跳過平淡的日子", value=_skip_quiet(), key="life_skip_pick",
+                     help=f"開啟時，沒有事情要處理的日子一次帶過（最多 {settings.quiet_max_days} 天）。")
+    if skip != _skip_quiet():
+        st.session_state["life_skip_quiet"] = skip
+        st.rerun()
+
+
 def _controls(pid: str, view: daily.TodayView) -> None:
-    """自動前進／暫停、速度、下一天、快轉到下一個事件。"""
+    """自動前進／暫停、下一天、快轉到下一個事件、下單、總結與速度。"""
     running = st.session_state.get("life_running", True)
     blocked = _waiting(view) or view.state.day >= view.days
     # 分兩排、每排三個，按鈕文字才不會被截斷：上排是時間（暫停／下一天／快轉），下排是下單、總結與速度
@@ -313,24 +363,14 @@ def _controls(pid: str, view: daily.TodayView) -> None:
         st.rerun()
     if c2.button("📈 下單買賣", key="life_trade_open", width="stretch",
                  disabled=view.state.day == 0 or view.state.day > view.days,
-                 help="暫停時間，打開買賣 ETF 與股票的畫面（休市日可以預約下一個交易日）；有選擇事件時也可以先下單",
+                 help=f"暫停時間，打開買賣 {_instruments(view)}的畫面（休市日可以預約下一個交易日）；有選擇事件時也可以先下單",
                  on_click=_open_trade):
         st.rerun()
     if c6.button("📋 目前總結", key="life_summary_btn", width="stretch", disabled=view.state.day == 0,
                  help="暫停時間，看到今天為止的資產、收支、投資報酬與暫定燈號", on_click=_open_summary):
         st.rerun()
-    options = daily._settings().day_seconds_options
-    speed = c3.selectbox("每天幾秒", options, index=options.index(_speed()) if _speed() in options else 0,
-                         key="life_speed_pick", label_visibility="collapsed", format_func=lambda s: f"每 {s:g} 秒一步")
-    if speed != _speed():
-        st.session_state["life_speed"] = speed
-        st.rerun()
-    skip = st.toggle("跳過平淡的日子", value=_skip_quiet(), key="life_skip_pick",
-                     help="開啟時，只有三餐和帳單的日子一次帶過（最多 "
-                          f"{daily._settings().quiet_max_days} 天），停在發薪、事件、行情大漲大跌等有事的日子。")
-    if skip != _skip_quiet():
-        st.session_state["life_skip_quiet"] = skip
-        st.rerun()
+    with c3.popover("⚙️ 速度", width="stretch", key="life_speed_box"):
+        _speed_settings()
     if c4.button("下一天", key="life_next", width="stretch", disabled=blocked):
         _advance(pid, view.state.day)
         st.rerun()
@@ -348,8 +388,7 @@ def _controls(pid: str, view: daily.TodayView) -> None:
         st.caption("⏸ 今天要開季度會議，時間暫停中。完成會議後才會繼續前進。")
     elif running:
         pace = "平淡的日子一次帶過、" if _skip_quiet() else ""
-        st.caption(f"▶ 自動前進中（{pace}每 {_speed():g} 秒一步）。按「📈 下單買賣」可以買賣股票，"
-                   "「暫停並調整」可以存錢、還款或改分配。")
+        st.caption(f"▶ 自動前進中（{pace}每 {_speed():g} 秒一步）。")
     else:
         st.caption("⏸ 已暫停。調整完按「▶ 自動前進」或「下一天」繼續。")
 
@@ -597,14 +636,16 @@ def _line(line) -> str:  # noqa: ANN001 — DayLine
 
 
 def _today(view: daily.TodayView) -> None:
-    """今天發生的事。"""
+    """今天發生的事：事件、收入、投資等各一行；三餐、帳單等日常花費併成一行小字。"""
     log = view.log
     if log is None:
         st.info("按「下一天」或等計時器開始第 1 天。")
         return
     with st.container(border=True):
-        st.markdown(f"**{log.headline}**")
-        st.markdown("  \n".join(_line(line) for line in log.lines))
+        st.markdown("  \n".join([f"**今天**　{log.headline}", *(_line(x) for x in log.lines if x.kind in FEED_KINDS)]))
+        daily_lines = [_line(x) for x in log.lines if x.kind not in FEED_KINDS]
+        if daily_lines:
+            st.caption("　".join(daily_lines))
 
 
 def feed_entry(log: DayLog) -> str:
@@ -646,34 +687,35 @@ def _price_chart(pid: str, code: str, height: int = 240) -> None:
 
 
 def _market(pid: str, view: daily.TodayView) -> None:
-    """行情：選一檔看收盤走勢，下面是每檔的今日收盤、漲跌、近 30 個交易日與持股。"""
-    st.markdown("**行情與你的持股**（真實的歷史收盤；休市日顯示最近一個交易日的收盤）")
-    rows = {r.alias: r for r in view.market}
-    alias = st.segmented_control("看哪一檔的走勢", list(rows), default=list(rows)[0], key="life_chart_alias",
-                                 label_visibility="collapsed") or list(rows)[0]
-    _price_chart(pid, rows[alias].code)
-    st.caption(f"{alias}（{rows[alias].kind_label}）最近 {daily._settings().chart_days} 個交易日的收盤，"
-               "含模擬開始前約半年的行情。")
-    table = pd.DataFrame([{"標的": r.alias, "類型": r.kind_label, "收盤": r.close, "今日漲跌": f"{r.change * 100:+.2f}%",
-                           "近 30 個交易日": r.trend, "持股（股）": f"{r.shares:,}", "市值": money(r.value),
-                           "平均成本": f"{r.cost / r.shares:,.2f}" if r.shares else "—",
-                           "目前報酬": signed_money(r.profit) if r.shares else "—",
-                           "報酬率": rate_text(r.profit_rate) if r.shares else "—"}
-                          for r in view.market])
-    # 「標的」固定在最左邊：畫面窄時表格會橫向捲動，捲動後仍看得出每一列是哪一檔
-    st.dataframe(table, hide_index=True, width="stretch",
-                 column_config={"標的": st.column_config.TextColumn("標的", pinned=True, width="small"),
-                                "類型": st.column_config.TextColumn("類型", width="medium"),
-                                "收盤": st.column_config.NumberColumn("收盤", width="small"),
-                                "今日漲跌": st.column_config.TextColumn("今日漲跌", width="small"),
-                                "近 30 個交易日": st.column_config.LineChartColumn("近 30 個交易日", width="medium"),
-                                "持股（股）": st.column_config.TextColumn("持股（股）", width="small"),
-                                "市值": st.column_config.TextColumn("市值", width="small"),
-                                "平均成本": st.column_config.TextColumn("平均成本", width="small"),
-                                "目前報酬": st.column_config.TextColumn("目前報酬", width="small"),
-                                "報酬率": st.column_config.TextColumn("報酬率", width="small")})
-    st.caption("這張表只顯示行情與持股；要買賣請按上方的「📈 下單買賣」。目前報酬 = 收盤市值 − 買進成本（含手續費），"
-               "還沒扣賣出時的手續費與證交稅。")
+    """行情與持股（收合）：選一檔看收盤走勢，下面是每檔的今日收盤、漲跌、近 30 個交易日與持股。"""
+    with st.expander("📊 行情與持股", key="life_market"):
+        st.caption("真實的歷史收盤；休市日顯示最近一個交易日的收盤。")
+        rows = {r.alias: r for r in view.market}
+        alias = st.segmented_control("看哪一檔的走勢", list(rows), default=list(rows)[0], key="life_chart_alias",
+                                     label_visibility="collapsed") or list(rows)[0]
+        _price_chart(pid, rows[alias].code)
+        st.caption(f"{alias}（{rows[alias].kind_label}）最近 {daily._settings().chart_days} 個交易日的收盤，"
+                   "含模擬開始前約半年的行情。")
+        table = pd.DataFrame([{"標的": r.alias, "類型": r.kind_label, "收盤": r.close, "今日漲跌": f"{r.change * 100:+.2f}%",
+                               "近 30 個交易日": r.trend, "持股（股）": f"{r.shares:,}", "市值": money(r.value),
+                               "平均成本": f"{r.cost / r.shares:,.2f}" if r.shares else "—",
+                               "目前報酬": signed_money(r.profit) if r.shares else "—",
+                               "報酬率": rate_text(r.profit_rate) if r.shares else "—"}
+                              for r in view.market])
+        # 「標的」固定在最左邊：畫面窄時表格會橫向捲動，捲動後仍看得出每一列是哪一檔
+        st.dataframe(table, hide_index=True, width="stretch",
+                     column_config={"標的": st.column_config.TextColumn("標的", pinned=True, width="small"),
+                                    "類型": st.column_config.TextColumn("類型", width="medium"),
+                                    "收盤": st.column_config.NumberColumn("收盤", width="small"),
+                                    "今日漲跌": st.column_config.TextColumn("今日漲跌", width="small"),
+                                    "近 30 個交易日": st.column_config.LineChartColumn("近 30 個交易日", width="medium"),
+                                    "持股（股）": st.column_config.TextColumn("持股（股）", width="small"),
+                                    "市值": st.column_config.TextColumn("市值", width="small"),
+                                    "平均成本": st.column_config.TextColumn("平均成本", width="small"),
+                                    "目前報酬": st.column_config.TextColumn("目前報酬", width="small"),
+                                    "報酬率": st.column_config.TextColumn("報酬率", width="small")})
+        st.caption("這張表只顯示行情與持股；要買賣請按上方的「📈 下單買賣」。目前報酬 = 收盤市值 − 買進成本（含手續費），"
+                   "還沒扣賣出時的手續費與證交稅。")
 
 
 # ---------------------------------------------------------------- 定期定額（決策 D-142）
@@ -696,15 +738,15 @@ def _dca_picker(pid: str, view: daily.TodayView, key: str) -> None:
             st.rerun()
 
 
-def _dca_card(pid: str, view: daily.TodayView) -> None:
+def _dca_card(pid: str, view: daily.TodayView, who: str) -> None:
     """計畫裡有投資金額、還沒選定期定額的標的時，在頂端提示並讓使用者選（從開始頁移到模擬中，決策 D-142）。"""
     state = view.state
     if state.allocation.invest + state.dca_extra <= 0 or daily.current_dca(pid) is not None or view.finished:
         return
     with st.container(border=True):
-        st.markdown(f"**📈 你的計畫每月投資 {money(state.allocation.invest)}，還沒選定期定額要買哪一檔**")
+        st.markdown(f"**📈 {who}的計畫每月投資 {money(state.allocation.invest)}，還沒選定期定額要買哪一檔**")
         st.caption("發薪日會自動用投資的金額買進（休市時延到下一個交易日）；沒有設定時，投資的金額留在現金。"
-                   "可以先看下面的行情再決定，之後也可以在「暫停並調整」的「更多」更改。")
+                   "可以先打開最下面的「行情與持股」再決定，之後也可以在「暫停並調整」的「更多」更改。")
         _dca_picker(pid, view, "life_dca_card")
 
 
@@ -804,7 +846,7 @@ def _pay_from(pid: str, view: daily.TodayView) -> None:
     picked = st.radio("之後的支出從哪個帳戶付", pays, index=pays.index(current), format_func=PAY_FROM_LABELS.get,
                       key=f"life_pay_from_{day}")
     st.caption(f"目前現金 {money(view.cash)}、目標儲蓄 {money(view.goal)}。選目標儲蓄時，不夠的部分從現金付。"
-               "三餐、日用品、帳單與事件的支出都適用；保費、轉入目標儲蓄、負債繳款與買股票不受影響。"
+               "三餐、日用品、帳單與事件的支出都適用；保費、轉入目標儲蓄、負債繳款與投資買進不受影響。"
                "遇到選擇事件時，也可以只改那一次。")
     if st.button("儲存付款帳戶", key=f"life_pay_go_{day}", disabled=picked == current):
         _act(pid, view, DayAction(kind="set_pay_from", pay_from=picked))

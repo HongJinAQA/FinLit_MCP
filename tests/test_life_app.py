@@ -20,6 +20,7 @@ from shared.life import service as life
 from shared.plan import flow
 from shared.plan import service as plan_service
 from shared.plan.flow import LIFE_STEP
+from shared.plan.models import Insurance
 from tests.fakes import use_temp_config
 from tests.life_v2_helpers import finish_year, service_step
 from tests.plan_helpers import ready_for_life
@@ -174,6 +175,8 @@ def test_start_page_shows_person_budget_and_dca() -> None:
     text = _page_text(app)
     assert "365 天" in text and "行政助理" in text and "新北市" in text and "每月 5 日發薪" in text
     assert "固定帳單 13,000 元" in text and "計畫 v1" in text and "預備金目標**：3 個月" in text
+    assert "15–20 題重要事件" in text and "3 次季度會議" in text and "自動前進" in text
+    assert "小陳的計畫 v1" in text and "你的計畫" not in text and "股票" not in text and "8 檔" not in text
     assert not [s for s in app.selectbox if s.key == "life_dca"]
     _button(app, "開始模擬").click().run()
     assert daily.is_daily(pid) and not app.exception
@@ -224,10 +227,10 @@ def test_persona_can_adjust_living_conditions() -> None:
     assert app.selectbox(key="life_city").value == "new_taipei"
     assert app.selectbox(key="life_commute").value == "scooter"
     assert app.text_input(key="life_festival_bonus").value == "2,000"
-    assert "你的角色" in _page_text(app)
+    assert "**客戶**：小陳" in _page_text(app)
     app.selectbox(key="life_city").set_value("taipei").run()
     app.text_input(key="life_festival_bonus").set_value("5,000").run()
-    assert not app.exception and "你的角色" not in _page_text(app) and "台北市" in _page_text(app)
+    assert not app.exception and "**客戶**：" not in _page_text(app) and "台北市" in _page_text(app)
     _button(app, "開始模擬").click().run()
     person = daily.today(pid).person
     assert person.city == "taipei" and person.festival_bonus == 5000 and person.occupation.startswith("行政助理")
@@ -738,3 +741,47 @@ def test_adjust_has_three_tabs_and_more(monkeypatch: pytest.MonkeyPatch, version
     _button(app, "還款").click().run()
     view = daily.today(pid)
     assert not app.exception and view.state.allocation.goal == goal + 100 and view.debt_total == debt - 500
+
+
+def test_day_page_shows_client_name_and_requirements() -> None:
+    """客戶模式的每日頁：錢是客戶的（不寫「你的」），客戶的要求一直看得到；行情收在最下面；自動處理的事是一般的流水帳。"""
+    pid = ready_for_life("plan_amei", "day-client")
+    flow.go_to(pid, LIFE_STEP)
+    app = _app(pid)
+    _button(app, "開始模擬").click().run()
+    captions = [c.value for c in app.caption]
+    assert "阿美的帳戶" in captions and "阿美的計畫每月投資" in _page_text(app)
+    line = next(c for c in captions if "阿美的要求" in c)
+    assert "每月保留 2,000 元" in line and "第 1 個月底開始檢查" in line
+    while not daily.today(pid).state.marks:
+        service_step(pid)
+    app.run()
+    text = _page_text(app)
+    assert not app.exception and "你的" not in text.replace("你的選擇", "")
+    assert re.search(r"阿美的要求：.*1 個月中有 [01] 個月符合", text)
+    assert [e.label for e in app.expander][-1] == "📊 行情與持股"
+    auto = next(x.text for log in daily.feed(pid) for x in log.lines if x.kind == "event" and "阿美" in x.text
+                and not x.text.startswith("【"))
+    assert auto in text
+
+
+def test_self_mode_day_page_keeps_you() -> None:
+    """「用我自己的數字」：畫面仍然稱呼「你」，沒有客戶的要求。"""
+    from tests.life_v2_helpers import self_profile
+    from tests.plan_helpers import REASON, finish_data, two_scenarios
+
+    pid = plan_service.create_profile("self", None, "day-self").profile_id
+    flow.complete_scope(pid, True)
+    plan_service.save_profile(self_profile(pid).model_copy(
+        update={"insurance": Insurance(medical=True, accident=False, life=False)}))
+    finish_data(pid)
+    flow.ensure_report(pid)
+    flow.confirm_report(pid, True)
+    flow.choose_scenario(pid, two_scenarios(pid))
+    flow.submit_reason(pid, REASON)
+    flow.go_to(pid, LIFE_STEP)
+    app = _app(pid)
+    assert "你的計畫 v1" in _page_text(app) and "客戶" not in _page_text(app)
+    _button(app, "開始模擬").click().run()
+    assert not app.exception and "你的帳戶" in [c.value for c in app.caption]
+    assert not any("的要求：" in c.value for c in app.caption)
