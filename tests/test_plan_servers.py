@@ -20,7 +20,7 @@ from shared.schemas import ToolResult
 from system2 import plan_prepare
 from system2.mcp_client import MCP_PROTOCOL, InProcessCaller, StdioCaller
 from tests.fakes import use_temp_config
-from tests.plan_helpers import xiaochen_at
+from tests.plan_helpers import self_xiaochen, xiaochen_at
 
 PLAN_SERVERS = ["finlit-profile", "finlit-plan", "finlit-practice"]
 RAW_FIELDS = ("income_total", "living_expenses", "liquid_assets", "asset_total", "debt_total", "net_worth")
@@ -111,13 +111,17 @@ def test_get_plan_raw_requires_purpose_and_is_logged() -> None:
 
 
 def test_propose_update_needs_w_and_only_creates_pending() -> None:
-    """W：只建立待確認的變更；不存在的項目為 BAD_ARGS。"""
-    pid = service.create_profile("persona", "plan_xiaochen").profile_id
+    """W：只建立待確認的變更；不存在的項目為 BAD_ARGS；客戶的資料一律不能提出變更。"""
+    pid = self_xiaochen()
     token = _cap(pid, ["D", "W"])
     result = finlit_profile.propose_plan_update("debt:卡債:annual_rate", 0.12, "使用者說利率降了", cap=token)
     assert result.status == "ok" and result.data["status"] == "pending"
     assert service.require_profile(pid).debts[0].annual_rate == 0.15
     assert _code(finlit_profile.propose_plan_update("expense:不存在", 1, "測試一下", cap=token)) == "BAD_ARGS"
+    client = service.create_profile("persona", "plan_xiaochen").profile_id
+    denied = finlit_profile.propose_plan_update("expense:餐飲", 6000, "少吃外食", cap=_cap(client, ["D", "W"]))
+    assert _code(denied) == "BAD_ARGS" and service.CLIENT_READ_ONLY in denied.error
+    assert not service.pending_changes(client)
 
 
 def test_consent_change_takes_effect_on_next_turn() -> None:

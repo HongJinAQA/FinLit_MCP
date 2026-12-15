@@ -164,7 +164,7 @@ def test_coach_panel_shows_checked_numbers(monkeypatch: pytest.MonkeyPatch) -> N
     """教練回答下方的「查看依據」列出查核結果、MCP 工具、計算式與引用；待確認的變更以確認卡呈現，按確認後才套用。"""
     import system2.plan_answer as plan_answer
 
-    pid = xiaochen_at(3)
+    pid = xiaochen_at(3, own=True)                            # 客戶的資料唯讀，自己的數字才有確認卡
     change = service.propose_change(pid, "expense:餐飲", 6000, "想少吃外食")
 
     import system2.plan_stream as plan_stream
@@ -198,6 +198,20 @@ def test_coach_panel_shows_checked_numbers(monkeypatch: pytest.MonkeyPatch) -> N
     assert service.require_profile(pid).expenses[1].monthly == 6000
     assert not service.pending_changes(pid)
     assert change
+
+
+def test_old_client_change_can_only_be_dismissed() -> None:
+    """改版前替客戶提出的變更：面板說明資料唯讀，沒有「確認」，只能取消。"""
+    from shared import db
+
+    pid = xiaochen_at(3)
+    db.add_pending_change(pid, "expense:餐飲", 6000, "改版前提出的")
+    app = _plan_app(pid)
+    _button(app, "待確認 1").click().run()
+    assert not app.exception and any(service.CLIENT_READ_ONLY in c.value for c in app.caption)
+    assert not [b for b in app.button if b.label == "確認"]
+    _button(app, "不要").click().run()
+    assert not app.exception and not service.pending_changes(pid)
 
 
 def test_evidence_without_tools_field_and_failed_reply() -> None:

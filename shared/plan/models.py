@@ -99,6 +99,16 @@ class PlanProfile(BaseModel):
     worries: str = Field(default="", max_length=300)
     version: int = 0
 
+    @property
+    def is_client(self) -> bool:
+        """是否為客戶（練習角色）：玩家是規劃師，客戶的數字與目標唯讀（docs/spec/architecture_client.md 第 1.4 節）。"""
+        return self.mode == "persona"
+
+    @property
+    def owner(self) -> str:
+        """這份資料是誰的（畫面與範本文字用）：客戶的名字，或「你」（用自己的數字時）。"""
+        return self.display_name if self.is_client else "你"
+
     @model_validator(mode="after")
     def _check_ranking(self) -> "PlanProfile":
         """排序可以只排一部分（試玩回饋：不要求排完），但同一個項目不能重複。"""

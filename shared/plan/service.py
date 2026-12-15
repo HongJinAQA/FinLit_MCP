@@ -21,9 +21,21 @@ CONSENT_TERMS = "terms"              # 已閱讀服務說明與揭露
 CONSENT_ITEMS = (CONSENT_TERMS, CONSENT_RAW)
 EXPORT_FORMAT = "finlit-plan-export/1"
 
+# 客戶（練習角色）的檔案中玩家可以寫入的欄位：只有規劃師自己的判斷（docs/spec/architecture_client.md 第 1.4 節）
+CLIENT_WRITABLE = frozenset({"priority_ranking", "worries"})
+CLIENT_READ_ONLY = "客戶的資料是唯讀的，不能修改"
+
 _cache = TTLCache(maxsize=256, ttl_s=3600)
 
 __all__ = ["VersionConflict"]
+
+
+class ClientReadOnlyError(ValueError):
+    """想修改客戶的數字或目標；訊息可以直接顯示給使用者。"""
+
+    def __init__(self) -> None:
+        """固定的訊息。"""
+        super().__init__(CLIENT_READ_ONLY)
 
 
 def rules() -> PlanRules:
@@ -78,9 +90,23 @@ def require_profile(profile_id: str) -> PlanProfile:
     return profile
 
 
+def _check_client_read_only(profile: PlanProfile) -> None:
+    """資料庫中是客戶的檔案時，只有 CLIENT_WRITABLE 的欄位可以改；比較對象是資料庫目前的內容。"""
+    stored = load_profile(profile.profile_id)
+    if stored is None or not stored.is_client:
+        return
+    old, new = _data(stored), _data(profile)
+    if any(old[key] != new[key] for key in old if key not in CLIENT_WRITABLE | {"version"}):
+        raise ClientReadOnlyError
+
+
 def save_profile(profile: PlanProfile) -> PlanProfile:
-    """以樂觀鎖儲存（profile.version 必須等於資料庫目前的版本，否則丟出 VersionConflict），並預先計算摘要。"""
+    """以樂觀鎖儲存（profile.version 必須等於資料庫目前的版本，否則丟出 VersionConflict），並預先計算摘要。
+
+    客戶的數字與目標不能改（ClientReadOnlyError）。
+    """
     PlanProfile.model_validate(profile.model_dump())        # 再驗證一次（model_copy 不會驗證）
+    _check_client_read_only(profile)
     version = db.save_plan_profile(profile.profile_id, profile.mode, profile.persona_id, _data(profile),
                                    profile.version)
     saved = profile.model_copy(update={"version": version})
@@ -174,8 +200,11 @@ def apply_field(profile: PlanProfile, field: str, value: int | float) -> PlanPro
 
 
 def propose_change(profile_id: str, field: str, value: int | float, reason: str) -> int:
-    """建立待確認的變更（先檢查能否套用）；回傳 pending_id。"""
-    apply_field(require_profile(profile_id), field, value)
+    """建立待確認的變更（先檢查能否套用）；回傳 pending_id。客戶的收支、資產與負債不能改（ClientReadOnlyError）。"""
+    profile = require_profile(profile_id)
+    apply_field(profile, field, value)
+    if profile.is_client:
+        raise ClientReadOnlyError
     return db.add_pending_change(profile_id, field, value, reason)
 
 
@@ -185,12 +214,17 @@ def pending_changes(profile_id: str) -> list[dict]:
 
 
 def decide_change(profile_id: str, change_id: int, accept: bool) -> PlanProfile:
-    """使用者確認或拒絕一筆變更；確認時套用並儲存。回傳目前的檔案。"""
+    """使用者確認或拒絕一筆變更；確認時套用並儲存。回傳目前的檔案。
+
+    客戶的舊變更（改版前提出的）只能拒絕，確認時丟出 ClientReadOnlyError，變更留在待確認清單。
+    """
     profile = require_profile(profile_id)
     change = next((c for c in db.list_pending_changes(profile_id) if c["id"] == change_id), None)
     if change is None:
         raise KeyError(f"沒有待確認的變更 {change_id}")
     if accept:
+        if profile.is_client:
+            raise ClientReadOnlyError
         profile = save_profile(apply_field(profile, change["field"], change["value"]))
     db.decide_pending_change(profile_id, change_id, "applied" if accept else "rejected")
     return profile

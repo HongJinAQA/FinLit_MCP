@@ -990,13 +990,16 @@ def _evidence(msg: dict) -> None:
 
 
 def _pending_cards(pid: str) -> None:
-    """AI 提出、等待使用者確認的資料變更。"""
+    """AI 提出、等待使用者確認的資料變更；客戶的資料唯讀，改版前留下的變更只能取消。"""
+    read_only = service.require_profile(pid).is_client
     for change in service.pending_changes(pid):
         with st.container(border=True):
             st.markdown(f"**教練建議修改** `{change['field']}` → **{change['value']:,}**")
             st.caption(f"理由：{change['reason']}")
             c1, c2 = st.columns(2)
-            if c1.button("確認", key=f"plan_change_ok_{change['id']}", type="primary"):
+            if read_only:
+                st.caption(f"{service.CLIENT_READ_ONLY}，這筆舊的建議只能取消。")
+            elif c1.button("確認", key=f"plan_change_ok_{change['id']}", type="primary"):
                 try:
                     service.decide_change(pid, change["id"], True)
                 except (KeyError, ValueError, VersionConflict) as exc:

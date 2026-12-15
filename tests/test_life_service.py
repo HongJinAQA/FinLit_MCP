@@ -14,7 +14,7 @@ from shared.plan import flow
 from shared.plan import service as plan_service
 from shared.plan.flow import LIFE_STEP
 from tests.fakes import use_temp_config
-from tests.plan_helpers import ready_for_life
+from tests.plan_helpers import ready_for_life, write_profile
 
 DECK = cards.load_deck("exercises/life/cards.yaml")
 
@@ -173,5 +173,5 @@ def test_profile_snapshot_is_used_during_simulation() -> None:
     life.start(pid)
     profile = plan_service.require_profile(pid)
     changed = profile.model_copy(update={"incomes": [profile.incomes[0].model_copy(update={"monthly": 99999})]})
-    plan_service.save_profile(changed)
+    write_profile(changed)
     assert life.preview(pid).income == 36000

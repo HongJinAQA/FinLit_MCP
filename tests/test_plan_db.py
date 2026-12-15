@@ -12,6 +12,7 @@ from shared.config import load_config
 from shared.plan import service
 from shared.plan.personas import draw_event, list_personas, load_persona
 from tests.fakes import use_temp_config
+from tests.plan_helpers import self_xiaochen, write_profile
 
 
 @pytest.fixture(autouse=True)
@@ -63,10 +64,11 @@ def test_draw_event_is_reproducible() -> None:
 
 def test_create_load_and_optimistic_lock() -> None:
     """建立後版本為 0；舊版本儲存會衝突。"""
-    profile = service.create_profile("persona", "plan_xiaochen")
+    assert service.create_profile("persona", "plan_xiaochen").version == 0
+    profile = service.create_profile("self")
     assert profile.version == 0
     loaded = service.require_profile(profile.profile_id)
-    assert loaded.display_name == "小陳"
+    assert loaded.display_name == "你"
     saved = service.save_profile(loaded.model_copy(update={"goal_invest_monthly": 5000}))
     assert saved.version == 1
     with pytest.raises(service.VersionConflict):
@@ -95,9 +97,8 @@ def test_summary_is_precomputed_and_cached() -> None:
 
 
 def test_pending_change_applies_only_after_confirmation() -> None:
-    """AI 提出的變更要使用者確認才套用；拒絕則不變。"""
-    profile = service.create_profile("persona", "plan_xiaochen")
-    pid = profile.profile_id
+    """AI 提出的變更要使用者確認才套用；拒絕則不變（自己的數字才能改）。"""
+    pid = self_xiaochen()
     change = service.propose_change(pid, "expense:餐飲", 6000, "使用者說想少吃外食")
     assert service.require_profile(pid).expenses[1].monthly == 8000
     updated = service.decide_change(pid, change, accept=True)
@@ -112,6 +113,48 @@ def test_pending_change_applies_only_after_confirmation() -> None:
         service.propose_change(pid, "expense:不存在", 1, "x")
     with pytest.raises(ValueError):
         service.propose_change(pid, "profile_id", 1, "x")
+
+
+@pytest.mark.parametrize("update", [
+    {"incomes": []}, {"expenses": []}, {"assets": []}, {"debts": []}, {"goals": []}, {"dependents": 2},
+    {"display_name": "別人"}, {"goal_invest_monthly": 1}, {"mode": "self", "persona_id": None},
+    {"persona_id": "plan_amei"},
+])
+def test_client_numbers_and_goals_are_read_only(update: dict) -> None:
+    """客戶的檔案只能改排序與擔心的事；數字、目標與身分都不能改，資料庫內容不變（第 1.4 節）。"""
+    profile = service.create_profile("persona", "plan_xiaochen")
+    with pytest.raises(service.ClientReadOnlyError, match="客戶的資料是唯讀的，不能修改"):
+        service.save_profile(profile.model_copy(update={**update, "worries": "高利負債"}))
+    assert service.require_profile(profile.profile_id) == profile
+    saved = service.save_profile(profile.model_copy(update={"priority_ranking": ["investing"], "worries": "高利負債"}))
+    assert saved.priority_ranking == ["investing"] and saved.version == 1
+
+
+def test_client_read_only_compares_with_database_and_survives_import() -> None:
+    """比較對象是資料庫：改版前改過數字的檔案可以繼續用，但不能再改；匯出再匯入後一樣唯讀。"""
+    profile = service.create_profile("persona", "plan_xiaochen")
+    old = write_profile(profile.model_copy(update={"incomes": [profile.incomes[0].model_copy(
+        update={"monthly": 40000})]}))
+    assert service.save_profile(old.model_copy(update={"worries": "高利負債"})).incomes[0].monthly == 40000
+    imported = service.require_profile(service.import_data(service.export_data(profile.profile_id)))
+    assert imported.incomes[0].monthly == 40000
+    with pytest.raises(service.ClientReadOnlyError):
+        service.save_profile(imported.model_copy(update={"incomes": profile.incomes}))
+
+
+def test_client_changes_cannot_be_proposed_or_applied() -> None:
+    """收支、資產與負債的變更：客戶的檔案不能提出；改版前留下的變更不能確認、只能拒絕。"""
+    pid = service.create_profile("persona", "plan_xiaochen").profile_id
+    for field in ("income:薪資", "expense:餐飲", "asset:活存", "debt:卡債:balance", "debt:卡債:annual_rate"):
+        with pytest.raises(service.ClientReadOnlyError):
+            service.propose_change(pid, field, 0, "測試")
+    assert not service.pending_changes(pid)
+    change = db.add_pending_change(pid, "expense:餐飲", 6000, "改版前提出的")
+    with pytest.raises(service.ClientReadOnlyError):
+        service.decide_change(pid, change, accept=True)
+    assert len(service.pending_changes(pid)) == 1 and service.require_profile(pid).expenses[1].monthly == 8000
+    service.decide_change(pid, change, accept=False)
+    assert not service.pending_changes(pid)
 
 
 def test_month_insert_is_idempotent() -> None:
