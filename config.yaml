@@ -157,3 +157,9 @@ life:
   fast_forward_max_days: 31             # 「快轉到下一個事件」最多前進幾天
   feed_days: 60                         # 流水帳（捲簾）顯示最近幾天
   chart_days: 120                       # 走勢圖顯示最近幾個交易日（含第 1 天以前的前導行情）
+  # 規則版本 2（docs/spec/architecture_client.md 第 4.1 節）：新的模擬用這些檔案；舊存檔（版本 1）用上面的
+  v2:
+    events_file: "exercises/life/events_2026_2.yaml"   # 取代 daily_env_file 的事件，其餘沿用
+    cards_file: "exercises/life/cards_2026_2.yaml"
+    market_file: "exercises/life/market_2026_2.yaml"   # 只有 ETF A、B、D；盲測詞仍用 market_file
+    rules_file: "rules/life_rules_2026_2.yaml"

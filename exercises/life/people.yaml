@@ -15,7 +15,7 @@ people:
     overtime: true
     city: taipei
     commute: mrt
-    payday: 10
+    payday: 5
     festival_bonus: 3000
     eaters: 1
     intro: 阿美在台北市當行銷專員，每天搭捷運上班，喜歡下班後和朋友逛街吃飯。

@@ -15,6 +15,7 @@ from shared.plan import service as plan_service
 from shared.plan.flow import LIFE_STEP
 from system2 import plan_answer
 from tests.fakes import FakeLLM
+from tests.life_v2_helpers import finish_year
 from tests.plan_helpers import ready_for_life
 from tests.s2_helpers import caller, setup_s2, teardown_s2
 
@@ -100,14 +101,7 @@ def test_year_end_chat_fits_answer_sheet() -> None:
     """每日人生過完一年後，聊天（會檢索知識庫）的答案卷不超過預算：不預先呼叫舊的本月狀況（D-111）。"""
     pid = ready_for_life()
     daily.start_daily(pid, "0050")
-    while not life.finished(pid):
-        view = daily.today(pid)
-        if view.state.pending is not None:
-            daily.choose(pid, view.state.day, view.version, ChoiceInput(option_id=view.state.pending.options[0]["id"]))
-        elif view.state.day >= view.days:
-            daily.finish(pid)
-        else:
-            daily.fast_forward(pid, view.state.day, f"ff-{view.state.day}")
+    finish_year(pid)
     llm = FakeLLM(["這一年你遇到不少選擇，你最想先檢討哪一個？"])
     reply = plan_answer.plan_reply(pid, "s1", LIFE_STEP, "chat", "我這一年的儲蓄率怎麼樣？", [], caller=caller(), llm=llm)
     assert llm.calls and not reply.fallback, reply.text

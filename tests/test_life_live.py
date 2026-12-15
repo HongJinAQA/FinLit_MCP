@@ -80,7 +80,7 @@ def test_live_year_end_review() -> None:
 def test_live_daily_coach_and_year_end() -> None:
     """真的模型（每日人生，docs/spec/architecture_daily.md Y3）：第一個選擇事件的教練回覆、過完 365 天後的年終評等。"""
     from shared.life import daily_service as daily
-    from shared.life.days import ChoiceInput
+    from tests.life_v2_helpers import finish_year
 
     pid = ready_for_life()
     daily.start_daily(pid, "0050")
@@ -93,14 +93,7 @@ def test_live_daily_coach_and_year_end() -> None:
     print("\n--- 每日人生：選擇事件 ---\n", reply.text, "\n", reply.audit, reply.latency_ms)
     assert reply.error is None and reply.audit is not None
     assert not _blind_leaks(reply.text)
-    while not life.finished(pid):
-        view = daily.today(pid)
-        if view.state.pending is not None:
-            daily.choose(pid, view.state.day, view.version, ChoiceInput(option_id=view.state.pending.options[-2]["id"]))
-        elif view.state.day >= view.days:
-            daily.finish(pid)
-        else:
-            daily.fast_forward(pid, view.state.day, f"live-{view.state.day}")
+    finish_year(pid, -2)
     review = plan_answer.life_review(pid)
     print("\n--- 每日人生：年終評等 ---\n", review)
     assert review is not None and review["grade"] in life.year_end(pid).allowed_grades

@@ -189,6 +189,8 @@ class MonthLog(BaseModel):
     deviated: bool = False
     behaviors: list[BehaviorEvent] = []
     cash_end: int = 0
+    goal_end: int = 0             # 月底的目標儲蓄（每日人生；客戶要求檢查用）
+    reserve_paid: int = 0         # 當月實際花掉的每月聚會支出（規則版本 2）
     emergency_months: float | None = None
     market_value: int = 0
     debt_total: int = 0
@@ -202,3 +204,73 @@ class MonthResult(BaseModel):
 
     state: LifeState
     log: MonthLog
+
+
+# ---------------------------------------------------------------- 季度會議（docs/spec/architecture_client.md 第 4.5 節）
+
+
+class MonthMark(BaseModel):
+    """一個月的重點（規則版本 2 存在 DayState.marks，季度會議與客戶要求檢查用；完整明細在 MonthLog）。"""
+
+    month: int
+    cash_end: int
+    goal_end: int
+    reserve_paid: int
+    allocation_used: Allocation
+    revolving_added: int = 0
+    high_interest_left: int = 0
+    emergency_months: float | None = None
+    savings_rate: float | None = None
+    auto: dict[str, int] = {}     # 當月的自動事件：事件 id → 次數
+
+
+HighInterest = Literal["none", "cleared", "reduced", "not_reduced"]
+FlagKey = Literal["requirement_unmet", "emergency_down", "goal_behind", "revolving", "high_interest_left"]
+
+
+class QuarterData(BaseModel):
+    """季度會議的當季數據（含金額；給工具時由 daily_service.quarter_view 依權限遮蔽）。不含投資漲跌。"""
+
+    quarter: int
+    month: int
+    emergency_months_start: float | None    # 上次會議時（第一次為開始時）
+    emergency_months_now: float | None
+    emergency_target_months: float
+    savings_rate_avg: float | None
+    high_interest: HighInterest
+    high_interest_left: int
+    requirements: list[dict]                # life_checks 的結果（只看這一季的月份）
+    goals: list[dict]                       # [{"name", "progress", "expected"}]
+    flags: list[FlagKey]
+    auto_count: int
+    auto_top: list[str]                     # 次數最多的自動事件標題
+    cash: int
+    goal: int
+    debt_total: int
+    surplus: int                            # 目前每月結餘：調整後的分配合計上限
+    allocation: Allocation                  # 會議開始時的每月分配
+
+
+class MeetingInput(BaseModel):
+    """規劃師在季度會議的決定；adjust 時 allocation 為之後每月的新分配。長度與可行性由引擎檢查（DayError）。"""
+
+    decision: Literal["keep", "adjust"]
+    allocation: Allocation | None = None
+    reason: str = ""
+
+
+class MeetingRecord(BaseModel):
+    """一次季度會議的結果。reason 只存在資料庫，不送進工具（D-74）。
+
+    flags 為會議時的落差；resolved_flags 為其中「這次調整有增加相關用途」的落差（維持時為空）；
+    data 保存當季數據，之後查看與評分不必重算。
+    """
+
+    quarter: int
+    decision: Literal["keep", "adjust"]
+    reason: str
+    before: Allocation
+    after: Allocation
+    flags: list[FlagKey]
+    resolved_flags: list[FlagKey] = []
+    data: QuarterData

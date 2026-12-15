@@ -63,11 +63,14 @@ REASON = {"goal": "出國旅遊，12 個月內存到 60,000 元",
           "tradeoff": "出國要延後，萬一有突發支出預備金還是不太夠"}
 
 
-def ready_for_life(persona_id: str = "plan_xiaochen") -> str:
-    """建立練習角色並完成第 1–5 步（選定依排序的起點方案），回傳 profile_id；需要暫存資料庫。"""
+def ready_for_life(persona_id: str = "plan_xiaochen", profile_id: str | None = None) -> str:
+    """建立練習角色並完成第 1–5 步（選定依排序的起點方案），回傳 profile_id；需要暫存資料庫。
+
+    profile_id 決定這一年的事件；測試需要固定的一年時傳入固定的值。
+    """
     from shared.plan import flow, service
 
-    pid = service.create_profile("persona", persona_id).profile_id
+    pid = service.create_profile("persona", persona_id, profile_id).profile_id
     flow.complete_scope(pid, True)
     finish_data(pid)
     flow.ensure_report(pid)

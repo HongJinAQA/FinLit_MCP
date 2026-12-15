@@ -5,6 +5,7 @@ docs/spec/architecture_life.md 第 12 節）。
   不是 MCP 工具，LLM 無從呼叫。
 - cap 與 caller 為綁定參數；沒有原始金額權限（R）時，只給比例、月數與燈號等衍生數值，不給金額。
 - 模擬財務人生是盲測：工具結果只用代稱與「第 n 個月」，不含真實代號、名稱、年份與卡片效果。
+- get_quarter_review（季度會議，docs/spec/architecture_client.md 第 2.5 節）只有規則版本 2 的模擬有資料。
 - replay_counterfactual（平行人生，docs/spec/architecture_daily.md 第 17.5 節）每次都從資料庫重跑，不保存狀態。
 
 啟動：.venv\\Scripts\\python.exe -m servers.finlit_practice
@@ -191,7 +192,34 @@ def replay_counterfactual(day: int, option_id: str, cap: str = "", caller: Calle
     return ok(tool, SOURCE, data)
 
 
-TOOLS = [get_plan_step, get_life_month, get_life_day, get_behaviors, get_life_review, replay_counterfactual]
+@tool_function(SOURCE)
+def get_quarter_review(quarter: int | None = None, cap: str = "", caller: Caller = "agent") -> ToolResult:
+    """讀取季度會議的當季摘要：預備金月數、儲蓄率、高利負債、客戶要求是否符合、目標進度與落差項目。
+    不含投資漲跌與玩家寫的理由；沒有原始金額權限時不含金額。還沒到會議時回傳 NOT_FOUND。
+
+    Args:
+        quarter: 第幾次季度會議（1、2、3；省略時為最近一次）
+        cap: 能力憑證（由系統綁定）
+        caller: 呼叫者（由系統綁定）
+    """
+    from shared.life import daily_service as daily
+
+    tool = "get_quarter_review"
+    try:
+        capability = authorize(cap, "D")
+    except CapabilityError as exc:
+        return _forbidden(tool, exc)
+    raw = has_raw(capability)
+    try:
+        data = daily.quarter_view(capability.pid, quarter, raw)
+    except life.LifeError as exc:
+        return failed(tool, SOURCE, f"NOT_FOUND: {exc}")
+    log_access(capability, tool, "R" if raw else "D", ["life_quarter"], None, caller)
+    return ok(tool, SOURCE, data)
+
+
+TOOLS = [get_plan_step, get_life_month, get_life_day, get_behaviors, get_quarter_review, get_life_review,
+         replay_counterfactual]
 
 
 def build_server() -> FastMCP:

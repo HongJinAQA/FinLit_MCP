@@ -10,20 +10,22 @@ from pydantic import BaseModel, Field
 
 from shared import db
 from shared.db import VersionConflict
-from shared.life import cards, daily_env, days, replay
+from shared.life import daily_env, days, meetings, replay
 from shared.life import review as life_review
 from shared.life import service as life
 from shared.life.daily_env import Budget, DailyEnv, Person
 from shared.life.days import ChoiceInput, DayAction, DayContext, DayLog, DayState
-from shared.life.models import LifePlan, LifeState, OrderInput, TradeResult
+from shared.life.models import LifePlan, LifeState, MeetingInput, OrderInput, QuarterData, TradeResult
 from shared.plan import calc, flow
 from shared.plan import service as plan_service
+from shared.plan.client import ClientInfo, client_for
 from shared.plan.models import PlanProfile
 
-__all__ = ["VersionConflict", "DailySetup", "start_daily", "today", "next_day", "choose", "act", "fast_forward",
-           "feed", "is_daily"]
+__all__ = ["VersionConflict", "DailySetup", "start_daily", "today", "next_day", "choose", "act", "meet",
+           "quarter_view", "fast_forward", "feed", "is_daily"]
 
 DAILY_MODE = "daily"
+ENGINE_VERSION = 2               # 新的模擬用的規則版本（docs/spec/architecture_client.md 第 4.1 節）
 TREND_DAYS = 30
 HIDDEN_AMOUNT = "（金額見畫面）"
 _AMOUNT = re.compile(r"[+-]?\d[\d,]*\s*元")
@@ -116,11 +118,12 @@ class TodayView(BaseModel):
     emergency_months: float | None
     market: list[MarketRow]
     person: Person
+    engine_version: int = 1
 
 
-def _env() -> DailyEnv:
-    """生活環境。"""
-    return daily_env.load_env()
+def _env(version: int = 1, name: str = "你") -> DailyEnv:
+    """某個規則版本的生活環境；版本 2 的事件文字用 name 稱呼客戶。城市、三餐等兩個版本相同。"""
+    return daily_env.load_env_v2(life.v2_files().events_file, name) if version >= 2 else daily_env.load_env()
 
 
 def _settings():  # noqa: ANN202 — LifeSettings
@@ -147,6 +150,7 @@ def person_from_setup(profile: PlanProfile, setup: DailySetup, env: DailyEnv) ->
     city = setup.city or "new_taipei"
     env.city(city)
     return Person(occupation=occupation.label, overtime=occupation.overtime, city=city,
+                  renter=any("租" in e.name for e in profile.expenses), employed=occupation.id != "freelance",
                   commute=setup.commute or "mrt", payday=env.schedule.default_payday,
                   festival_bonus=setup.festival_bonus or 0, eaters=daily_env.default_eaters(profile))
 
@@ -192,7 +196,7 @@ def start_daily(profile_id: str, dca_code: str | None = None, setup: DailySetup 
     allocation = flow.chosen_allocation(profile_id)
     if allocation is None:
         raise life.LifeError("請先在第 4 步選定一個方案")
-    if dca_code is not None and dca_code not in life.load_market().codes():
+    if dca_code is not None and dca_code not in life._market(ENGINE_VERSION).codes():
         raise life.LifeError("定期定額的標的不存在")
     profile = plan_service.require_profile(profile_id)
     preview = preview_setup(profile_id, setup)
@@ -201,6 +205,10 @@ def start_daily(profile_id: str, dca_code: str | None = None, setup: DailySetup 
                     **({"withdrawal": withdrawal} if withdrawal else {}))
     stored = plan.model_dump() | {"profile": profile.model_dump(), "mode": DAILY_MODE,
                                   "person": preview.person.model_dump(), "habits": preview.habits}
+    client = client_for(profile)
+    if ENGINE_VERSION >= 2:
+        # 客戶的要求和檔案一樣存快照：之後修改角色檔不會影響進行中的模擬與重跑
+        stored |= {"engine_version": ENGINE_VERSION, "client": client.model_dump() if client else None}
     ctx = _context_for(profile_id, stored)
     day0 = days.start(profile, ctx, preview.habits)
     db.create_life_run(profile_id, stored, day0.life.model_dump())
@@ -211,12 +219,15 @@ def start_daily(profile_id: str, dca_code: str | None = None, setup: DailySetup 
 def _context_for(profile_id: str, stored: dict) -> DayContext:
     """由 life_runs 的 plan_json 建立每日引擎的環境。"""
     profile = PlanProfile(**stored["profile"])
-    env = _env()
+    version = life.version_of(stored)
+    env = _env(version, life.name_for(profile))
     person = Person(**stored["person"])
     settings = _settings()
-    return DayContext(engine=life._context(profile), env=env, person=person,
+    client = stored.get("client")
+    return DayContext(engine=life._context(profile, version), env=env, person=person, version=version, profile=profile,
+                      client=ClientInfo(**client) if client else None,
                       budget=daily_env.split_budget(profile, env, person), plan=LifePlan(**stored),
-                      profile_id=profile_id, deck=cards.load_deck(),
+                      profile_id=profile_id, deck=life._deck(version, life.name_for(profile)),
                       salary=profile.incomes[0].monthly if profile.incomes else 0,
                       event_rate=settings.daily_event_rate)
 
@@ -264,7 +275,7 @@ def today(profile_id: str) -> TodayView:
     return TodayView(state=state, log=log, version=version, days=ctx.days, finished=life.finished(profile_id),
                      cash=lf.cash, goal=lf.goal, market_value=market_value, debt_total=lf.debt_total,
                      net_worth=lf.cash + lf.goal + lf.other_assets + market_value - lf.debt_total,
-                     emergency_months=_emergency(state, ctx), market=rows, person=ctx.person)
+                     emergency_months=_emergency(state, ctx), market=rows, person=ctx.person, engine_version=ctx.version)
 
 
 def next_day(profile_id: str, expected_day: int, idem_key: str) -> DayLog | None:
@@ -278,6 +289,8 @@ def next_day(profile_id: str, expected_day: int, idem_key: str) -> DayLog | None
         raise VersionConflict(f"畫面已過時：目前是第 {state.day} 天")
     if state.pending is not None:
         raise life.LifeError("請先完成今天的選擇")
+    if state.meeting is not None:
+        raise life.LifeError("請先完成季度會議")
     if state.day >= ctx.days:
         finish(profile_id)
         return None
@@ -301,7 +314,7 @@ def finish(profile_id: str) -> None:
         return
     ctx = context(profile_id)
     state, log, version = _latest(profile_id)
-    if state.day < ctx.days or state.pending is not None:
+    if state.day < ctx.days or state.pending is not None or state.meeting is not None:
         raise life.LifeError("還沒過完全部的天數")
     closed, month_log, card = days.close_month(state, ctx)
     db.insert_life_month(profile_id, month_log.month, f"finish-{profile_id}", {"daily": True}, card,
@@ -345,6 +358,69 @@ def act(profile_id: str, day: int, version: int, action: DayAction) -> DayLog:
     return _update(profile_id, day, version, state, log)
 
 
+def meet(profile_id: str, day: int, version: int, data: MeetingInput) -> DayLog:
+    """完成今天的季度會議（docs/spec/architecture_client.md 第 4.5 節）：維持或調整計畫，並寫下理由。
+
+    理由長度不符、分配和目前相同或超過目前每月結餘時丟出 LifeError；畫面過時丟出 VersionConflict。
+    """
+    ctx, state, log = _current(profile_id, day, version)
+    try:
+        state, log = meetings.resolve_meeting(state, log, data, ctx)
+    except days.DayError as exc:
+        raise life.LifeError(str(exc)) from exc
+    return _update(profile_id, day, version, state, log)
+
+
+def meeting_due(profile_id: str) -> bool:
+    """是否已經有到期的季度會議（待完成或已完成）；版本 1 與還沒開始時為 False。"""
+    if not is_daily(profile_id):
+        return False
+    state, _, _ = _latest(profile_id)
+    return state.meeting is not None or bool(state.meetings)
+
+
+def meeting_limit(profile_id: str) -> int:
+    """季度會議調整時，每月分配合計的上限（目前每月結餘，最少為 0）。"""
+    state, _, _ = _latest(profile_id)
+    return max(0, days.current_surplus(state, context(profile_id)))
+
+
+def quarter_view(profile_id: str, quarter: int | None = None, raw: bool = False) -> dict:
+    """季度會議的當季摘要（docs/spec/architecture_client.md 第 2.5 節）；省略 quarter 時為最近一次到期的會議。
+
+    沒有 R 權限時不含金額（要求文字中的金額也換掉）；玩家寫的理由與投資漲跌都不放進結果。
+    還沒到會議、舊規則的模擬或沒有這一季時丟出 LifeError。
+    """
+    if not is_daily(profile_id) or not meeting_due(profile_id):
+        raise life.LifeError("還沒到季度會議")
+    ctx = context(profile_id)
+    state, _, _ = _latest(profile_id)
+    done = {m.quarter: m for m in state.meetings}
+    n = quarter if quarter is not None else (state.meeting or max(done))
+    record = done.get(n)
+    if record is None and n != state.meeting:
+        raise life.LifeError(f"沒有第 {n} 次季度會議的資料")
+    data: QuarterData = record.data if record is not None else meetings.quarter_data(state, ctx, n)
+    total = data.allocation.total()
+    view: dict = {
+        "quarter": data.quarter, "month": data.month, "status": "done" if record is not None else "pending",
+        "emergency_months_start": data.emergency_months_start, "emergency_months_now": data.emergency_months_now,
+        "emergency_target_months": data.emergency_target_months, "savings_rate_avg": data.savings_rate_avg,
+        "high_interest": data.high_interest,
+        "requirements": [{**r, "text": _hide(r["text"], raw)} for r in data.requirements], "goals": data.goals,
+        "flags": [{"key": k, "label": meetings.FLAG_LABELS[k]} for k in data.flags],
+        "allocation_share": {k: calc.ratio(v / total) for k, v in data.allocation.model_dump().items() if v},
+        "auto_events": {"count": data.auto_count, "top": data.auto_top},
+        "previous": [{"quarter": m.quarter, "decision": m.decision} for m in state.meetings if m.quarter < n],
+    }
+    if record is not None:
+        view["decision"] = record.decision
+    if raw:
+        view |= {"cash": data.cash, "goal": data.goal, "debt_total": data.debt_total,
+                 "allocation": data.allocation.model_dump()}
+    return view
+
+
 def current_dca(profile_id: str) -> str | None:
     """目前的定期定額標的（真實代號；畫面顯示時要換成代稱）；沒有設定時為 None。"""
     state, _, _ = _latest(profile_id)
@@ -372,9 +448,10 @@ def set_dca(profile_id: str, day: int, version: int, code: str | None) -> None:
 
 
 def fast_forward(profile_id: str, expected_day: int, idem_key: str, max_days: int | None = None) -> int:
-    """連續前進，直到出現選擇事件、過完全部天數或前進 max_days 天；回傳前進的天數。"""
-    limit = max_days if max_days is not None else _settings().fast_forward_max_days
+    """連續前進，直到出現選擇事件或季度會議、過完全部天數或前進 max_days 天；回傳前進的天數。"""
     ctx = context(profile_id)
+    # 版本 2 的題目間隔可能超過一個月；每季的會議本來就會停下來，不另外設上限
+    limit = max_days if max_days is not None else (ctx.days if ctx.version >= 2 else _settings().fast_forward_max_days)
     moved = 0
     day = expected_day
     while moved < limit:
@@ -384,14 +461,14 @@ def fast_forward(profile_id: str, expected_day: int, idem_key: str, max_days: in
         moved += 1
         day += 1
         state, _, _ = _latest(profile_id)
-        if state.pending is not None or state.day >= ctx.days:
+        if state.pending is not None or state.meeting is not None or state.day >= ctx.days:
             break
     return moved
 
 
 def advance(profile_id: str, expected_day: int, idem_key: str, skip_quiet: bool | None = None) -> int:
     """自動前進的一步（D-94）：前進一天；skip_quiet 時連續帶過平淡的日子，停在有事的日子、
-    出現選擇事件、過完全部天數或帶過 quiet_max_days 天；回傳前進的天數。"""
+    出現選擇事件或季度會議、過完全部天數或帶過 quiet_max_days 天；回傳前進的天數。"""
     settings = _settings()
     skip = settings.skip_quiet_days if skip_quiet is None else skip_quiet
     limit = settings.quiet_max_days if skip else 1
@@ -405,7 +482,7 @@ def advance(profile_id: str, expected_day: int, idem_key: str, skip_quiet: bool 
         moved += 1
         day += 1
         state, _, _ = _latest(profile_id)
-        if state.day >= ctx.days or days.is_notable(log, state):
+        if state.day >= ctx.days or days.is_notable(log, state, ctx):
             break
     return moved
 
@@ -493,6 +570,8 @@ def day_view(profile_id: str, day: int | None, raw: bool) -> dict:
         p = day_state.pending
         data["pending"] = {"title": p.title, "text": _hide(p.text, raw),
                            "options": [_hide(o["label"], raw) for o in p.options]}
+    if n == state.day and day_state.meeting is not None:
+        data["meeting_pending"] = day_state.meeting
     if raw:
         data |= {"spending": log.spending, "income": log.income, "cash": day_state.life.cash,
                  "goal": day_state.life.goal, "debt_total": day_state.life.debt_total}
@@ -500,16 +579,17 @@ def day_view(profile_id: str, day: int | None, raw: bool) -> dict:
 
 
 def year_summary(profile_id: str) -> dict:
-    """年終的「這一年」回顧：三餐、發票、選擇與最常見的事件。"""
+    """年終的「這一年」回顧：三餐、發票、選擇、自動事件的次數與最常見的事件（含自動事件）。"""
     ctx = context(profile_id)
     state, _, _ = _latest(profile_id)
     s = state.stats
     titles = ({e.id: e.title for e in ctx.env.random_events + ctx.env.fixed_events} | {"goods": "日用品補貨"}
               | {c.id: c.title for c in ctx.deck.cards})
-    top = sorted(s.events.items(), key=lambda kv: (-kv[1], kv[0]))[:3]
+    top = sorted((s.events | s.auto_events).items(), key=lambda kv: (-kv[1], kv[0]))[:3]
     return {"meals_cost": s.meals_cost, "meals_out": s.meals_out, "meals_total": 3 * state.day,
             "invoices": s.invoices, "invoice_wins": s.invoice_wins, "invoice_prizes": s.invoice_prizes,
             "choices": s.choices, "free_choices": s.free_choices,
+            "auto_events": sum(s.auto_events.values()),
             "top_events": [{"title": titles.get(k, k), "count": v} for k, v in top]}
 
 

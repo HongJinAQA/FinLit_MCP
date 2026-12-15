@@ -40,6 +40,7 @@ _PLAN_TITLES: dict[str, str] = {
     "get_life_month": "模擬財務人生：本月狀況",
     "get_behaviors": "模擬財務人生：行為紀錄",
     "get_life_day": "模擬財務人生：今天的狀況",
+    "get_quarter_review": "季度會議：當季摘要",
     "get_life_review": "年終資產盤點",
     "replay_counterfactual": "平行人生：重跑比較",
     "plan_cashflow": "現金流試算",

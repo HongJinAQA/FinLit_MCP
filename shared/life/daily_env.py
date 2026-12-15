@@ -6,13 +6,14 @@
 import itertools
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import yaml
 from pydantic import BaseModel, Field, model_validator
 
 from shared.config import PROJECT_ROOT
 from shared.plan import calc
+from shared.plan.client import ClientTag
 from shared.plan.models import PlanProfile
 
 DEFAULT_ENV_FILE = "exercises/life/daily_env.yaml"
@@ -119,12 +120,15 @@ class EventOption(BaseModel):
     follow: str | None = None
     follow_days: int = Field(default=0, ge=0, le=120)
     cancel_monthly: str | None = None
+    insure: bool = False          # 選了之後有醫療保障（規則版本 2 的定期醫療險）
+    tags: list[ClientTag] = []    # 客戶在意的事（規則版本 2；自動選項與評分用）
 
 
 class EventWhen(BaseModel):
     """隨機事件的條件；None 或空白代表不限。
 
     market：當天是交易日，且大盤漲跌達 market_event_move（up 為漲、down 為跌）；holding：是否持有任何標的。
+    renter、student、employed：是否租屋、學生、有雇主（規則版本 2）。
     """
 
     weekday: bool | None = None
@@ -133,6 +137,9 @@ class EventWhen(BaseModel):
     overtime: bool | None = None
     market: Literal["up", "down"] | None = None
     holding: bool | None = None
+    renter: bool | None = None
+    student: bool | None = None
+    employed: bool | None = None
 
 
 class RandomEvent(BaseModel):
@@ -148,6 +155,8 @@ class RandomEvent(BaseModel):
     weight: int = Field(gt=0)
     when: EventWhen = EventWhen()
     chain: bool = False
+    auto: bool = False            # 自動事件：由引擎挑選項、不暫停（規則版本 2）
+    topic: str = ""               # 主題；同一年不重複（規則版本 2）
     options: list[EventOption]
     default: str = ""             # 平行人生分歧後用的預設選項（第 17.3 節）；載入時檢查
 
@@ -160,6 +169,8 @@ class FixedEvent(BaseModel):
     title: str
     text: str
     kind: Literal["choice", "lottery"]
+    auto: bool = False
+    topic: str = ""
     options: list[EventOption] = []
     default: str = ""             # choice 事件的預設選項（第 17.3 節）
     chance: float = Field(default=0, ge=0, le=1)
@@ -216,6 +227,7 @@ class DailyEnv(BaseModel):
     plain_texts: dict[str, list[str]]
     fixed_events: list[FixedEvent]
     random_events: list[RandomEvent]
+    auto_event_rate: float = Field(default=0.0, ge=0, le=1)   # 規則版本 2：每天出現自動事件的機率
 
     @model_validator(mode="after")
     def _check_follow(self) -> "DailyEnv":
@@ -261,6 +273,7 @@ class Person(BaseModel):
     intro: str = ""
     student: bool = False         # 學生：不出現績效面談等上班族事件（architecture_client.md 第 1.3 節）
     renter: bool = True           # 租屋：才會出現房東漲租
+    employed: bool = True         # 有雇主（self 模式選自營或接案時為 False）：才會出現績效面談
 
 
 class Budget(BaseModel):
@@ -307,6 +320,25 @@ def load_people(path: str | None = None) -> dict[str, Person]:
     """讀取並快取角色細節：{persona_id: Person}。"""
     raw = yaml.safe_load(_path(path or _settings()[1]).read_text(encoding="utf-8"))
     return {pid: Person(**data) for pid, data in (raw.get("people") or {}).items()}
+
+
+@lru_cache(maxsize=16)
+def load_env_v2(events_file: str, name: str, path: str | None = None) -> DailyEnv:
+    """規則版本 2 的生活環境：沿用生活環境檔，事件改用 events_file，文字中的 {name} 換成客戶的稱呼。"""
+    raw = yaml.safe_load(_path(events_file).read_text(encoding="utf-8"))
+    events = {k: raw[k] for k in ("fixed_events", "random_events", "auto_event_rate")}
+    return DailyEnv(**(load_env(path).model_dump() | fill_name(events, name)))
+
+
+def fill_name(value: object, name: str) -> Any:
+    """把巢狀資料中每個字串的 {name} 換成客戶的稱呼。"""
+    if isinstance(value, str):
+        return value.replace("{name}", name)
+    if isinstance(value, dict):
+        return {k: fill_name(v, name) for k, v in value.items()}
+    if isinstance(value, list):
+        return [fill_name(v, name) for v in value]
+    return value
 
 
 def person_for(profile: PlanProfile, people: dict[str, Person] | None = None) -> Person | None:

@@ -21,6 +21,7 @@ from shared.plan import flow
 from shared.plan import service as plan_service
 from shared.plan.flow import LIFE_STEP
 from tests.fakes import use_temp_config
+from tests.life_v2_helpers import finish_year
 from tests.plan_helpers import ready_for_life
 
 APP = str(Path(__file__).resolve().parent.parent / "app.py")
@@ -95,8 +96,10 @@ def _choose_first(app: AppTest, index: int = 0) -> bool:
     return True
 
 
-def test_persona_plays_year_on_screen() -> None:
-    """開始 → 反覆「快轉到下一個事件」並選第一個選項 → 過完 365 天 → 年終盤點與這一年；進行中沒有盲測詞。"""
+def test_persona_plays_year_on_screen(monkeypatch: pytest.MonkeyPatch) -> None:
+    """（K5 引擎里程碑暫時用規則版本 1：畫面還沒有季度會議；會議頁完成後改回新的模擬，並在迴圈中完成 3 次會議。）
+    開始 → 反覆「快轉到下一個事件」並選第一個選項 → 過完 365 天 → 年終盤點與這一年；進行中沒有盲測詞。"""
+    monkeypatch.setattr(daily, "ENGINE_VERSION", 1)
     pid = ready_for_life("plan_xiaochen")
     flow.go_to(pid, LIFE_STEP)
     app = _app(pid)
@@ -296,17 +299,8 @@ def test_trade_button_reserve_and_fill(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def _finish_year_fast(pid: str) -> None:
     """用服務選第一個選項、快轉，過完一年（不經過畫面）。"""
-    from shared.life.days import ChoiceInput
-
     daily.start_daily(pid, "0050")
-    while not life.finished(pid):
-        view = daily.today(pid)
-        if view.state.pending is not None:
-            daily.choose(pid, view.state.day, view.version, ChoiceInput(option_id=view.state.pending.options[0]["id"]))
-        elif view.state.day >= view.days:
-            daily.finish(pid)
-        else:
-            daily.fast_forward(pid, view.state.day, f"ff-{view.state.day}")
+    finish_year(pid)
 
 
 def test_what_if_panel_shows_two_curves_table_and_coach(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -549,8 +543,12 @@ def test_trade_button_scrolls_even_when_day_advances() -> None:
         _choose_first(app)
     from shared.life.days import ChoiceInput
 
+    from shared.life.models import MeetingInput
+
     while (view := daily.today(pid)).state.day < view.days or view.state.pending is not None:
-        if view.state.pending is not None:
+        if view.state.meeting is not None:
+            daily.meet(pid, view.state.day, view.version, MeetingInput(decision="keep", reason="照原本的計畫進行"))
+        elif view.state.pending is not None:
             daily.choose(pid, view.state.day, view.version, ChoiceInput(option_id=view.state.pending.options[0]["id"]))
         else:
             daily.fast_forward(pid, view.state.day, f"e-{view.state.day}")

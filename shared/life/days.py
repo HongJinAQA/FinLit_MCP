@@ -2,6 +2,9 @@
 
 全部是純函式：相同輸入一定得到相同輸出；不呼叫 LLM、不連網、不讀寫資料庫。
 金額一律為整數元。計息、交易成本與循環沿用 shared/life/engine.py；月底由每日累計產生 MonthLog（D-70）。
+
+規則版本（docs/spec/architecture_client.md 第 4.1 節）：DayContext.version 為 1 時行為和改版前完全相同（舊存檔）；
+2 為重要事件、自動事件、每月聚會與季度會議（安排見 season.py，會議見 meetings.py）。
 """
 
 import hashlib
@@ -9,7 +12,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from shared.life import cards, engine
+from shared.life import cards, engine, season
 from shared.life.behaviors import BEHAVIOR_LABELS
 from shared.life.cards import Card, Deck
 from shared.life.daily_env import (
@@ -34,12 +37,16 @@ from shared.life.models import (
     LifeDebt,
     LifePlan,
     LifeState,
+    MeetingInput,
+    MeetingRecord,
     MonthLog,
+    MonthMark,
     OrderInput,
     RepaymentResult,
     TradeResult,
 )
 from shared.plan import calc
+from shared.plan.client import ClientInfo, reserve_amount
 from shared.plan.models import Allocation, PlanProfile
 from shared.sim import costs
 
@@ -74,6 +81,10 @@ class DayContext(BaseModel):
     deck: Deck
     salary: int                   # 主要收入（加班費的基準）
     event_rate: float = Field(default=0.25, ge=0, le=1)
+    version: int = 1                     # 規則版本；1 為舊存檔
+    client: ClientInfo | None = None     # 客戶資料；self 模式為 None
+    profile: PlanProfile | None = None   # 開始時的檔案快照（季度會議算目標與要求用）
+    season_cache: tuple[tuple, season.YearPlan] | None = Field(default=None, exclude=True, repr=False)
 
     @property
     def market(self):  # noqa: ANN201 — LifeMarket
@@ -117,6 +128,8 @@ class EventRecord(BaseModel):
     free_text: str | None = None
     free_kind: FreeKind | None = None
     cash: int = 0
+    tags: list[str] = []          # 選到的選項的標籤（規則版本 2）
+    offered_tags: list[str] = []  # 這一題全部選項出現過的標籤（規則版本 2）
 
 
 class ActionRecord(BaseModel):
@@ -159,9 +172,10 @@ class DayAction(BaseModel):
 class DayInput(BaseModel):
     """使用者在某一天的一個輸入（依發生順序）；平行人生重跑時照順序重新套用（第 17.2 節）。"""
 
-    kind: Literal["choice", "action"]
+    kind: Literal["choice", "action", "meeting"]
     choice: ChoiceInput | None = None
     action: DayAction | None = None
+    meeting: MeetingInput | None = None
 
 
 class DayLog(BaseModel):
@@ -211,6 +225,9 @@ class MonthAcc(BaseModel):
     fraud: Literal["avoided", "victim"] | None = None
     high_repaid: bool = False
     card: dict | None = None
+    reserve_paid: int = 0                  # 每月聚會實際花掉的金額（規則版本 2）
+    plan_used: Allocation | None = None    # 發薪日當時同意的計畫（規則版本 2；判斷偏離用）
+    auto: dict[str, int] = {}              # 自動事件次數（規則版本 2）
 
 
 class Stats(BaseModel):
@@ -224,6 +241,7 @@ class Stats(BaseModel):
     choices: int = 0
     free_choices: int = 0
     events: dict[str, int] = {}
+    auto_events: dict[str, int] = {}       # 自動事件（不是選擇，規則版本 2）
 
 
 class Followup(BaseModel):
@@ -255,6 +273,13 @@ class DayState(BaseModel):
     recurring: dict[str, int] = {}    # 事件 id → 該事件加上的每月持續性支出（取消時用，D-96）
     dca_set: bool = False             # 模擬中改過定期定額標的（決策 D-142）；False 時沿用計畫的 dca_code
     dca_code: str | None = None       # dca_set 為 True 時的定期定額標的（None 代表不設定）
+    # 以下為規則版本 2（docs/spec/architecture_client.md 第 4 節）
+    meeting: int | None = None        # 今天待完成的季度會議（1、2、3）
+    meetings: list[MeetingRecord] = []
+    plan_allocation: Allocation | None = None   # 目前同意的計畫；None 代表開始時的計畫 v1
+    marks: list[MonthMark] = []       # 已月結月份的重點
+    dropped: list[str] = []           # 被後續事件取代、不再出現的補充題
+    extra_choices: int = 0            # 沒有補充題可以取代時，多出來的後續題數
 
 
 def dca_code(state: DayState, ctx: "DayContext") -> str | None:
@@ -305,6 +330,19 @@ def monthly_outflow(state: DayState, ctx: DayContext) -> int:
     life = state.life
     return ctx.engine.living + life.living_delta + state.allocation.insurance + sum(
         d.min_payment for d in life.debts if d.balance > 0)
+
+
+def current_surplus(state: DayState, ctx: DayContext) -> int:
+    """目前每月結餘：收入 − 生活支出 − 新增的持續性支出 − 仍有餘額負債的最低還款（含新的分期）；可能為負。
+
+    信用卡循環是現金週轉不足的暫時狀態，不算持續性支出，所以不扣它的最低還款。"""
+    return ctx.engine.income - ctx.engine.living - state.life.living_delta - sum(
+        d.min_payment for d in state.life.debts if d.balance > 0 and d.kind != "revolving")
+
+
+def agreed_plan(state: DayState, ctx: DayContext) -> Allocation:
+    """目前同意的計畫：季度會議調整過就用調整後的，否則為開始時的計畫 v1。"""
+    return state.plan_allocation or ctx.plan.allocation
 
 
 def target_months(ctx: DayContext) -> float:
@@ -488,6 +526,7 @@ def _payday(state: DayState, log: DayLog, ctx: DayContext) -> None:
     _earn(state, log, ctx.engine.income, f"發薪日：薪水 {_money(ctx.engine.income)}入帳")
     alloc = state.allocation
     state.acc.allocation_used = alloc
+    state.acc.plan_used = agreed_plan(state, ctx)
     if alloc.insurance:
         state.life.cash -= alloc.insurance
         state.acc.premium += alloc.insurance
@@ -713,32 +752,171 @@ def option_payment(state: DayState, ctx: DayContext, pending: PendingChoice, opt
             + sum(option_scaled(ctx.env, option, base, ctx.person) for base in later))
 
 
+def _card_today(state: DayState, log: DayLog, ctx: DayContext, card: Card, amount: int) -> None:
+    """月度卡片出現的日子：事件卡直接生效，決策卡等使用者選擇（當天已有其他選擇事件時不出現）。"""
+    if card.kind == "event":
+        _apply_card_event(state, log, ctx, card, amount)
+    elif state.pending is None:
+        view = cards.view(card, amount, ctx.market, log.month)
+        options = view.options + [{"id": FREE_OPTION, "label": FREE_LABEL}]
+        state.pending = PendingChoice(source="card", id=card.id, title=view.title, text=view.text,
+                                      options=options, amount=amount, category=view.category_label)
+
+
+def _lottery(state: DayState, log: DayLog, ctx: DayContext, fixed: FixedEvent) -> None:
+    """固定日期的抽獎：依種子決定中不中。"""
+    log.lines.append(DayLine(text=f"【{fixed.title}】{fixed.text}", kind="event"))
+    if _rand(ctx, log.day, fixed.id) < fixed.chance:
+        _earn(state, log, fixed.prize, fixed.win_text.replace("{amount}", f"{fixed.prize:,}"))
+    else:
+        log.lines.append(DayLine(text=fixed.lose_text, kind="event"))
+
+
+def _festival_bonus(state: DayState, log: DayLog, ctx: DayContext) -> None:
+    """三節獎金：節日前最後一個工作日入帳。"""
+    for festival in ctx.env.festival_bonus:
+        if ctx.person.festival_bonus and bonus_day(ctx, festival) == log.day:
+            name = ctx.env.holidays.get(festival, "節日")
+            _earn(state, log, ctx.person.festival_bonus, f"{name}快到了，公司發三節獎金 {_money(ctx.person.festival_bonus)}")
+
+
+# ---------------------------------------------------------------- 規則版本 2 的一天（architecture_client.md 第 4 節）
+
+
+def _ask(state: DayState, ctx: DayContext, event: RandomEvent | FixedEvent, source: str) -> None:
+    """把重要事件變成今天的選擇。"""
+    state.pending = _pending_from_options(source, event.id, event.title, event.text, event.options, ctx)
+
+
+def _auto(state: DayState, log: DayLog, ctx: DayContext, event: RandomEvent | FixedEvent) -> None:
+    """自動事件（第 4.3 節）：引擎挑選項、記流水帳、不暫停；不算選擇。"""
+    goal = max(state.life.goal, 0) if state.pay_from == "goal" else 0
+    option = season.auto_option(ctx, event, state.life.cash + goal)
+    text = f"{event.title}：{client_name(ctx)}{option.label}"
+    cost = option_cost(ctx.env, option, ctx.person, ctx.engine.income)
+    if cost:
+        _spend(state, log, cost, text, "event", "event")
+    else:
+        log.lines.append(DayLine(text=text, kind="event"))
+    if option.invoice:
+        state.invoices += 1
+        state.stats.invoices += 1
+    _option_extras(state, log, ctx, PendingChoice(source="random", id=event.id, title=event.title, text="", options=[]),
+                   option)
+    state.acc.auto[event.id] = state.acc.auto.get(event.id, 0) + 1
+    state.stats.auto_events[event.id] = state.stats.auto_events.get(event.id, 0) + 1
+
+
+def client_name(ctx: DayContext) -> str:
+    """流水帳中對客戶的稱呼；self 模式為「你」。"""
+    return ctx.profile.display_name if ctx.client is not None and ctx.profile is not None else "你"
+
+
+def _followup_v2(state: DayState, log: DayLog, ctx: DayContext, plan: season.YearPlan) -> None:
+    """到期的後續事件（第 4.2 節第 5 點）：取代最近一個還沒出現的補充題；沒有可取代的、又已達上限時自動處理。"""
+    due = sorted((f for f in state.followups if f.day <= log.day), key=lambda f: f.day)
+    if not due:
+        return
+    state.followups.remove(due[0])
+    event = next(e for e in ctx.env.random_events if e.id == due[0].event)
+    left = [eid for d, eid in sorted(plan.fillers.items()) if d > log.day and eid not in state.dropped]
+    if left:
+        state.dropped.append(left[0])
+    elif plan.target + state.extra_choices < season.MAX_CHOICES:
+        state.extra_choices += 1
+    else:
+        _auto(state, log, ctx, event)
+        return
+    _ask(state, ctx, event, "random")
+
+
+def _gathering(state: DayState, log: DayLog, ctx: DayContext) -> None:
+    """每月第 3 個週六的聚會（第 4.3 節）：目前的分配有保留足額、而且現金夠時花掉客戶要求保留的金額。"""
+    amount = reserve_amount(ctx.client)
+    if amount <= 0 or log.weekday != 5 or not 15 <= log.mday <= 21:
+        return
+    used = state.acc.allocation_used or state.allocation
+    if current_surplus(state, ctx) - used.total() >= amount and state.life.cash >= amount:
+        _spend(state, log, amount, f"每月聚會：{client_name(ctx)}用保留的錢和朋友聚會", "event", "event")
+        state.acc.reserve_paid += amount
+    else:
+        log.lines.append(DayLine(text="這個月沒有留下聚會的錢", kind="event"))
+
+
+def _random_auto(state: DayState, log: DayLog, ctx: DayContext) -> None:
+    """依機率與權重抽出當天的自動事件（不和上一個相同）。"""
+    if _rand(ctx, log.day, "auto") >= ctx.env.auto_event_rate:
+        return
+    pool = [e for e in ctx.env.random_events if e.auto and e.id != state.last_event
+            and season.person_fits(e.when, ctx.person) and _eligible(e, state, ctx, log.day)]
+    if not pool:
+        return
+    pick = _rand(ctx, log.day, "auto_pick") * sum(e.weight for e in pool)
+    event = pool[-1]
+    for candidate in pool:
+        pick -= candidate.weight
+        if pick < 0:
+            event = candidate
+            break
+    _auto(state, log, ctx, event)
+    state.last_event = event.id
+
+
+def _restock(state: DayState, log: DayLog, ctx: DayContext) -> None:
+    """日用品到期時自動以預設方式補貨。"""
+    if log.day < state.goods_next_day:
+        return
+    option = ctx.env.goods.get(ctx.env.goods.default)
+    _spend(state, log, scaled(option.price, ctx.env.city(ctx.person.city).factor), f"日用品補貨：{option.label}", "bill",
+           "living")
+    state.goods_next_day = log.day + option.days
+    if option.invoice:
+        state.invoices += 1
+        state.stats.invoices += 1
+
+
+def _events_v2(state: DayState, log: DayLog, ctx: DayContext) -> None:
+    """規則版本 2 的一天：會議 → 節日 → 獎金與發票 → 日用品與聚會 → 卡片 → 大跌、大漲或補充題 → 後續事件 → 自動事件。"""
+    day = log.day
+    plan = season.year_plan(ctx)
+    if day in plan.meetings:
+        state.meeting = plan.meetings.index(day) + 1
+    fixed = _fixed_event(ctx, day)
+    if fixed is not None and fixed.kind == "lottery":
+        _lottery(state, log, ctx, fixed)
+    elif fixed is not None and fixed.id in plan.festivals:
+        _ask(state, ctx, fixed, "fixed")
+    elif fixed is not None:
+        _auto(state, log, ctx, fixed)
+    _festival_bonus(state, log, ctx)
+    _invoice_draw(state, log, ctx)
+    _restock(state, log, ctx)
+    _gathering(state, log, ctx)
+    if day in plan.cards:
+        card, amount, _ = month_card(ctx, log.month)
+        _card_today(state, log, ctx, card, amount)
+    question = plan.question(day)
+    if question is not None and question not in state.dropped:
+        _ask(state, ctx, next(e for e in ctx.env.random_events if e.id == question), "random")
+    if state.pending is None and state.meeting is None and day not in plan.cards:
+        _followup_v2(state, log, ctx, plan)
+    if state.pending is None and state.meeting is None and fixed is None and day not in plan.cards:
+        _random_auto(state, log, ctx)
+
+
 def _events(state: DayState, log: DayLog, ctx: DayContext) -> None:
     """固定事件 → 三節獎金 → 發票 → 月度卡片 → 日用品 → 隨機事件；最多一個選擇事件。"""
     day = log.day
     fixed = _fixed_event(ctx, day)
     if fixed is not None and fixed.kind == "lottery":
-        log.lines.append(DayLine(text=f"【{fixed.title}】{fixed.text}", kind="event"))
-        if _rand(ctx, day, fixed.id) < fixed.chance:
-            _earn(state, log, fixed.prize, fixed.win_text.replace("{amount}", f"{fixed.prize:,}"))
-        else:
-            log.lines.append(DayLine(text=fixed.lose_text, kind="event"))
+        _lottery(state, log, ctx, fixed)
     elif fixed is not None:
         state.pending = _pending_from_options("fixed", fixed.id, fixed.title, fixed.text, fixed.options, ctx)
-    for festival in ctx.env.festival_bonus:
-        if ctx.person.festival_bonus and bonus_day(ctx, festival) == day:
-            name = ctx.env.holidays.get(festival, "節日")
-            _earn(state, log, ctx.person.festival_bonus, f"{name}快到了，公司發三節獎金 {_money(ctx.person.festival_bonus)}")
+    _festival_bonus(state, log, ctx)
     _invoice_draw(state, log, ctx)
     card, amount, cday = month_card(ctx, log.month)
     if cday == day:
-        if card.kind == "event":
-            _apply_card_event(state, log, ctx, card, amount)
-        elif state.pending is None:
-            view = cards.view(card, amount, ctx.market, log.month)
-            options = view.options + [{"id": FREE_OPTION, "label": FREE_LABEL}]
-            state.pending = PendingChoice(source="card", id=card.id, title=view.title, text=view.text,
-                                          options=options, amount=amount, category=view.category_label)
+        _card_today(state, log, ctx, card, amount)
     if state.pending is None:
         _due_followup(state, ctx, day)
     if state.pending is None and day >= state.goods_next_day:
@@ -754,6 +932,10 @@ def _events(state: DayState, log: DayLog, ctx: DayContext) -> None:
             state.pending = _pending_from_options("random", event.id, event.title, event_text(event, ctx, day),
                                                   event.options, ctx)
             state.last_event = event.id
+
+
+def _mark_costs(state: DayState, ctx: DayContext) -> None:
+    """待選擇事件的每個選項標上要付的金額（畫面決定要不要問付款帳戶；兩個規則版本都用）。"""
     if state.pending is not None:
         for shown in state.pending.options:
             shown["cost"] = option_payment(state, ctx, state.pending, shown["id"])
@@ -786,9 +968,14 @@ def _settle_negative(state: DayState, log: DayLog, ctx: DayContext) -> None:
 NOTABLE_KINDS = {"income", "event", "invest", "debt", "market", "action"}
 
 
-def is_notable(log: DayLog, state: DayState) -> bool:
+def is_notable(log: DayLog, state: DayState, ctx: DayContext | None = None) -> bool:
     """有事的日子（D-94）：有選擇事件、國定假日，或有收入、事件、投資、負債、行情、調整的明細；
-    只有三餐、帳單與日常花費的日子是平淡的日子，自動前進時一次帶過。"""
+    只有三餐、帳單與日常花費的日子是平淡的日子，自動前進時一次帶過。
+
+    規則版本 2（architecture_client.md 第 4.6 節）：只停在有選擇題、會議、發薪日、國定假日與大漲大跌的日子。"""
+    if ctx is not None and ctx.version >= 2:
+        return (state.pending is not None or state.meeting is not None or log.holiday is not None
+                or log.mday == ctx.person.payday or bool(log.market_moves))
     return state.pending is not None or log.holiday is not None or any(
         line.kind in NOTABLE_KINDS for line in log.lines)
 
@@ -808,9 +995,11 @@ def headline(log: DayLog, ctx: DayContext) -> str:
 
 
 def open_day(state: DayState, ctx: DayContext) -> DayResult:
-    """前進一天（第 8.2 節）；有待選擇的事件或已經過完全部天數時丟出 DayError。"""
+    """前進一天（第 8.2 節）；有待選擇的事件、待完成的季度會議或已經過完全部天數時丟出 DayError。"""
     if state.pending is not None:
         raise DayError("請先完成今天的選擇")
+    if state.meeting is not None:
+        raise DayError("請先完成季度會議")
     day = state.day + 1
     if day > ctx.days:
         raise DayError(f"模擬只有 {ctx.days} 天")
@@ -838,7 +1027,8 @@ def open_day(state: DayState, ctx: DayContext) -> DayResult:
     _meals(state, log, ctx)
     other = daily_other(ctx.budget)
     _spend(state, log, other, "交通與其他日常花費", "bill", "living")
-    _events(state, log, ctx)
+    (_events_v2 if ctx.version >= 2 else _events)(state, log, ctx)
+    _mark_costs(state, ctx)
     _market_moves(log, ctx)
     _settle_negative(state, log, ctx)
     log.headline = headline(log, ctx)
@@ -941,6 +1131,19 @@ def _option_extras(state: DayState, log: DayLog, ctx: DayContext, pending: Pendi
             log.lines.append(DayLine(text=option.miss_text, kind="event"))
 
 
+def _tags(ctx: DayContext, pending: PendingChoice, option_id: str) -> dict:
+    """選項的標籤與這一題全部的標籤（規則版本 2 的評分用；版本 1 的事件沒有標籤）。"""
+    if pending.source == "goods":
+        return {}
+    if pending.source == "card":
+        options: list = ctx.deck.get(pending.id).options
+    else:
+        events = ctx.env.fixed_events if pending.source == "fixed" else ctx.env.random_events
+        options = next(e for e in events if e.id == pending.id).options
+    return {"tags": next((list(o.tags) for o in options if o.id == option_id), []),
+            "offered_tags": sorted({t for o in options for t in o.tags})}
+
+
 def resolve_choice(state: DayState, log: DayLog, choice: ChoiceInput, ctx: DayContext) -> tuple[DayState, DayLog]:
     """回答今天的選擇事件；效果立即生效，之後可以繼續前進。"""
     pending = state.pending
@@ -993,6 +1196,8 @@ def resolve_choice(state: DayState, log: DayLog, choice: ChoiceInput, ctx: DayCo
             if cancel > 0:
                 state.life.living_delta -= cancel
                 log.lines.append(DayLine(text=f"取消之後每月 {_money(cancel)}的扣款", kind="action"))
+        if option.insure:
+            state.life.insured = True
         if option.follow:
             state.followups.append(Followup(day=log.day + option.follow_days, event=option.follow, origin=pending.id))
         if option.invoice:
@@ -1001,7 +1206,8 @@ def resolve_choice(state: DayState, log: DayLog, choice: ChoiceInput, ctx: DayCo
         _option_extras(state, log, ctx, pending, option)
     log.event = EventRecord(source=pending.source, id=pending.id, title=pending.title, option_id=choice.option_id,
                             option_label=label, free_text=choice.free_text.strip() if free else None,
-                            free_kind=choice.free_kind if free else None, cash=state.life.cash - before)
+                            free_kind=choice.free_kind if free else None, cash=state.life.cash - before,
+                            **_tags(ctx, pending, choice.option_id))
     state.stats.choices += 1
     state.stats.free_choices += 1 if free else 0
     state.stats.events[pending.id] = state.stats.events.get(pending.id, 0) + 1
@@ -1193,7 +1399,9 @@ def close_month(state: DayState, ctx: DayContext) -> tuple[DayState, MonthLog, d
     month = ctx.market.month_day(state.day)[0]
     acc = state.acc
     used = acc.allocation_used or state.allocation
-    deviated = engine.deviated(ctx.plan.allocation, used, ctx.engine.rules) or acc.over_plan
+    # 季度會議調整後以新計畫判斷；已經發過薪水的月份用發薪日當時同意的計畫（版本 1 永遠是計畫 v1）
+    plan = acc.plan_used or agreed_plan(state, ctx)
+    deviated = engine.deviated(plan, used, ctx.engine.rules) or acc.over_plan
     _month_end_behaviors(state, ctx, month, state.day, deviated)
     life = state.life.model_copy(update={"month": month})
     market_value = sum(calc.money(h.shares * ctx.market.close(h.code, state.day)) for h in life.holdings)
@@ -1206,12 +1414,15 @@ def close_month(state: DayState, ctx: DayContext) -> tuple[DayState, MonthLog, d
         card_cash=acc.card_cash, card_spending=acc.card_spending, premium=acc.premium, interest=acc.interest,
         debt_paid=acc.debt_paid, goal_in=acc.goal_in, dividends=acc.dividends, trades=acc.trades,
         repayments=acc.repayments, revolving_added=acc.revolving_added, allocation_used=used, deviated=deviated,
-        behaviors=acc.behaviors, cash_end=life.cash, emergency_months=engine.emergency_months(life.cash, outflow),
+        behaviors=acc.behaviors, cash_end=life.cash, goal_end=life.goal, reserve_paid=acc.reserve_paid,
+        emergency_months=engine.emergency_months(life.cash, outflow),
         market_value=market_value, debt_total=life.debt_total,
         net_worth=life.cash + life.goal + life.other_assets + market_value - life.debt_total,
         high_interest_left=life.high_interest_left, savings_rate=savings,
     )
     card = acc.card
+    if ctx.version >= 2:
+        state.marks.append(MonthMark(auto=acc.auto, **log.model_dump(include=set(MonthMark.model_fields) - {"auto"})))
     state.life = life
     state.acc = MonthAcc()
     return state, log, card

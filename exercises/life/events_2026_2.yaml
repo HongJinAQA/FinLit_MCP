@@ -1,0 +1,440 @@
+# 規則版本 2 的事件（docs/spec/architecture_client.md 第 4.2–4.4 節）：取代 daily_env.yaml 的 fixed_events 與
+# random_events，其餘生活環境（物價、三餐、日用品、節日、發票）沿用 daily_env.yaml。
+# - {name} 會換成客戶的稱呼（self 模式為「你」）；文字對四位客戶與 self 模式都適用。
+# - auto: true 為自動事件：引擎依客戶在意的事挑選項，只記流水帳，不暫停；標籤（tags）見 shared/plan/client.py。
+# - 沒有 auto 的是重要事件，由規劃師選擇；每個選項都要有人會合理地選，不以「花最少」為唯一合理答案。
+# - topic 相同的題目同一年不重複；chain: true 的後續事件只由 follow 排程出現。
+# - 選項的效果（income、save、buy、chance、monthly、follow、insure）定義見 shared/life/daily_env.py 的 EventOption。
+version: "life-events-2026.2"
+auto_event_rate: 0.10     # 每天出現自動事件的機率
+
+fixed_events:
+  - id: year_end_party
+    date: "2022-01-19"
+    title: 尾牙抽獎
+    text: "{name}參加尾牙，吃了一頓好料，還參加了抽獎。"
+    kind: lottery
+    auto: true
+    chance: 0.3
+    prize: 2000
+    win_text: 運氣不錯，抽中 {amount} 元禮券，當現金用！
+    lose_text: 這次沒抽中，只拿到參加獎。
+  - id: red_envelope
+    default: normal
+    date: "2022-01-31"
+    topic: family
+    title: 春節紅包
+    text: "除夕回家吃年夜飯，{name}想包紅包給爸媽。要包多少？"
+    kind: choice
+    options:
+      - {id: big, label: 包大一點（約月收入的六分之一）, income_factor: 0.17, tags: [family]}
+      - {id: normal, label: 包一般的金額（約月收入的十二分之一）, income_factor: 0.08, tags: [family]}
+      - {id: none, label: 今年先不包，陪爸媽吃飯聊天, tags: [stability]}
+  - id: mothers_day
+    default: card
+    date: "2022-05-08"
+    topic: family
+    title: 母親節
+    text: "今天是母親節，{name}想表達一點心意。"
+    kind: choice
+    options:
+      - {id: dinner, label: 請家人上餐廳吃飯, income_factor: 0.06, tags: [family]}
+      - {id: gift, label: 買一份禮物, cost: 800, invoice: true, tags: [family]}
+      - {id: card, label: 手寫卡片、陪媽媽吃飯, tags: [family, stability]}
+  - id: moon_bbq
+    default: skip
+    date: "2022-09-10"
+    topic: friends
+    title: 中秋烤肉
+    text: "中秋節，朋友約{name}一起烤肉。"
+    kind: choice
+    options:
+      - {id: host, label: 自己買食材辦一場, cost: 600, invoice: true, tags: [friends]}
+      - {id: join, label: 去朋友家，分攤費用, cost: 300, tags: [friends]}
+      - {id: skip, label: 在家休息, tags: [stability]}
+  - id: double_eleven
+    default: none
+    date: "2022-11-11"
+    topic: shopping
+    title: 購物節
+    text: "購物節到了，{name}的購物車裡已經放滿了東西。"
+    kind: choice
+    options:
+      - {id: all, label: 趁特價全部結帳, cost: 3000, invoice: true, tags: [fun]}
+      - {id: needed, label: 只買真的需要的, cost: 800, invoice: true, tags: [fun, stability]}
+      - {id: none, label: 清空購物車，這次不買, tags: [stability]}
+  - id: countdown
+    default: home
+    date: "2022-12-31"
+    topic: friends
+    title: 跨年
+    text: "一年的最後一天，朋友約{name}去跨年。"
+    kind: choice
+    options:
+      - {id: party, label: 去跨年晚會、吃宵夜, cost: 1500, invoice: true, tags: [friends, fun]}
+      - {id: home, label: 在家看轉播, cost: 100, tags: [stability]}
+
+random_events:
+  # ---------------- 重要事件（由規劃師選擇，第 4.4 節）
+  - id: family_need
+    topic: family_money
+    default: half
+    title: 家裡要用錢
+    text: "{name}的爸媽打電話來，說家裡的熱水器和水管都壞了，修理要一大筆錢，想請{name}幫忙。"
+    weight: 1
+    options:
+      - {id: all, label: 全額支援, cost: 10000, fixed_price: true, tags: [family]}
+      - {id: half, label: 先支援一半, cost: 5000, fixed_price: true, tags: [family]}
+      - {id: subsidy, label: 幫忙找補助與分期，再出一點心意, cost: 1000, fixed_price: true, tags: [stability]}
+  - id: friend_borrow
+    topic: friends
+    default: budget
+    title: 朋友借錢
+    text: "一個很好的朋友說最近手頭很緊，想跟{name}借錢周轉。"
+    weight: 1
+    options:
+      - {id: lend, label: 借給他，約好兩個月後還, cost: 5000, fixed_price: true, follow: friend_repay, follow_days: 60, tags: [friends]}
+      - {id: gift, label: 不用還，直接送他應急, cost: 1000, fixed_price: true, tags: [friends]}
+      - {id: budget, label: 陪他整理開銷，請他吃一頓飯, cost: 300, fixed_price: true, tags: [friends]}
+      - {id: decline, label: 說明自己也緊，這次不借, tags: [stability]}
+  - id: dentist
+    topic: health
+    default: clean
+    title: 牙齒痛
+    text: "{name}吃東西時牙齒一陣刺痛，診所說可能要做根管治療。"
+    weight: 1
+    options:
+      - {id: treat, label: 馬上治療, cost: 2500, fixed_price: true, tags: [health]}
+      - {id: clean, label: 先洗牙檢查，再看要不要治療, cost: 450, fixed_price: true, chance: 0.3, chance_cost: 3000, chance_text: "檢查後發現蛀得比較深，還是要治療，花了 {amount} 元。", miss_text: 檢查後只是牙齦發炎，洗完牙就好多了。}
+      - {id: wait, label: 先觀察，排連假再去看, chance: 0.5, chance_cost: 4500, chance_text: "拖到連假時更嚴重了，治療花了 {amount} 元。", miss_text: 過了幾天就不痛了，連假時檢查也沒有大問題。, tags: [stability]}
+  - id: appliance
+    topic: home
+    default: repair
+    title: 洗衣機壞了
+    text: "{name}家的洗衣機突然不會脫水，用了很多年，師傅說修好也不知道能撐多久。"
+    weight: 1
+    options:
+      - {id: new, label: 買一台新的，保固三年, cost: 12000, fixed_price: true, invoice: true, tags: [stability]}
+      - {id: used, label: 買二手的, cost: 4000, fixed_price: true}
+      - {id: repair, label: 請師傅修理, cost: 1500, fixed_price: true, chance: 0.4, chance_cost: 2500, chance_text: "修好沒多久又壞了，換零件多花了 {amount} 元。", miss_text: 修好之後運轉正常。}
+      - {id: laundromat, label: 先不買，用自助洗衣店, monthly: 500, fixed_price: true}
+  - id: cert_course
+    topic: study
+    default: self_study
+    title: 進修證照
+    text: "{name}想考一張專業證照，考過有獎金，對之後找工作也有幫助。"
+    weight: 1
+    options:
+      - {id: class, label: 報名補習班（含報名費）, cost: 4500, fixed_price: true, invoice: true, follow: cert_exam, follow_days: 90, tags: [growth]}
+      - {id: self_study, label: 買書自學（含報名費）, cost: 1300, fixed_price: true, invoice: true, follow: cert_exam, follow_days: 90, tags: [growth]}
+      - {id: later, label: 今年先不考，把現在的事顧好, tags: [stability]}
+  - id: insurance_pitch
+    topic: insurance
+    default: review
+    title: 醫療險怎麼辦
+    text: "認識的業務員問{name}要不要加保醫療險，也推薦一張「每月存一點、十年後領回」的儲蓄險。"
+    weight: 1
+    options:
+      - {id: term, label: 買定期醫療險, monthly: 500, fixed_price: true, insure: true, tags: [health]}
+      - {id: review, label: 先整理現有的保障，下一季再決定, tags: [stability]}
+      - {id: saving, label: 買儲蓄險，當作強迫儲蓄, monthly: 3000, fixed_price: true}
+  - id: trip_plan
+    topic: travel
+    default: day_trip
+    title: 連假旅遊
+    text: "下個月有連假，朋友和家人都在問{name}要不要一起出去玩。"
+    weight: 1
+    options:
+      - {id: abroad, label: 出國玩五天, cost: 16000, fixed_price: true, tags: [fun]}
+      - {id: domestic, label: 國內兩天一夜, cost: 4500, fixed_price: true, invoice: true, tags: [fun, family]}
+      - {id: day_trip, label: 當天來回的小旅行, cost: 900, fixed_price: true, tags: [fun]}
+      - {id: save, label: 這次不出門，把旅費轉進目標儲蓄, save: 3000, tags: [stability]}
+  - id: side_hustle
+    topic: side_job
+    default: small
+    title: 接案機會
+    text: "以前的同學問{name}有沒有空接案，利用晚上和週末做。"
+    weight: 1
+    options:
+      - {id: big, label: 接大案，連續忙一個月, income: 8000, chance: 0.3, chance_cost: 2500, chance_text: "對方要求大幅修改，外包和趕工多花了 {amount} 元。", miss_text: 雖然很累，但順利交件。, tags: [growth]}
+      - {id: small, label: 接小案，兩個週末做完, income: 3000, tags: [stability]}
+      - {id: decline, label: 不接，把週末留給家人和朋友, tags: [family, friends]}
+  - id: rent_up
+    topic: housing
+    default: accept
+    title: 房東要漲房租
+    text: "房東傳訊息給{name}，說下個月起房租要漲。"
+    weight: 1
+    when: {renter: true}
+    options:
+      - {id: accept, label: 接受新的租金，繼續住, monthly: 1000, fixed_price: true, tags: [stability]}
+      - {id: negotiate, label: "協商少漲一點，換成自己付 1,500 元的修繕費", cost: 1500, monthly: 500, fixed_price: true}
+      - {id: move, label: 搬到租金差不多的地方（搬家費與押金差額）, cost: 9000, fixed_price: true}
+  - id: performance_talk
+    topic: career
+    default: balance
+    title: 績效面談
+    text: "主管約{name}做績效面談，問有沒有什麼想法。"
+    weight: 1
+    when: {weekday: true, student: false, employed: true}
+    options:
+      - {id: ask, label: 整理成果、上一堂簡報課，爭取加薪, cost: 500, fixed_price: true, chance: 0.5, chance_income: 5000, chance_text: "主管認同這一年的表現，加發一筆績效獎金 {amount} 元！", miss_text: 主管說今年預算有限，但會記住這次的表現。, tags: [growth]}
+      - {id: training, label: 先自費上課，爭取訓練補助, cost: 1000, fixed_price: true, chance: 0.6, chance_income: 3000, chance_text: "公司同意補助，發了 {amount} 元的訓練津貼。", miss_text: 公司說今年的訓練預算用完了，不過課程內容很實用。, tags: [growth]}
+      - {id: balance, label: 表達想維持工作與生活的平衡, tags: [health]}
+  - id: family_birthday
+    topic: family
+    default: cake
+    title: 家人生日
+    text: "{name}的家人下週生日，大家在討論怎麼慶祝。"
+    weight: 1
+    options:
+      - {id: dinner, label: 請全家吃飯, cost: 2500, fixed_price: true, invoice: true, tags: [family]}
+      - {id: cake, label: 買蛋糕在家慶祝, cost: 600, fixed_price: true, invoice: true, tags: [family]}
+      - {id: card, label: 寫一張卡片，視訊祝賀, tags: [stability]}
+  - id: old_friends
+    topic: friends
+    default: dinner
+    title: 老朋友難得聚會
+    text: "好幾年沒見的老朋友難得都有空，約{name}一起去玩兩天一夜，也可以只參加第一天的晚餐。"
+    weight: 1
+    options:
+      - {id: trip, label: 一起去兩天一夜, cost: 3500, fixed_price: true, tags: [friends, fun]}
+      - {id: dinner, label: 只參加晚餐, cost: 900, fixed_price: true, invoice: true, tags: [friends]}
+      - {id: skip, label: 這次不去，之後再約, tags: [stability]}
+  - id: health_check
+    topic: health
+    default: community
+    title: 健康檢查
+    text: "{name}最近常覺得累，朋友建議做一次健康檢查。"
+    weight: 1
+    options:
+      - {id: full, label: 自費做完整的檢查, cost: 4000, fixed_price: true, tags: [health]}
+      - {id: community, label: 參加社區的免費篩檢, tags: [health, stability]}
+      - {id: later, label: 最近太忙，先不做, chance: 0.2, chance_cost: 6000, chance_text: "拖了一陣子才發現問題，後續檢查和治療花了 {amount} 元。", miss_text: 休息了幾天，精神好多了。}
+  - id: laptop
+    topic: digital
+    default: upgrade
+    title: 電腦越來越慢
+    text: "{name}的電腦開機要等好幾分鐘，做事常常卡住。"
+    weight: 1
+    options:
+      - {id: new, label: 買新電腦, cost: 18000, fixed_price: true, invoice: true, tags: [growth]}
+      - {id: upgrade, label: 升級零件, cost: 2800, fixed_price: true, invoice: true, tags: [growth, stability]}
+      - {id: keep, label: 先將就用，把錢留著}
+  - id: market_dip
+    topic: market_dip
+    default: hold
+    title: 股市大跌
+    text: "新聞頭條寫著「股市重挫」，網路上一片哀號。{name}的計畫要不要跟著改？"
+    weight: 1
+    when: {market: down}
+    options:
+      - {id: hold, label: 照原本的計畫, tags: [stability]}
+      - {id: save, label: 先把一筆現金轉進目標儲蓄, save: 2000, tags: [stability]}
+      - {id: buy_more, label: 多買一些 ETF A, buy: ETF A, buy_amount: 3000}
+  - id: market_rally
+    topic: market_rally
+    default: hold
+    title: 股市大漲
+    text: "股市大漲，朋友在群組分享賺了多少，{name}也有點心動。"
+    weight: 1
+    when: {market: up}
+    options:
+      - {id: hold, label: 照原本的計畫, tags: [stability]}
+      - {id: etf, label: 多買一些 ETF A, buy: ETF A, buy_amount: 2000}
+      - {id: bond, label: 多買一些債券型的 ETF D, buy: ETF D, buy_amount: 2000, tags: [stability]}
+
+  # ---------------- 後續事件（chain: true，取代一個還沒出現的補充題，第 4.2 節第 5 點）
+  - id: friend_repay
+    topic: friends
+    default: remind
+    title: 借出去的錢
+    text: "{name}兩個月前借給朋友的 5,000 元，到現在還沒有消息。"
+    weight: 1
+    chain: true
+    options:
+      - {id: remind, label: 傳訊息提醒一次, chance: 0.75, chance_income: 5000, chance_text: "朋友說不好意思忘了，馬上轉帳還了 {amount} 元。", miss_text: 朋友已讀不回，這筆錢可能要不回來了。}
+      - {id: installment, label: 約定分期，先還一部分, chance: 0.8, chance_income: 2000, chance_text: "朋友先還了 {amount} 元，剩下的說之後再還。", miss_text: 朋友說這個月真的擠不出來。}
+      - {id: forgive, label: 當作幫忙，不再提, tags: [friends]}
+  - id: cert_exam
+    topic: study
+    default: normal
+    title: 證照考試
+    text: "{name}三個月前報名的證照考試，就在這個週末。"
+    weight: 1
+    chain: true
+    options:
+      - {id: leave, label: 請假兩天專心準備, cost: 1200, fixed_price: true, chance: 0.85, chance_income: 3000, chance_text: "考過了！拿到證照獎金 {amount} 元。", miss_text: 差幾分沒過，下次再挑戰。, tags: [growth]}
+      - {id: normal, label: 照常準備，盡力就好, chance: 0.55, chance_income: 3000, chance_text: "順利考過，拿到證照獎金 {amount} 元！", miss_text: 差一點沒過，下次再挑戰。, tags: [growth]}
+      - {id: postpone, label: 延後到下一次考試，不打亂生活, tags: [stability]}
+
+  # ---------------- 自動事件（第 4.3 節；選項文字接在稱呼後面，例如「小陳跟同事合買一份」）
+  - id: team_tea
+    auto: true
+    default: skip
+    title: 下午茶團購
+    text: 同事在揪團購下午茶。
+    weight: 3
+    when: {weekday: true}
+    options:
+      - {id: join, label: 跟了一份, cost: 120, invoice: true, tags: [fun]}
+      - {id: share, label: 跟同事合買一份, cost: 60, invoice: true, tags: [friends, stability]}
+      - {id: tea_bag, label: 自己泡茶包, cost: 15}
+      - {id: skip, label: 這次沒有跟}
+  - id: bubble_tea
+    auto: true
+    default: skip
+    title: 手搖飲
+    text: 手搖飲店第二杯半價。
+    weight: 3
+    options:
+      - {id: buy, label: 買了一杯大杯珍奶, cost: 65, invoice: true, tags: [fun]}
+      - {id: two, label: 買了兩杯，帶一杯給朋友, cost: 100, invoice: true, tags: [friends]}
+      - {id: tea, label: 改買無糖綠茶, cost: 30, invoice: true, tags: [health]}
+      - {id: skip, label: 喝白開水就好, tags: [stability]}
+  - id: friends_dinner
+    auto: true
+    default: decline
+    title: 朋友聚餐
+    text: 朋友約週末吃晚餐。
+    weight: 3
+    when: {weekday: false}
+    options:
+      - {id: bbq, label: 和朋友去吃燒肉, cost: 800, invoice: true, tags: [friends]}
+      - {id: cheap, label: 和朋友吃平價餐廳, cost: 300, invoice: true, tags: [friends]}
+      - {id: home, label: 約朋友在家裡，各帶一道菜, cost: 200, invoice: true, tags: [friends]}
+      - {id: decline, label: 婉拒了，下次再約, tags: [stability]}
+  - id: rainy_delivery
+    auto: true
+    default: cook
+    title: 下大雨
+    text: 外面下大雨，不想出門買晚餐。
+    weight: 2
+    options:
+      - {id: delivery, label: 叫了外送, cost: 80, tags: [fun]}
+      - {id: convenience, label: 去便利商店買微波便當, cost: 90, invoice: true}
+      - {id: cook, label: 用冰箱剩下的食材煮了一頓, cost: 50, tags: [health, family]}
+      - {id: noodle, label: 煮了一碗泡麵, cost: 30, tags: [stability]}
+  - id: cold_clinic
+    auto: true
+    default: rest
+    title: 小感冒
+    text: 喉嚨痛、有點發燒。
+    weight: 2
+    options:
+      - {id: clinic, label: 去診所看病, cost: 250, tags: [health]}
+      - {id: pharmacy, label: 去藥局買成藥, cost: 180, invoice: true}
+      - {id: rest, label: 在家多喝水、早點睡, tags: [stability]}
+  - id: season_clothes
+    auto: true
+    default: none
+    title: 換季
+    text: 換季了，衣櫃裡沒有適合的衣服。
+    weight: 3
+    when: {months: [4, 10]}
+    options:
+      - {id: all, label: 趁特價買了幾件, cost: 1200, invoice: true, tags: [fun]}
+      - {id: needed, label: 只買了需要的一兩件, cost: 500, invoice: true}
+      - {id: secondhand, label: 去二手衣店挑了一件, cost: 250}
+      - {id: none, label: 穿舊的就好, tags: [stability]}
+  - id: haircut
+    auto: true
+    default: quick
+    title: 剪頭髮
+    text: 頭髮長到遮住眼睛了。
+    weight: 2
+    options:
+      - {id: quick, label: 去快剪店, cost: 150, tags: [stability]}
+      - {id: salon, label: 去髮廊剪髮, cost: 500, tags: [fun]}
+      - {id: wait, label: 決定再撐一陣子}
+  - id: coffee
+    auto: true
+    default: home
+    title: 咖啡寄杯
+    text: 便利商店的咖啡寄杯在打折。
+    weight: 2
+    when: {weekday: true}
+    options:
+      - {id: bulk, label: 買了 12 杯寄著慢慢喝, cost: 450, invoice: true, tags: [fun]}
+      - {id: one, label: 買了一杯, cost: 55, invoice: true}
+      - {id: home, label: 在家自己泡, cost: 10, tags: [stability]}
+  - id: temple
+    auto: true
+    default: pray
+    title: 新年拜拜
+    text: 新年到了，家人約去廟裡拜拜。
+    weight: 3
+    when: {months: [1, 2]}
+    options:
+      - {id: full, label: 點了全家的光明燈, cost: 1200, tags: [family]}
+      - {id: one, label: 陪家人去，點了一盞光明燈, cost: 600, tags: [family]}
+      - {id: pray, label: 一起去拜拜，添了一點香油錢, cost: 100, tags: [family, stability]}
+      - {id: stay_home, label: 這次沒有去}
+  - id: typhoon
+    auto: true
+    default: little
+    title: 颱風要來了
+    text: 氣象局發布颱風警報。
+    weight: 3
+    when: {months: [7, 8, 9]}
+    options:
+      - {id: stock, label: 去超市多買了一些存糧, cost: 500, invoice: true, tags: [family]}
+      - {id: little, label: 買了泡麵和水, cost: 200, invoice: true, tags: [stability]}
+      - {id: share, label: 和朋友一起分攤採買, cost: 150, invoice: true, tags: [friends]}
+      - {id: normal, label: 用家裡現有的食物}
+  - id: summer_power
+    auto: true
+    default: smart
+    title: 夏天電費
+    text: 天氣越來越熱，電費也變多了。
+    weight: 2
+    when: {months: [6, 7, 8]}
+    options:
+      - {id: all_day, label: 冷氣開整天, cost: 1500}
+      - {id: smart, label: 冷氣設 26 度配電風扇, cost: 600, tags: [health, family]}
+      - {id: library, label: 白天去圖書館或咖啡廳, cost: 400, tags: [growth]}
+      - {id: fan, label: 多半只吹電風扇, cost: 150, tags: [stability]}
+  - id: secondhand_sale
+    auto: true
+    default: keep
+    title: 整理房間
+    text: 整理房間時翻出一堆用不到的東西。
+    weight: 2
+    when: {weekday: false}
+    options:
+      - {id: sell, label: 把東西放上二手平台拍賣, chance: 0.6, chance_income: 900, chance_text: "有人下標了，收入 {amount} 元。", miss_text: 掛了幾天都沒人問，先收起來。, tags: [growth]}
+      - {id: shop, label: 一次賣給二手店, income: 400, tags: [stability]}
+      - {id: give, label: 送給需要的朋友, tags: [friends]}
+      - {id: keep, label: 先放著}
+  - id: weekend_gig
+    auto: true
+    default: rest
+    title: 週末打工
+    text: 朋友的店週末缺人手。
+    weight: 1
+    when: {weekday: false}
+    options:
+      - {id: full, label: 去幫忙了一整天, income: 1600, tags: [growth]}
+      - {id: half, label: 去幫忙了半天, income: 800, tags: [stability]}
+      - {id: help_free, label: 去幫忙，沒有收錢, tags: [friends]}
+      - {id: rest, label: 週末在家休息, tags: [family, health, fun]}
+  - id: invoice_check
+    auto: true
+    default: app
+    title: 對發票
+    text: 抽屜裡放了一疊沒對的發票。
+    weight: 1
+    options:
+      - {id: app, label: 用 App 把發票都存起來, tags: [stability]}
+      - {id: donate, label: 把幾張發票捐了出去}
+      - {id: later, label: 決定下次再整理}
+  - id: charity
+    auto: true
+    default: pass
+    title: 公益募款
+    text: 街上有公益團體在募款。
+    weight: 1
+    options:
+      - {id: once, label: 捐了 500 元, cost: 500, fixed_price: true}
+      - {id: small, label: 捐了 100 元, cost: 100, fixed_price: true}
+      - {id: pass, label: 這次沒有捐, tags: [stability]}

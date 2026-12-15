@@ -34,7 +34,7 @@ from shared.config import PROJECT_ROOT, load_config  # noqa: E402
 from shared.life import daily_service as daily  # noqa: E402
 from shared.life import service as life  # noqa: E402
 from shared.life.days import FREE_OPTION, ChoiceInput, DayAction  # noqa: E402
-from shared.life.models import OrderInput  # noqa: E402
+from shared.life.models import MeetingInput, OrderInput  # noqa: E402
 from shared.plan import service as plan_service  # noqa: E402
 from shared.plan.flow import LIFE_STEP  # noqa: E402
 from shared.testset import load_testset  # noqa: E402
@@ -97,6 +97,9 @@ def play_year(pid: str) -> int:
         if view.state.pending is not None:
             first = view.state.pending.options[0]["id"]
             daily.choose(pid, view.state.day, view.version, ChoiceInput(option_id=first))
+            continue
+        if view.state.meeting is not None:          # 規則版本 2 的季度會議：一律維持
+            daily.meet(pid, view.state.day, view.version, MeetingInput(decision="keep", reason="照原本的計畫進行"))
             continue
         log = view.log
         if log is not None and log.trading and log.month <= 3 and log.month not in bought:
