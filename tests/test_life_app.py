@@ -420,6 +420,8 @@ def test_cards_trade_during_choice_summary_and_profit() -> None:
         assert view.state.day < view.days
         if view.state.pending is not None:
             daily.choose(pid, view.state.day, view.version, ChoiceInput(option_id=view.state.pending.options[-2]["id"]))
+        elif view.state.meeting is not None:
+            service_step(pid)
         elif view.log.trading and daily.max_shares(pid, code) > 0:
             break
         else:
@@ -452,6 +454,9 @@ def _pending_day(pid: str, strip_cost: bool = False) -> tuple[int, list[dict]]:
     while True:
         view = daily.today(pid)
         pending = view.state.pending
+        if pending is None and view.state.meeting is not None:
+            service_step(pid)                     # 還沒遇到合適的事件就先到了季度會議：維持原計畫
+            continue
         if pending is None:
             daily.next_day(pid, view.state.day, f"p-{view.state.day}")
             continue
