@@ -17,6 +17,7 @@ from shared.db import VersionConflict
 from shared.numbers import group_digits
 from shared.life import service as life
 from shared.plan import calc, flow, intake, learning, service
+from shared.plan.client import VALUE_LABELS, client_for
 from shared.plan.models import (
     ALLOCATION_LABELS,
     PRIORITY_LABELS,
@@ -82,18 +83,23 @@ def _reset_nav() -> None:
     request_scroll()
 
 
-def step_label(step: int) -> str:
-    """側欄與返回按鈕上的步驟名稱：畫面編號（隱藏第 5 步後重新編號）＋標題。"""
-    return f"{flow.display_no(step)}. {flow.STEP_TITLES[step]}"
+def step_label(step: int, client: bool) -> str:
+    """側欄選單上的步驟名稱：畫面編號（隱藏第 5 步後重新編號）＋標題；client 為是否替客戶規劃。"""
+    return f"{flow.display_no(step)}. {flow.step_title(step, client)}"
+
+
+def _is_client(pid: str) -> bool:
+    """這份規劃是否替客戶做的（否則是用自己的數字）。"""
+    return service.require_profile(pid).is_client
 
 
 def back_button(pid: str, step: int) -> None:
-    """每一頁上方的返回按鈕（試玩回饋，決策 D-145）：回到上一個步驟；第 1 步回到選擇角色的開始頁。"""
+    """每一頁上方的返回按鈕（試玩回饋，決策 D-145）：回到上一個步驟；第 1 步回到選擇客戶的開始頁。"""
     prev = [n for n in flow.VISIBLE_STEPS if n < step]
     if prev:
-        label = f"← 回到第 {flow.display_no(prev[-1])} 步「{flow.STEP_TITLES[prev[-1]]}」"
+        label = f"← 回到第 {flow.display_no(prev[-1])} 步「{flow.step_title(prev[-1], _is_client(pid))}」"
     else:
-        label = "← 回到選擇角色"
+        label = "← 回到選擇客戶"
     if st.button(label, key=f"plan_back_{step}"):
         if prev:
             _go_next(pid, prev[-1])
@@ -103,10 +109,11 @@ def back_button(pid: str, step: int) -> None:
             st.rerun()
 
 
-def back_to_step(state: flow.StepState, page: str) -> None:
+def back_to_step(pid: str, state: flow.StepState, page: str) -> None:
     """「學習角落」「資料與隱私」的返回按鈕：回到目前的步驟。"""
     step = flow.visible_step(state.step, state.completed)
-    if st.button(f"← 回到第 {flow.display_no(step)} 步「{flow.STEP_TITLES[step]}」", key=f"plan_back_{page}"):
+    title = flow.step_title(step, _is_client(pid))
+    if st.button(f"← 回到第 {flow.display_no(step)} 步「{title}」", key=f"plan_back_{page}"):
         _reset_nav()
         st.rerun()
 
@@ -171,15 +178,15 @@ def sidebar(profile: PlanProfile, state: flow.StepState) -> int | str:
     with st.sidebar:
         st.subheader(f"👤 {profile.display_name}")
         st.caption("練習角色（虛構數字）" if profile.mode == "persona" else "我自己的數字")
-        by_label = {step_label(n): n for n in flow.VISIBLE_STEPS if n <= state.max_step}
+        by_label = {step_label(n, profile.is_client): n for n in flow.VISIBLE_STEPS if n <= state.max_step}
         options = list(by_label) + PAGES_EXTRA
         here = flow.visible_step(state.step, state.completed)
         marks = []
         for n in flow.VISIBLE_STEPS:
             mark = "✓" if n in state.completed else ("●" if n == here else "○")
-            marks.append(f"{mark} {flow.display_no(n)} {flow.STEP_TITLES[n]}")
+            marks.append(f"{mark} {flow.display_no(n)} {flow.step_title(n, profile.is_client)}")
         st.markdown("  \n".join(marks))
-        current = step_label(here)
+        current = step_label(here, profile.is_client)
         # 在建立選單前設定 session_state，Streamlit 會把這個值送到瀏覽器，覆蓋瀏覽器記住的舊選項
         if st.session_state.pop(NAV_RESET, False) or st.session_state.get(NAV_KEY) not in options:
             st.session_state[NAV_KEY] = current
@@ -209,6 +216,12 @@ STEP_HINTS: dict[int, str] = {
     4: "把每月結餘分配到三個用途並存好，和 AI 的方案比較後選定一個。",
     6: "確認生活條件與計畫內容，再按「開始模擬」。",
 }
+# 替客戶規劃時的說明（沒有列出的步驟和上面相同）；{name} 換成客戶的名字
+CLIENT_STEP_HINTS: dict[int, str] = {
+    2: "左邊看懂{name}的狀況，右邊選出最大的風險與處理順序，再按「完成判斷，下一步」。",
+    3: "對照你的判斷與系統指標，弄清楚{name}目前的財務狀況，再按「下一步：方案試算與比較」。",
+    4: "把{name}的每月結餘分配到三個用途並存好，和 AI 的方案比較後選定一個。",
+}
 # 模擬財務人生開始後、年終的說明
 LIFE_HINTS: dict[str, str] = {
     "running": "時間會自動前進；遇到事件時做選擇，想買賣或調整資產就按「📈 下單買賣」或「⏸ 暫停並調整」。",
@@ -220,6 +233,9 @@ def step_hint(pid: str, step: int) -> str:
     """這一步現在要做什麼（一句話）；模擬財務人生依還沒開始、進行中、已結束而不同。"""
     if step == flow.LIFE_STEP and life.started(pid):
         return LIFE_HINTS["finished" if life.finished(pid) else "running"]
+    profile = service.require_profile(pid)
+    if profile.is_client and step in CLIENT_STEP_HINTS:
+        return CLIENT_STEP_HINTS[step].format(name=profile.owner)
     return STEP_HINTS[step]
 
 
@@ -279,12 +295,14 @@ def _save_ranking(pid: str) -> None:
     ranking = ranking_from_values(_ranking_values())
     try:
         profile = service.require_profile(pid)
-        if profile.priority_ranking != ranking:
+        if profile.is_client:
+            flow.save_judgment(pid, ranking, None)
+        elif profile.priority_ranking != ranking:
             service.save_profile(profile.model_copy(update={"priority_ranking": ranking}))
         draft = flow.load_state(pid)[1].intake_draft
         if "priority_ranking" in draft:
             flow.save_intake_draft(pid, {k: v for k, v in draft.items() if k != "priority_ranking"})
-    except (VersionConflict, ValueError) as exc:
+    except (flow.StepError, VersionConflict, ValueError) as exc:
         _flash("error", f"排序沒有存到：{exc}")
         return
     st.session_state[RANK_SOURCE] = tuple(ranking)
@@ -301,9 +319,14 @@ def ranking_section(pid: str, profile: PlanProfile) -> None:
         for i, key in enumerate(RANK_KEYS):
             st.session_state[key] = current[i] if i < len(current) else RANK_BLANK
         st.session_state[RANK_SOURCE] = tuple(current)
-    st.markdown("**這五件事，你會怎麼排？**（1 最先處理；沒有標準答案，可以只排幾項或不排；選了就會自動儲存）")
+    if profile.is_client:
+        st.markdown(f"**2. 這五件事，你會替{profile.owner}怎麼排？**")
+        st.caption("第 1 位最先處理；可以只排幾項，也可以不排。")
+    else:
+        st.markdown("**這五件事，你會怎麼排？**（1 最先處理；沒有標準答案，可以只排幾項或不排；選了就會自動儲存）")
     values = _ranking_values()
-    cols = st.columns(len(RANK_KEYS))
+    # 客戶模式的判斷欄比較窄，五個選單直排；自己的數字放在整頁寬的確認表下方，排成一列
+    cols = [st.container() for _ in RANK_KEYS] if profile.is_client else st.columns(len(RANK_KEYS))
     for i, (col, key) in enumerate(zip(cols, RANK_KEYS)):
         options = ranking_options(i, values)
         if st.session_state.get(key) not in options:
@@ -390,6 +413,97 @@ def confirmation_form(pid: str, profile: PlanProfile, draft_note: str | None = N
         st.rerun()
 
 
+# 第 2 步「最大的風險」選項的白話說明（鍵為 calc.REPORT_KEYS）
+RISK_TEXT: dict[str, str] = {
+    "savings_rate": "每月存下來的錢太少", "emergency_months": "急用時存款撐不久", "debt_service": "每月還款太重",
+    "debt_to_asset": "欠的錢比擁有的多", "high_interest_debt": "利息高的債一直滾", "protection_gap": "缺少基本的保險",
+    "goals": "目標的錢存不到",
+}
+RISK_KEY = "plan_s2_risk"
+
+
+def risk_label(key: str) -> str:
+    """最大風險的選項文字：指標名稱＋白話說明。"""
+    return f"{calc.REPORT_LABELS[key]}：{RISK_TEXT[key]}"
+
+
+def _md_table(head: tuple[str, ...], rows: list[tuple[str, ...]]) -> str:
+    """唯讀的 Markdown 表格：第一欄靠左，其餘靠右。"""
+    clean = [[str(c).replace("|", "｜") for c in row] for row in [head, *rows]]
+    lines = ["| " + " | ".join(row) + " |" for row in clean]
+    return "\n".join([lines[0], "| :-- |" + " --: |" * (len(head) - 1), *lines[1:]]).replace("$", "\\$")
+
+
+def client_sheet(profile: PlanProfile) -> None:
+    """唯讀的客戶資料表：收支、資產、負債、保障、目標與要求（docs/spec/architecture_client.md 第 1.5 節）。不顯示指標。"""
+    info = client_for(profile)
+    s = service.summary(profile).data
+    if info is not None:
+        st.markdown("**在意的事**：" + "、".join(VALUE_LABELS[v] for v in info.values))
+        st.markdown("**對規劃的要求**\n" + "\n".join(f"- {r.text}" for r in info.requirements))
+    st.markdown("**目標**\n" + "\n".join(f"- {g.name}：{g.months} 個月內存到 {money(g.amount)}" for g in profile.goals))
+    left, right = st.columns(2)
+    with left:
+        st.markdown(_md_table(("每月收入", "金額"), [(i.name, money(i.monthly)) for i in profile.incomes]
+                              + [("**合計**", f"**{money(s['income_total'])}**")]))
+        st.markdown(_md_table(("資產", "金額"), [(a.name, money(a.value)) for a in profile.assets] or [("沒有", "—")]))
+    with right:
+        st.markdown(_md_table(("每月生活支出", "金額"), [(e.name, money(e.monthly)) for e in profile.expenses]
+                              + [("**合計**", f"**{money(s['living_expenses'])}**")]))
+    if profile.debts:
+        st.markdown(_md_table(("負債", "餘額", "年利率", "每月還款"),
+                              [(d.name, money(d.balance), f"{d.annual_rate * 100:g}%", money(d.min_payment))
+                               for d in profile.debts]))
+    else:
+        st.markdown("**負債**：沒有")
+    have = {True: "有", False: "沒有", None: "未提供"}
+    ins = profile.insurance
+    st.markdown(f"**保險**：醫療險{have[ins.medical]}、意外險{have[ins.accident]}、壽險{have[ins.life]}　"
+                f"**需要扶養**：{profile.dependents} 人")
+
+
+def _save_risk(pid: str) -> None:
+    """選了最大風險就存檔（排序一併存）。"""
+    try:
+        flow.save_judgment(pid, ranking_from_values(_ranking_values()), st.session_state.get(RISK_KEY))
+    except (flow.StepError, VersionConflict, ValueError) as exc:
+        _flash("error", f"沒有存到：{exc}")
+
+
+def step2_client(pid: str, profile: PlanProfile, state: flow.StepState) -> None:
+    """步驟 2（客戶模式）：左邊是唯讀的客戶資料，右邊是規劃師的判斷（最大風險與排序），選了就存檔。"""
+    back_button(pid, 2)
+    st.header("② 了解客戶")
+    data, judgment = st.columns([3, 2], gap="large")
+    with data, st.container(border=True, key="plan_client_sheet"):
+        st.subheader(f"🔒 {profile.owner}的資料")
+        st.caption("客戶提供的內容，只能看、不能改。")
+        client_sheet(profile)
+    with judgment, st.container(border=True, key="plan_judgment"):
+        st.subheader("✏️ 你的判斷")
+        st.caption("這一步只有這裡要填，選了就自動儲存；沒有標準答案。")
+        if RISK_KEY not in st.session_state:
+            st.session_state[RISK_KEY] = state.risk_pick
+        st.radio(f"**1. 你認為{profile.owner}最大的風險是什麼？**", list(calc.REPORT_KEYS), key=RISK_KEY,
+                 format_func=risk_label, on_change=_save_risk, args=(pid,))
+        ranking_section(pid, profile)
+        ready = state.risk_pick is not None
+        if st.button("完成判斷，下一步", key="plan_s2_go", type="primary", disabled=not ready,
+                     help=None if ready else "先選出最大的風險"):
+            _finish_step2(pid)
+
+
+def _finish_step2(pid: str) -> None:
+    """完成第 2 步並前往下一步；不能完成時顯示原因。"""
+    try:
+        flow.complete_data(pid)
+    except flow.StepError as exc:
+        st.error(str(exc))
+    else:
+        _reset_nav()
+        st.rerun()
+
+
 def step2(pid: str, profile: PlanProfile, state: flow.StepState) -> None:
     """步驟 2：蒐集資料（左側資料確認表；右側資料蒐集員的對話，整理的內容先放在草稿）。"""
     back_button(pid, 2)
@@ -416,13 +530,7 @@ def step2(pid: str, profile: PlanProfile, state: flow.StepState) -> None:
     for item in result["anomalies"]:
         st.error(f"請確認：{item}")
     if st.button("資料完成，下一步", key="plan_s2_go", type="primary", disabled=result["completeness"] < 1):
-        try:
-            flow.complete_data(pid)
-        except flow.StepError as exc:
-            st.error(str(exc))
-        else:
-            _reset_nav()
-            st.rerun()
+        _finish_step2(pid)
 
 
 LIGHT_TEXT = {"green": "綠燈", "yellow": "黃燈", "red": "紅燈"}
@@ -847,9 +955,9 @@ def step6(pid: str, profile: PlanProfile, state: flow.StepState) -> None:
 # ---------------------------------------------------------------- 其他頁面
 
 
-def learning_page(state: flow.StepState) -> None:
+def learning_page(pid: str, state: flow.StepState) -> None:
     """學習角落：目前步驟的推薦教材。"""
-    back_to_step(state, "learning")
+    back_to_step(pid, state, "learning")
     st.header("學習角落")
     for doc in learning.docs_for_step(state.step):
         with st.expander(doc.title):
@@ -870,7 +978,7 @@ def caller_label(caller: str) -> str:
 
 def privacy_page(pid: str, state: flow.StepState) -> None:
     """資料與隱私：同意項目、匯出、刪除與 AI 讀取紀錄。"""
-    back_to_step(state, "privacy")
+    back_to_step(pid, state, "privacy")
     st.header("資料與隱私")
     st.warning("你的規劃以網址中的代碼辨認，請不要把這個頁面的網址分享給別人。")
     consents = service.consents(pid)
@@ -1258,9 +1366,11 @@ def render() -> None:
     if step is not None:
         st.markdown(f":material/flag: **現在要做的事**：{step_hint(pid, step)}")
     if page == "學習角落":
-        learning_page(state)
+        learning_page(pid, state)
     elif page == "資料與隱私":
         privacy_page(pid, state)
+    elif step == 2 and profile.is_client:
+        step2_client(pid, profile, state)
     elif step == 2:
         main, side = st.columns([3, 2], gap="large")      # 資料蒐集員是這一步的主要內容，留在頁面裡
         with main:

@@ -135,11 +135,14 @@ def template_report(profile: PlanProfile, rules: PlanRules) -> dict:
             "ranking_note": ranking_note(profile), "closing": CLOSING, "failed_checks": []}
 
 
-def worry_match(profile: PlanProfile, rules: PlanRules) -> dict:
-    """研究紀錄「自覺問題 vs. 實際問題」（第 13 節）：擔心文字比對到的指標、紅黃燈指標與兩者的交集。"""
+def worry_match(profile: PlanProfile, rules: PlanRules, risk: str | None = None) -> dict:
+    """研究紀錄「自覺問題 vs. 實際問題」（第 13 節）：擔心文字比對到的指標、紅黃燈指標與兩者的交集。
+
+    risk 有值（規劃師在第 2 步選的最大風險）時直接用它，不比對文字。
+    """
     text = profile.worries.strip()
     metrics = calc.report_metrics(profile, rules)
-    worry_items = [key for key, words in WORRY_KEYWORDS.items() if any(w in text for w in words)]
+    worry_items = [risk] if risk else [key for key, words in WORRY_KEYWORDS.items() if any(w in text for w in words)]
     actual = [m["key"] for m in metrics if m["light"] in ("red", "yellow")]
     pri = calc.priority_check(profile, rules).data["items"]
     return {"text": text, "worry_items": worry_items, "actual_items": actual,
