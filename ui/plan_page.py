@@ -883,7 +883,8 @@ def _user_editor(pid: str, profile: PlanProfile, state: flow.StepState, summary:
         st.warning(e)
     target_month = None
     if not errors:
-        preview = calc.scenario_metrics(profile, allocation, rules, flow._horizon(), None, target).data
+        preview = calc.scenario_metrics(profile, allocation, rules, flow._horizon(), None, target,
+                                        calc.reserved_amount(profile)).data
         target_month = preview["target_month"]
     line.markdown(_emergency_line(status, allocation.emergency, target_month, target, _whose(profile)))
     changed = existing is None or existing["allocation"] != allocation or existing["name"] != (name or USER_NAME)

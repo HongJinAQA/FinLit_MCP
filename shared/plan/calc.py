@@ -447,10 +447,21 @@ class MonthState:
         return interest
 
 
+def reserved_amount(profile: PlanProfile) -> int:
+    """客戶要求每月保留、實際會花掉的錢（例如和朋友聚會）；self 模式與沒有這種要求的客戶為 0。"""
+    return reserve_amount(client_for(profile))
+
+
+def reserved_spent(surplus: int, allocation: Allocation, reserved: int) -> int:
+    """未分配的結餘中，每月實際花在保留用途的金額：min(reserved, 未分配)；結餘已分完時為 0。"""
+    return max(0, min(reserved, surplus - allocation.total()))
+
+
 def simulate(profile: PlanProfile, allocation: Allocation, months: int, rules: PlanRules,
-             strategy: Strategy = "avalanche", withdrawal: Withdrawal | None = None) -> CalcResult:
+             strategy: Strategy = "avalanche", withdrawal: Withdrawal | None = None, reserved: int = 0) -> CalcResult:
     """方案試算：第 1 個月月初先動用存款（withdrawal），再依每月分配模擬 months 個月。
 
+    reserved 為客戶要求每月保留、實際會花掉的錢（reserved_amount）：不會留在現金。
     分配合計超過每月結餘，或動用超過硬限制（withdrawal_errors）時丟出 ValueError。
     """
     if not 1 <= months <= 120:
@@ -465,7 +476,8 @@ def simulate(profile: PlanProfile, allocation: Allocation, months: int, rules: P
     state = MonthState(profile)
     state.withdraw(withdrawal)
     coverage_after = state.coverage()
-    free_cash = surplus - allocation.total()
+    spent = reserved_spent(surplus, allocation, reserved)
+    free_cash = surplus - allocation.total() - spent
     rows = []
     high_free = 0 if state.high_interest_left(rules) == 0 else None
     debt_free = 0 if state.debt_total == 0 else None
@@ -487,7 +499,7 @@ def simulate(profile: PlanProfile, allocation: Allocation, months: int, rules: P
         "net_worth_end": last["net_worth"], "cash_end": last["cash"], "invest_end": last["invest"],
         "goal_end": last["goal"], "debt_total_end": last["debt_total"],
         "emergency_months_end": last["emergency_months"], "high_interest_free_month": high_free,
-        "debt_free_month": debt_free, "unallocated": free_cash,
+        "debt_free_month": debt_free, "unallocated": free_cash, "reserved": spent,
     }
     formulas = [
         FormulaStep(name=f"{months} 個月後淨資產", formula="現金 + 非流動資產 + 投資本金 + 目標儲蓄 − 負債",
@@ -497,7 +509,7 @@ def simulate(profile: PlanProfile, allocation: Allocation, months: int, rules: P
                     value=state.cum_interest),
     ]
     payload = [_profile_payload(profile), allocation.model_dump(), months, strategy,
-               (withdrawal or Withdrawal()).model_dump()]
+               (withdrawal or Withdrawal()).model_dump(), *([reserved] if reserved else [])]
     return _result("simulate", payload, rules, data, formulas)
 
 
@@ -706,8 +718,13 @@ def applicable_slots(profile: PlanProfile) -> set[str]:
 
 
 def allocatable(profile: PlanProfile, rules: PlanRules) -> int:
-    """可以分配的每月結餘：結餘扣掉客戶要求每月保留、實際會花掉的錢（architecture_client.md 第 1.2 節）。"""
-    return summarize(profile, rules).data["surplus"] - reserve_amount(client_for(profile))
+    """可以分配的每月結餘：結餘扣掉客戶要求每月保留、實際會花掉的錢（architecture_client.md 第 1.2 節）。
+
+    分配的百分比都以它為底。結餘不夠保留時（改版前調整過數字的舊檔案），沒有東西可以扣，等於每月結餘。
+    """
+    surplus = summarize(profile, rules).data["surplus"]
+    reserved = reserved_amount(profile)
+    return surplus - reserved if surplus > reserved else surplus
 
 
 def default_allocation(profile: PlanProfile, rules: PlanRules) -> Allocation:
@@ -883,18 +900,18 @@ def _goal_targets(profile: PlanProfile) -> list[int]:
 
 
 def _run_plan(profile: PlanProfile, allocation: Allocation, rules: PlanRules, horizon: int,
-              shock: tuple[int, int] | None = None, withdrawal: Withdrawal | None = None) -> dict:
+              shock: tuple[int, int] | None = None, withdrawal: Withdrawal | None = None, reserved: int = 0) -> dict:
     """依方案逐月試算 horizon 個月（與 simulate 同一套每月步驟），可加上一次突發支出 (月份, 金額)。
 
     突發支出在該月月底發生：先從現金支付，不夠的部分從目標儲蓄池扣除，再不夠記為現金缺口（現金不為負）。
-    第 1 個月月初先動用存款（withdrawal）。
+    第 1 個月月初先動用存款（withdrawal）；reserved 為客戶每月保留、實際會花掉的錢。
     回傳動用後（第 0 個月）與逐月的預備金覆蓋月數、目標達成月份、前 12 個月利息、還清月份與衝擊後的狀態。
     """
     surplus = summarize(profile, rules).data["surplus"]
     state = MonthState(profile)
     state.withdraw(withdrawal)
     coverage_after = state.coverage()
-    free_cash = surplus - allocation.total()
+    free_cash = surplus - allocation.total() - reserved_spent(surplus, allocation, reserved)
     targets = _goal_targets(profile)
     reach: list[int | None] = [None for _ in targets]
     for i, target in enumerate(targets):
@@ -941,7 +958,7 @@ def _first_month(start: float | None, rows: list[float | None], threshold: float
 
 
 def assess_shock(profile: PlanProfile, allocation: Allocation, rules: PlanRules, horizon: int = 60,
-                 withdrawal: Withdrawal | None = None) -> CalcResult:
+                 withdrawal: Withdrawal | None = None, reserved: int = 0) -> CalcResult:
     """衝擊測試（決策 D-48）：第 shock_month 個月月底發生「每月必要支出 × shock_outflow_months」的突發支出。
 
     回傳 amount、month、emergency_months_after、cash_shortfall，以及每個目標的 delay_months
@@ -951,8 +968,8 @@ def assess_shock(profile: PlanProfile, allocation: Allocation, rules: PlanRules,
     s = summarize(profile, rules).data
     amount = money(s["outflow"] * rules.shock_outflow_months)
     month = min(rules.shock_month, horizon)
-    base = _run_plan(profile, allocation, rules, horizon, withdrawal=withdrawal)
-    hit = _run_plan(profile, allocation, rules, horizon, (month, amount), withdrawal)
+    base = _run_plan(profile, allocation, rules, horizon, withdrawal=withdrawal, reserved=reserved)
+    hit = _run_plan(profile, allocation, rules, horizon, (month, amount), withdrawal, reserved)
     goals = []
     for g, before, after in zip(profile.goals, base["goal_reach"], hit["goal_reach"]):
         goals.append({"name": g.name, "reach_month": after,
@@ -961,7 +978,8 @@ def assess_shock(profile: PlanProfile, allocation: Allocation, rules: PlanRules,
             "cash_shortfall": hit["cash_shortfall"], "goals": goals}
     formulas = [FormulaStep(name="突發支出（示意）", formula=f"每月必要支出 × {rules.shock_outflow_months:g}",
                             substituted=f"{fmt(s['outflow'])} × {rules.shock_outflow_months:g}", value=amount)]
-    payload = [_profile_payload(profile), allocation.model_dump(), horizon, (withdrawal or Withdrawal()).model_dump()]
+    payload = [_profile_payload(profile), allocation.model_dump(), horizon, (withdrawal or Withdrawal()).model_dump(),
+               *([reserved] if reserved else [])]
     return _result("shock", payload, rules, data, formulas)
 
 
@@ -973,11 +991,13 @@ def _recovery_month(start: float | None, rows: list[float | None]) -> int | None
 
 
 def scenario_metrics(profile: PlanProfile, allocation: Allocation, rules: PlanRules, horizon: int = 60,
-                     withdrawal: Withdrawal | None = None, target_months: float | None = None) -> CalcResult:
+                     withdrawal: Withdrawal | None = None, target_months: float | None = None,
+                     reserved: int = 0) -> CalcResult:
     """方案比較的同一組指標（設計原則 5、第 18.5 節，全由程式計算）。
 
     含動用存款後的覆蓋月數、最低點、回補到動用前的月份、達到目標月數的月份、目標達成月份、前 12 個月利息、
-    還清月份與衝擊測試。target_months 為 None 時用參考下界（emergency_months_min）。
+    還清月份與衝擊測試。target_months 為 None 時用參考下界（emergency_months_min）；
+    reserved 為客戶每月保留、實際會花掉的錢，不算成留在現金的結餘。
     分配合計超過每月結餘或動用超過硬限制時丟出 ValueError（同 simulate）。
     """
     horizon = max(1, min(120, horizon))
@@ -989,7 +1009,7 @@ def scenario_metrics(profile: PlanProfile, allocation: Allocation, rules: PlanRu
         raise ValueError(errors[0])
     w = withdrawal or Withdrawal()
     target = rules.emergency_months_min if target_months is None else target_months
-    run = _run_plan(profile, allocation, rules, horizon, withdrawal=w)
+    run = _run_plan(profile, allocation, rules, horizon, withdrawal=w, reserved=reserved)
     start = s["emergency_months"]
     after = run["coverage_after"]
     series = [after, *run["emergency_months"]]
@@ -1000,7 +1020,7 @@ def scenario_metrics(profile: PlanProfile, allocation: Allocation, rules: PlanRu
     goals = [{"name": g.name, "amount": g.amount, "deadline": g.months, "reach_month": r,
               "within_deadline": r is not None and r <= g.months}
              for g, r in zip(profile.goals, run["goal_reach"])]
-    shock = assess_shock(profile, allocation, rules, horizon, w).data
+    shock = assess_shock(profile, allocation, rules, horizon, w, reserved).data
     data = {
         "allocation": allocation.model_dump(), "horizon": horizon, "withdrawal": w.model_dump(),
         "target_months": target, "coverage_start": start, "coverage_after": after,
@@ -1011,7 +1031,8 @@ def scenario_metrics(profile: PlanProfile, allocation: Allocation, rules: PlanRu
         "high_interest_free_month": run["high_interest_free_month"], "debt_free_month": run["debt_free_month"],
         "shock": shock,
     }
-    payload = [_profile_payload(profile), allocation.model_dump(), horizon, w.model_dump(), target]
+    payload = [_profile_payload(profile), allocation.model_dump(), horizon, w.model_dump(), target,
+               *([reserved] if reserved else [])]
     return _result("scenario", payload, rules, data, [])
 
 

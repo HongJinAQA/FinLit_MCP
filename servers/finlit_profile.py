@@ -136,7 +136,8 @@ def try_allocation(debt_extra: int = 0, emergency: int = 0, insurance: int = 0, 
     if errors:
         # 錯誤訊息含流動存款或負債合計：沒有 R 權限時不能給（決策 D-65）
         raise ValueError(errors[0] if raw else "動用金額超過可動用的存款或負債合計，或沒有負債可以還")
-    result = calc.simulate(profile, allocation, months, service.rules(), withdrawal=withdrawal)
+    result = calc.simulate(profile, allocation, months, service.rules(), withdrawal=withdrawal,
+                           reserved=calc.reserved_amount(profile))
     d = result.data
     data = {
         "allocation": d["allocation"], "months": months, "interest_paid_total": d["interest_paid_total"],

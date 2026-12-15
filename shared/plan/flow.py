@@ -436,7 +436,8 @@ def save_scenario(profile_id: str, slot: int | str, allocation: Allocation, name
     if errors:
         raise StepError(errors[0])
     w = withdrawal if withdrawal is not None and withdrawal.amount > 0 else None
-    metrics = calc.scenario_metrics(profile, allocation, service.rules(), _horizon(), w, target_months(state))
+    metrics = calc.scenario_metrics(profile, allocation, service.rules(), _horizon(), w, target_months(state),
+                                    calc.reserved_amount(profile))
     sid = db.add_plan_scenario(profile_id, label, allocation.model_dump(), metrics.data, _name(name, label),
                                None if w is None else w.model_dump())
     state.scenario_saves += 1
@@ -486,7 +487,7 @@ def scenarios(profile_id: str) -> list[dict]:
         withdrawal = Withdrawal(**(s.get("withdrawal") or {}))
         errors = calc.validate_allocation(profile, allocation, rules, withdrawal)
         metrics = None if errors else calc.scenario_metrics(profile, allocation, rules, _horizon(), withdrawal,
-                                                            target).data
+                                                            target, calc.reserved_amount(profile)).data
         hints = [] if metrics is None else calc.emergency_hints(metrics["coverage_after"], target, rules, custom,
                                                                     withdrawal.amount > 0,
                                                                     profile.owner if profile.is_client else "")
@@ -799,7 +800,8 @@ def plan_document(profile_id: str) -> dict:
     allocation = chosen["allocation"]
     withdrawal = chosen["withdrawal"]
     summary = service.summary(profile).data
-    sim = calc.simulate(profile, allocation, _months(), service.rules(), withdrawal=withdrawal).data
+    sim = calc.simulate(profile, allocation, _months(), service.rules(), withdrawal=withdrawal,
+                        reserved=calc.reserved_amount(profile)).data
     metrics = chosen["metrics"] or {}
     rules = service.rules()
     state = load_state(profile_id)[1]
