@@ -786,7 +786,8 @@ def test_self_mode_day_page_keeps_you() -> None:
     flow.submit_reason(pid, REASON)
     flow.go_to(pid, LIFE_STEP)
     app = _app(pid)
-    assert "你的計畫 v1" in _page_text(app) and "客戶" not in _page_text(app)
+    text = _page_text(app).replace("換一位客戶或重新開始", "")     # 側欄的換人按鈕兩種模式都有，不是在說資料是誰的
+    assert "你的計畫 v1" in text and "客戶" not in text
     _button(app, "開始模擬").click().run()
     assert not app.exception and "你的帳戶" in [c.value for c in app.caption]
     assert not any("的要求：" in c.value for c in app.caption)
