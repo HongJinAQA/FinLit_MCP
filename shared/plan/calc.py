@@ -12,6 +12,7 @@ import math
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Literal
 
+from shared.plan.client import client_for, reserve_amount
 from shared.plan.models import (
     ALLOCATION_LABELS,
     PRIORITY_LABELS,
@@ -703,6 +704,11 @@ def applicable_slots(profile: PlanProfile) -> set[str]:
     return {"emergency", "goal", "invest"}
 
 
+def allocatable(profile: PlanProfile, rules: PlanRules) -> int:
+    """可以分配的每月結餘：結餘扣掉客戶要求每月保留、實際會花掉的錢（architecture_client.md 第 1.2 節）。"""
+    return summarize(profile, rules).data["surplus"] - reserve_amount(client_for(profile))
+
+
 def default_allocation(profile: PlanProfile, rules: PlanRules) -> Allocation:
     """滑桿起點：依使用者的排序，把每月結餘依 default_weights 分給前幾個適用的用途（決策 D-38）。
 
@@ -717,7 +723,7 @@ def allocation_for_ranking(profile: PlanProfile, rules: PlanRules, ranking: list
 
     排到的適用用途在前，沒排到的依 Allocation 欄位順序接在後面；一個適用用途都沒排到時平均分配。
     """
-    surplus = summarize(profile, rules).data["surplus"]
+    surplus = allocatable(profile, rules)
     values = {k: 0 for k in Allocation.model_fields}
     if surplus <= 0:
         return Allocation(**values)
@@ -778,6 +784,7 @@ def alt_allocation(profile: PlanProfile, rules: PlanRules, user: Allocation) -> 
     回傳第一個可行且和使用者方案有差異的（名稱, 分配）；都不行時回傳 None。
     """
     surplus = summarize(profile, rules).data["surplus"]
+    share_base = allocatable(profile, rules)
     if surplus <= 0:
         return None
     usable = [s for s in Allocation.model_fields if s in applicable_slots(profile)]
@@ -787,10 +794,10 @@ def alt_allocation(profile: PlanProfile, rules: PlanRules, user: Allocation) -> 
         ("反過來的排序", allocation_for_ranking(profile, rules, reverse)),
     ]
     least = min(usable, key=lambda k: (getattr(user, k), usable.index(k)))
-    candidates.append((f"{ALLOCATION_LABELS[least]}優先", Allocation(**{k: (surplus if k == least else 0)
+    candidates.append((f"{ALLOCATION_LABELS[least]}優先", Allocation(**{k: (share_base if k == least else 0)
                                                                          for k in Allocation.model_fields})))
     for name, allocation in candidates:
-        feasible = allocation.total() == surplus and not validate_allocation(profile, allocation, rules)
+        feasible = allocation.total() == share_base and not validate_allocation(profile, allocation, rules)
         if feasible and scenario_distinct(allocation, user, surplus, rules):
             return name, allocation
     return None
@@ -832,9 +839,11 @@ def validate_allocation(profile: PlanProfile, allocation: Allocation, rules: Pla
         return [f"每月結餘是 {fmt(surplus)} 元，沒有可以分配的錢；請回第 2 步確認收支。"]
     errors = []
     total = allocation.total()
-    if total < surplus:
-        errors.append(f"分配合計 {fmt(total)} 元，比每月結餘 {fmt(surplus)} 元少 {fmt(surplus - total)} 元；"
-                      f"請把 {fmt(surplus - total)} 元分到任一個用途（例如預備金）。")
+    floor = allocatable(profile, rules)      # 客戶要求每月保留的錢可以不分配；分配掉時只會標示不符合要求
+    if total < floor:
+        base = "每月結餘" if floor == surplus else "扣掉客戶要保留的錢之後，可分配的"
+        errors.append(f"分配合計 {fmt(total)} 元，比{base} {fmt(floor)} 元少 {fmt(floor - total)} 元；"
+                      f"請把 {fmt(floor - total)} 元分到任一個用途（例如預備金）。")
     elif total > surplus:
         errors.append(f"分配合計 {fmt(total)} 元，比每月結餘 {fmt(surplus)} 元多 {fmt(total - surplus)} 元；"
                       f"請從任一個用途減少 {fmt(total - surplus)} 元。")

@@ -259,6 +259,8 @@ class Person(BaseModel):
     festival_bonus: int = Field(default=0, ge=0, le=1_000_000)
     eaters: float = Field(default=1, ge=1, le=10)
     intro: str = ""
+    student: bool = False         # 學生：不出現績效面談等上班族事件（architecture_client.md 第 1.3 節）
+    renter: bool = True           # 租屋：才會出現房東漲租
 
 
 class Budget(BaseModel):

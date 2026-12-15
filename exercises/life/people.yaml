@@ -9,7 +9,7 @@ people:
     payday: 5
     festival_bonus: 2000
     eaters: 1
-    intro: 你在新北市一家中小企業當行政助理，每天騎機車通勤，租了一間雅房。
+    intro: 小陳在新北市一家中小企業當行政助理，每天騎機車通勤，租了一間雅房。
   plan_amei:
     occupation: 行銷專員
     overtime: true
@@ -18,7 +18,7 @@ people:
     payday: 10
     festival_bonus: 3000
     eaters: 1
-    intro: 你在台北市當行銷專員，每天搭捷運上班，喜歡下班後和朋友逛街吃飯。
+    intro: 阿美在台北市當行銷專員，每天搭捷運上班，喜歡下班後和朋友逛街吃飯。
   plan_xiaoya:
     occupation: 大學生（超商打工）
     overtime: false
@@ -27,7 +27,8 @@ people:
     payday: 10
     festival_bonus: 0
     eaters: 1
-    intro: 你是台南一所大學的大三學生，在學校附近的超商打工，騎機車上下課，和室友合租一間雅房。
+    student: true
+    intro: 小雅是台南一所大學的大三學生，在學校附近的超商打工，騎機車上下課，和室友合租一間雅房。
   plan_zhiming:
     occupation: 軟體工程師（配偶是會計）
     overtime: false
@@ -36,4 +37,5 @@ people:
     payday: 5
     festival_bonus: 5000
     eaters: 2.5
-    intro: 你和配偶在台中市上班，有一個上幼兒園的小孩，每天開車接送。
+    renter: false
+    intro: 志明和配偶在台中市上班，有一個上幼兒園的小孩，每天開車接送。

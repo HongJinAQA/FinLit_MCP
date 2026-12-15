@@ -48,8 +48,8 @@ def test_persona_numbers_match_spec() -> None:
     assert zhiming["surplus"] == 20000
     assert zhiming["emergency_months"] == 2.1429
     amei = service.summary(load_persona("plan_amei").to_profile("a")).data
-    assert amei["surplus"] == 1000
-    assert amei["emergency_months"] == 0.4545
+    assert amei["surplus"] == 3000      # 其中 2,000 元是每月和朋友聚會要用的（決策 D-150）
+    assert amei["emergency_months"] == 0.4762
 
 
 def test_draw_event_is_reproducible() -> None:

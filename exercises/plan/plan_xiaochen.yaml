@@ -25,6 +25,14 @@ profile:
   goal_invest_monthly: 10000
   goals:
     - {name: 出國旅遊, amount: 60000, months: 12}
+client:
+  background: 小陳在新北市一家中小企業當行政助理，這是他的第一份工作。有一筆卡債和學貸，看到同事在投資，也想開始。
+  opening: 我想趁年輕開始投資，可是卡債還沒還完，戶頭也不能太空。
+  values: [growth, stability]
+  spending: frugal
+  requirements:
+    - {id: invest_start, kind: slot_min, slot: invest, amount: 1000, text: "想從現在開始投資，每月至少投入 1,000 元"}
+    - {id: cash_floor, kind: min_cash, amount: 30000, text: "戶頭裡至少要留 30,000 元"}
 event_rate: 0.35
 events:
   - {id: scooter, type: expense_shock, amount: -30000, text: "機車大修，花了 30,000 元。"}

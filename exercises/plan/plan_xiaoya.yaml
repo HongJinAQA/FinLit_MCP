@@ -29,6 +29,14 @@ profile:
   goal_invest_monthly: 1000
   goals:
     - {name: 畢業旅行, amount: 24000, months: 12}
+client:
+  background: 小雅是台南的大三學生，在超商打工，家裡每月給一點零用錢，還有一筆手機分期。明年要畢業旅行。
+  opening: 排班不固定，我怕臨時沒錢，可是畢業旅行一定要去。
+  values: [growth, friends]
+  spending: frugal
+  requirements:
+    - {id: trip_deadline, kind: goal_deadline, goal: 畢業旅行, text: "12 個月內一定要存到畢業旅行的錢"}
+    - {id: cash_floor, kind: min_cash, amount: 12000, text: "打工收入不穩定，戶頭至少留 12,000 元"}
 event_rate: 0.35
 events:
   - {id: shift_cut, type: expense_shock, amount: -3000, text: "期中考前排班變少，這個月少賺約 3,000 元。"}

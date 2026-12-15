@@ -9,6 +9,7 @@ import yaml
 from pydantic import BaseModel, Field
 
 from shared.config import PROJECT_ROOT
+from shared.plan.client import ClientInfo
 from shared.plan.models import PlanProfile
 
 DEFAULT_DIR = "exercises/plan"
@@ -34,6 +35,7 @@ class Persona(BaseModel):
     profile: dict
     event_rate: float = Field(default=0.35, ge=0, le=1)
     events: list[PlanEvent] = []
+    client: ClientInfo | None = None      # 客戶背景與要求（docs/spec/architecture_client.md 第 1.1 節）
 
     def to_profile(self, profile_id: str) -> PlanProfile:
         """以角色的數字建立一份新的理財檔案。"""

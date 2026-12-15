@@ -77,7 +77,7 @@ def test_tool_reads_only_the_profile_in_the_token() -> None:
     b = service.create_profile("persona", "plan_amei").profile_id
     data = finlit_profile.get_plan_summary(cap=_cap(a, ["D"])).data
     assert data["surplus"] == 8000
-    assert finlit_profile.get_plan_summary(cap=_cap(b, ["D"])).data["surplus"] == 1000
+    assert finlit_profile.get_plan_summary(cap=_cap(b, ["D"])).data["surplus"] == 3000
     assert "profile_id" not in InProcessCaller(PLAN_SERVERS).openai_tools(["get_plan_summary"])[0]["function"][
         "parameters"].get("properties", {})
 
