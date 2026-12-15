@@ -78,7 +78,8 @@ def use_config(tmp: Path, group: Group | None) -> None:
     overrides: dict = {"paths": {"db": str(tmp / "demo.db")}, "mcp": {"transport": "inprocess"}}
     if group is not None:
         version = Path(group.prompt_file).stem.replace("_", "-")
-        overrides["life"] = {"coach_prompt_file": group.prompt_file, "counterfactual_tool": group.tool}
+        overrides["life"] = {"coach_prompt_file": group.prompt_file, "client_coach_prompt_file": group.prompt_file,
+                             "counterfactual_tool": group.tool}
         overrides["plan"] = {"prompt_version": version}
     path = write_config(tmp / f"config_{group.run_no if group else 0}.yaml", overrides)
     os.environ["FINLIT_CONFIG_PATH"] = str(path)

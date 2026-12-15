@@ -8,10 +8,11 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from shared.config import LifeV2Settings
-from shared.life import cards, daily_env, days, engine, market, meetings
+from shared.life import cards, daily_env, days, engine, market, meetings, replay
 from shared.life import rules as life_rules
 from shared.life.days import FREE_OPTION, ChoiceInput, DayContext, DayLog, DayState
 from shared.life.models import LifePlan, MeetingInput, MeetingRecord, MonthLog
+from shared.life.review import Score
 from shared.plan import calc
 from shared.plan.client import cash_floor, client_for, requirement, reserve_amount
 from shared.plan.models import Allocation, AssetItem, ExpenseItem, GoalItem, IncomeItem, PlanProfile
@@ -185,6 +186,16 @@ def adjust_when_flagged(state: DayState, ctx: DayContext) -> MeetingInput:
     return same if after == now else MeetingInput(decision="adjust", reason=SAME_REASON, allocation=after)
 
 
+def keep_same(_state: DayState, _ctx: DayContext) -> MeetingInput:
+    """會議一律維持，理由和 adjust_when_flagged 相同。"""
+    return MeetingInput(decision="keep", reason=SAME_REASON)
+
+
+def score_of(run: YearRun, reason_grade: dict | None = None) -> Score:
+    """一年的評分（四個面向）。"""
+    return replay.score_route(run.ctx, run.day0.life, run.states[-1], run.logs, run.months, reason_grade)
+
+
 def simulate_year(persona: str, seed: int | str, strategy: str = "random", decide: Decide = keep,
                   allocation: Allocation | None = None) -> YearRun:
     """跑完一年：每一題依 strategy（cheapest、expensive、random、values、balanced）選，會議由 decide 決定。"""
@@ -239,5 +250,5 @@ def finish_year(pid: str, index: int = 0) -> None:
         pass
 
 
-__all__ = ["CLIENTS", "SELF", "STRATEGIES", "YearRun", "adjust_when_flagged", "build_context", "cash_floor", "finish_year", "keep", "service_step",
-           "simulate_year"]
+__all__ = ["CLIENTS", "SELF", "STRATEGIES", "YearRun", "adjust_when_flagged", "build_context", "cash_floor", "finish_year", "keep", "keep_same",
+           "score_of", "service_step", "simulate_year"]

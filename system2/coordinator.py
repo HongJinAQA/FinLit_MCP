@@ -135,6 +135,7 @@ class TurnSettings(BaseModel):
     judge_prompt_file: str = "system2/prompts/judge_a9_v1.md"
     plan_prompt_file: str = "system2/prompts/plan_coach_v2.md"
     life_prompt_file: str = "system2/prompts/life_coach_v2.md"   # plan 模式的模擬財務人生（flow.LIFE_STEP）
+    life_client_prompt_file: str = "system2/prompts/life_coach_v3.md"   # 同上，客戶的模擬（life_prepare.coach_prompt）
     plan_audit_rules: list[str] = ["A1", "A2", "A3", "A5", "A6", "A10"]
     plan_max_llm_calls: int = 4
     plan_max_retries: int = 2
@@ -167,6 +168,8 @@ class TurnSettings(BaseModel):
         life = config_section("life")
         if "coach_prompt_file" in life:
             values["life_prompt_file"] = life["coach_prompt_file"]
+        if "client_coach_prompt_file" in life:
+            values["life_client_prompt_file"] = life["client_coach_prompt_file"]
         return cls(**values, audit=AuditParams.from_config(), guard=GuardParams.from_config(),
                    context=ContextParams.from_config())
 
@@ -464,8 +467,11 @@ def prepare_plan(run: _Run, req: TurnRequest, message: str) -> AnswerSheet:
 def _messages(run: _Run, sheet: AnswerSheet, flags: GuardFlags, message: str) -> list[dict]:
     """組出第一版草稿的訊息；觸發方式以額外的系統區訊息放在資料區之後。"""
     req = run.req
-    plan_prompt = (run.settings.life_prompt_file if (req.plan_step or 0) >= plan_prepare.LIFE_STEP
-                   else run.settings.plan_prompt_file)
+    plan_prompt = run.settings.plan_prompt_file
+    if req.mode == "plan" and (req.plan_step or 0) >= plan_prepare.LIFE_STEP:
+        from system2.life_prepare import coach_prompt   # 延遲匯入：life_prepare 匯入了 plan_prepare
+
+        plan_prompt = coach_prompt(req.user_id, run.settings.life_prompt_file, run.settings.life_client_prompt_file)
     prompt_file = {"coach": run.settings.coach_prompt_file, "plan": plan_prompt}.get(
         req.mode, run.settings.tutor_prompt_file)
     messages = build_messages(req.mode, load_prompt(prompt_file), sheet.records, message, req.history, flags,

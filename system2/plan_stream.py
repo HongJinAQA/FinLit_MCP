@@ -91,7 +91,7 @@ def plan_reply_stream(profile_id: str, session_id: str, step: int, trigger: Plan
     except Exception as exc:  # noqa: BLE001
         error = f"{type(exc).__name__}: {exc}"
     yield PlanStreamEvent(type="done", reply=finish(profile_id, session_id, trigger, outcome, error, start,
-                                                    gate.token, gate.masked_question))
+                                                    gate.token, gate.masked_question, step=step))
 
 
 def _mask(sentence: str, sheet) -> str:

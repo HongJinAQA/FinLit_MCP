@@ -6,6 +6,7 @@ AI 給評等，但要通過程式檢查才採用：等第在允許範圍內、�
 """
 
 import json
+import re
 
 from pydantic import BaseModel, Field, ValidationError
 
@@ -47,6 +48,24 @@ GENERIC_STRENGTHS = ["完成了 12 個月的模擬，每個月都面對卡片做
                      "願意把自己的計畫放進真實行情裡檢驗。"]
 POSITIVE_BEHAVIORS = ("sell_to_repay", "fraud_avoided")
 GENERIC_SUGGESTION = "下一輪試著在每個月月結前，先看一次預備金與負債再做決定。"
+# 規則版本 2（四個評分面向，docs/spec/architecture_client.md 第 5 節）的固定句庫：只談規劃品質，不談花費多寡與投資賺賠
+SCORED_KEYS = ("client", "risk", "revision", "reason")
+SCORED_STRENGTH: dict[str, str] = {
+    "client": "多數月份有照顧到客戶的目標與要求。",
+    "risk": "預備金、負債與詐騙的風險控管得不錯。",
+    "revision": "計畫的調整和會議上看到的落差有對應。",
+    "reason": "決定的理由寫得清楚，有依據可以回頭檢查。",
+}
+SCORED_SUGGESTION: dict[str, str] = {
+    "client": "選擇前可以對照客戶的要求與在意的事。",
+    "risk": "會議時可以一起檢查預備金、高利負債與循環。",
+    "revision": "會議時可以對照落差，說明維持或調整的原因。",
+    "reason": "理由可以引用當季的數字，並說明接受的取捨。",
+}
+SCORED_GENERIC_STRENGTH = "完成了整年的追蹤，每次季度會議都留下決定與理由。"
+# 評語不得因為花費多寡或投資賺賠稱讚或批評（life_review_v3 規則 6）
+_MONEY_PRAISE = re.compile(
+    r"花(?:得|費)(?:很|較|比較|最|更|太)?(?:少|低|多|高)|省錢|省下|節儉|節省|賺(?:錢|了|到|得)|虧(?:錢|損|了)|獲利|報酬率")
 
 
 class ReviewItem(BaseModel):
@@ -100,14 +119,53 @@ def check(review: AIReview, inp: dict, blind_terms: list[str]) -> list[str]:
                 problems.append(f"數字 {m.raw} 不在資料中")
         if lexicon.find_advice(text):
             problems.append("不得推薦商品、標的或買賣時點")
+        if _scored(inp) and _MONEY_PRAISE.search(text):
+            problems.append("不要因為花費多寡或投資賺賠稱讚或批評")
         leaked = [t for t in blind_terms if t and t in text]
         if leaked:
             problems.append(f"不得出現真實代號、名稱或年份：{'、'.join(leaked)}")
     return list(dict.fromkeys(problems))
 
 
+def _scored(inp: dict) -> bool:
+    """是不是規則版本 2 的四個評分面向。"""
+    return any(i["key"] in SCORED_KEYS for i in inp["indicators"])
+
+
+def _item_rows(indicators: list[dict]) -> list[tuple[float, str, str]]:
+    """每個有計分的子項：（得分比例, 面向 key, 「子項得幾分：說明」），依面向的順序。"""
+    return [(i["points"] / i["max"], d["key"], f"{i['label']}得 {i['points']:g} 分（滿分 {i['max']:g} 分）：{i['note']}。")
+            for d in indicators for i in d["detail"].get("items", []) if i.get("points") is not None and i.get("max")]
+
+
+def _scored_template(inp: dict) -> AIReview:
+    """規則版本 2 的 FALLBACK：得分比例最高與最低的子項，文字只陳述分數與發生了什麼。"""
+    indicators = inp["indicators"]
+    by_light = {light: [i["label"] for i in indicators if i["light"] == light] for light in ("red", "yellow")}
+    parts = [f"{name}的面向是{'、'.join(by_light[light])}" for light, name in (("red", "紅燈"), ("yellow", "黃燈"))
+             if by_light[light]]
+    total = f"合計 {inp['total_points']:g} 分（滿分 {inp['max_points']:g} 分），" if inp.get("total_points") is not None else ""
+    reason = f"{total}參考等第是 {inp['reference_grade']}。" + ("；".join(parts) + "。" if parts else "每個面向都是綠燈。")
+    red = {i["key"] for i in indicators if i["light"] == "red"}
+    rows = _item_rows(indicators)
+    strengths = [ReviewItem(basis=key, text=text) for rate, key, text in sorted(rows, key=lambda r: -r[0])
+                 if key not in red and rate >= 0.8][:ITEMS]
+    strengths += [ReviewItem(basis=i["key"], text=SCORED_STRENGTH[i["key"]]) for i in indicators if i["light"] == "green"]
+    calm = next((i["key"] for i in indicators if i["key"] not in red), indicators[0]["key"])
+    strengths += [ReviewItem(basis=calm, text=SCORED_GENERIC_STRENGTH)] * ITEMS
+    low = sorted((r for r in rows if r[0] < 0.8), key=lambda r: r[0])
+    suggestions = [ReviewItem(basis=key, text=text) for _, key, text in low][:ITEMS]
+    weakest = sorted(indicators, key=lambda i: i["value"])
+    suggestions += [ReviewItem(basis=i["key"], text=SCORED_SUGGESTION[i["key"]]) for i in weakest]
+    return AIReview(grade=inp["reference_grade"], reason=reason, strengths=strengths[:ITEMS],
+                    suggestions=suggestions[:ITEMS], source="template",
+                    next_round=f"下一輪服務客戶時，可以把重點放在「{weakest[0]['label']}」，看看分數會不會改變。")
+
+
 def template(inp: dict) -> AIReview:
     """FALLBACK：參考等第 + 依燈號與行為從固定句庫選出的評語。"""
+    if _scored(inp):
+        return _scored_template(inp)
     indicators = inp["indicators"]
     red = [i for i in indicators if i["light"] == "red"]
     yellow = [i for i in indicators if i["light"] == "yellow"]
@@ -144,6 +202,8 @@ def _messages(system: str, inp: dict) -> list[dict]:
     """評審的訊息：輸入資料全部放在資料標籤內。"""
     content = "\n".join(f"<{key}>\n{wrap_data(json.dumps(inp[key], ensure_ascii=False))}\n</{key}>"
                         for key in ("indicators", "behaviors", "reference_grade", "allowed_grades"))
+    if "client" in inp:                        # 規則版本 2：客戶的稱呼，self 模式為「本人」
+        content = f"<client>\n{wrap_data(str(inp['client']))}\n</client>\n" + content
     if "thresholds" in inp:
         content += f"\n<thresholds>\n{wrap_data(json.dumps(inp['thresholds'], ensure_ascii=False))}\n</thresholds>"
     content += f"\n<must_mention>\n{wrap_data('、'.join(must_mention(inp)))}\n</must_mention>"

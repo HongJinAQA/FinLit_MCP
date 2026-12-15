@@ -2,8 +2,11 @@
 （docs/spec/architecture_life.md 第 13 節）。
 """
 
+from pathlib import PurePath
+
 from shared.life import daily_service as daily
 from shared.life import service as life
+from shared.plan import service as plan_service
 from shared.plan.flow import LIFE_STEP, display_no
 from system2.mcp_client import ToolCaller
 from system2.plan_prepare import TRIGGER_NOTES, PlanContext, run_specs
@@ -46,6 +49,27 @@ def counterfactual_enabled() -> bool:
         return load_config().life.counterfactual_tool
     except Exception:  # noqa: BLE001
         return True
+
+
+def coach_prompt(profile_id: str, default: str, client: str) -> str:
+    """第 6 步教練的提示詞檔（architecture_client.md 第 6 節）：客戶的模擬用 client（版本 2，或還沒開始）；
+    self 模式與版本 1 的舊存檔用 default。"""
+    if life.started(profile_id):
+        return client if life.engine_version(profile_id) >= 2 and life.profile_of(profile_id).is_client else default
+    profile = plan_service.load_profile(profile_id)
+    return client if profile is not None and profile.is_client else default
+
+
+def prompt_version(profile_id: str) -> str | None:
+    """寫進 turns 的提示詞版本：第 6 步實際使用的提示詞檔名（例如 life-coach-v3）；讀不到設定或資料時為 None。"""
+    try:
+        from shared.config import load_config
+
+        settings = load_config().life
+        file = coach_prompt(profile_id, settings.coach_prompt_file, settings.client_coach_prompt_file)
+    except Exception:  # noqa: BLE001 — 紀錄用，失敗時沿用 plan 的版本
+        return None
+    return PurePath(file).stem.replace("_", "-")
 
 
 def allowed_tools(levels: list[str], finished: bool = False, meeting_due: bool = False) -> list[str]:

@@ -241,6 +241,7 @@ class LifeV2Settings(BaseModel):
     cards_file: str = "exercises/life/cards_2026_2.yaml"
     market_file: str = "exercises/life/market_2026_2.yaml"
     rules_file: str = "rules/life_rules_2026_2.yaml"
+    review_prompt_file: str = "system2/prompts/life_review_v3.md"
 
 
 class LifeSettings(BaseModel):
@@ -251,6 +252,7 @@ class LifeSettings(BaseModel):
     cards_file: str = "exercises/life/cards.yaml"
     rules_file: str = "rules/life_rules_2026.yaml"
     coach_prompt_file: str = "system2/prompts/life_coach_v2.md"
+    client_coach_prompt_file: str = "system2/prompts/life_coach_v3.md"   # 客戶模式（版本 2 或還沒開始）
     counterfactual_tool: bool = True      # 平行人生（docs/spec/architecture_daily.md 第 17.6 節）
     counterfactual_timeout_s: float = 10.0  # 預先呼叫 replay_counterfactual 的時間預算（重跑兩條路線，D-117）
     review_prompt_file: str = "system2/prompts/life_review_v2.md"

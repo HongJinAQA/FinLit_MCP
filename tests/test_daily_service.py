@@ -213,8 +213,9 @@ def test_summary_matches_days_and_holdings() -> None:
     assert s.spending_total == sum(log["spending"] for log in logs) > 0
     assert s.net_worth == view.net_worth and s.start_net_worth == 50000 - sum(
         d["balance"] for d in db.list_life_days(pid, 0, 0)[0]["state"]["life"]["debts"])
-    # 版本 2 還沒開過會議、也沒有理由評分時，理由品質不列入
-    assert s.months_closed == 1 and len(s.indicators) == (5 if daily.ENGINE_VERSION == 1 else 3) and s.reference_grade
+    # 版本 2 還沒開過會議：會議的子項不計，只看規劃書的理由評分
+    assert s.months_closed == 1 and len(s.indicators) == (5 if daily.ENGINE_VERSION == 1 else 4) and s.reference_grade
+    assert s.max_points == (None if daily.ENGINE_VERSION == 1 else 100)
     held = [r for r in view.market if r.shares]
     assert held
     for r in held:
