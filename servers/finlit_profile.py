@@ -34,6 +34,10 @@ AMOUNT_MAX = 100_000_000
 # 知識問答與投資練習讀取時，存取紀錄的用途（docs/spec/architecture_profile.md 第 4.4 節）
 MODE_PURPOSES = {"qa": "知識問答：回答前對照財務摘要", "coach": "投資練習：回答前對照財務摘要"}
 SUMMARY_ROWS = (3, 6, 12)
+# 客戶模式第 1、2 步的客戶資料表只有事實、沒有指標：避免教練在規劃師自己判斷之前說出系統的結論
+FACT_ONLY_STEPS = 2
+FACT_FIELDS = ("month", "income_stability", "client", "monthly_income", "annual_income", "cash", "total_assets",
+               "total_debt")
 DERIVED_FORMULAS = ("每月結餘", "儲蓄率", "預備金月數", "每月還款負擔", "高利負債月息",
                     "投入占流動資產", "投入占總資產", "相當於幾個月結餘", "投入後預備金月數")
 
@@ -307,8 +311,8 @@ def propose_plan_update(field: str, value: float, reason: str, cap: str = "", ca
 
 @tool_function(SOURCE)
 def get_fact_sheet(cap: str = "", caller: Caller = "agent") -> ToolResult:
-    """讀取客戶資料表：收入穩定度、負債比、資產組成、儲蓄率、預備金月數、計畫 v1 的分配比例與行為紀錄；
-    使用者同意讀取原始金額時，另外提供年薪、總資產、總負債與淨值。
+    """讀取客戶資料表：客戶的背景、在意的事、要求與目標，以及收入穩定度、負債比、資產組成、儲蓄率、預備金月數、
+    計畫 v1 的分配比例與行為紀錄；使用者同意讀取原始金額時，另外提供年薪、總資產、總負債與淨值。
 
     Args:
         cap: 能力憑證（由系統綁定）
@@ -322,6 +326,11 @@ def get_fact_sheet(cap: str = "", caller: Caller = "agent") -> ToolResult:
 
     raw = has_raw(capability)
     data = life.fact_sheet(capability.pid, raw)
+    if "client" in data:
+        if capability.step <= FACT_ONLY_STEPS:
+            data = {k: data[k] for k in FACT_FIELDS if k in data}
+        if not raw:
+            data["client"] = hide_amounts(data["client"])
     log_access(capability, "get_fact_sheet", "R" if raw else "D", ["fact_sheet"], None, caller)
     return ok("get_fact_sheet", SOURCE, data)
 

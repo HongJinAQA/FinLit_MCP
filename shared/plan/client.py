@@ -75,6 +75,17 @@ def client_for(profile: PlanProfile) -> ClientInfo | None:
         return None
 
 
+def fact_view(client: ClientInfo, profile: PlanProfile) -> dict:
+    """客戶資料表的 client 區塊（docs/spec/architecture_client.md 第 2.2 節）：背景、在意的事、要求與目標的期限。
+
+    文字保留原本的金額；給沒有原始金額權限的呼叫者之前，由 MCP Server 換成「（金額見畫面）」。
+    """
+    return {"name": profile.display_name, "background": client.background,
+            "values": [VALUE_LABELS[v] for v in client.values],
+            "requirements": [{"id": r.id, "text": r.text} for r in client.requirements],
+            "goals": [{"name": g.name, "months": g.months} for g in profile.goals]}
+
+
 def requirement(client: ClientInfo | None, kind: RequirementKind) -> Requirement | None:
     """某一種要求；沒有時為 None。"""
     return next((r for r in client.requirements if r.kind == kind), None) if client else None

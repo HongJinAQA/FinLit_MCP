@@ -22,6 +22,7 @@ from shared.life.models import (
 )
 from shared.life.rules import LifeRules, load_rules
 from shared.plan import calc, flow
+from shared.plan import client as client_info
 from shared.plan import service as plan_service
 from shared.plan.models import PlanProfile
 from shared.sim import costs
@@ -329,7 +330,11 @@ def _ratio(part: float, whole: float) -> float | None:
 
 
 def fact_sheet(profile_id: str, raw: bool) -> dict:
-    """客戶資料表（規格第 12.2 節）：預設只有衍生數值；raw 為 True（使用者同意）時加上金額。"""
+    """客戶資料表（規格第 12.2 節）：預設只有衍生數值；raw 為 True（使用者同意）時加上金額。
+
+    客戶模式另有 client（背景、在意的事、要求與目標；architecture_client.md 第 2.2 節），模擬開始後用開始時的快照；
+    文字中的金額由 MCP Server 依權限遮蔽。self 模式沒有這個欄位。
+    """
     profile = profile_of(profile_id) if started(profile_id) else plan_service.require_profile(profile_id)
     ctx = _context(profile, engine_version(profile_id))
     state = current_state(profile_id) if started(profile_id) else engine.start_state(profile, plan_service.rules())
@@ -359,6 +364,11 @@ def fact_sheet(profile_id: str, raw: bool) -> dict:
         "deviated_last_month": bool(last and last.deviated),
         "behaviors": [{"id": b.id, "month": b.month} for log in logs for b in log.behaviors],
     }
+    run = db.get_life_run(profile_id)
+    snapshot = run["plan"].get("client") if run else None
+    client = client_info.ClientInfo(**snapshot) if snapshot else client_info.client_for(profile)
+    if client is not None:
+        data["client"] = client_info.fact_view(client, profile)
     if raw:
         bonus = 0
         if started(profile_id):
