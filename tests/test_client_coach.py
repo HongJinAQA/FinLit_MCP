@@ -11,12 +11,12 @@ import pytest
 
 from servers import finlit_profile
 from servers.plan_common import HIDDEN_AMOUNT
-from shared.config import load_config
 from shared.plan import capability, flow, service
 from shared.plan.personas import list_personas
-from system2 import plan_answer
-from tests.fakes import use_temp_config
-from tests.plan_helpers import xiaochen_at
+from system2 import plan_answer, plan_prepare
+from tests.fakes import FakeLLM
+from tests.plan_helpers import finish_data, xiaochen_at
+from tests.s2_helpers import caller, setup_s2, teardown_s2
 
 CLIENTS = ["plan_xiaochen", "plan_amei", "plan_xiaoya", "plan_zhiming"]
 INDICATORS = {"savings_rate", "emergency_months", "debt_ratio", "has_high_interest_debt", "asset_mix",
@@ -25,14 +25,14 @@ INDICATORS = {"savings_rate", "emergency_months", "debt_ratio", "has_high_intere
 
 @pytest.fixture(autouse=True)
 def temp_db(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
-    """暫存資料庫、簽章金鑰；每個測試重設速率限制與斷路器。"""
-    use_temp_config(monkeypatch, tmp_path)
+    """暫存資料庫、假知識庫與簽章金鑰；每個測試重設速率限制與斷路器。"""
+    setup_s2(monkeypatch, tmp_path)
     monkeypatch.setenv(capability.SECRET_ENV, "test-secret")
     service.clear_cache()
     plan_answer.reset_guards()
     yield
     plan_answer.reset_guards()
-    load_config.cache_clear()
+    teardown_s2()
 
 
 def _sheet(pid: str, levels: list[str], step: int = 3) -> dict:
@@ -78,3 +78,70 @@ def test_fact_sheet_has_no_indicators_before_the_planner_judges() -> None:
         assert not INDICATORS & set(raw) and raw["monthly_income"] == 36000 and "client" in raw
     assert INDICATORS <= set(_sheet(pid, ["D", "R"], 3))
     assert INDICATORS <= set(_sheet(xiaochen_at(2, own=True), ["D", "R"], 2))
+
+
+# ---------------------------------------------------------------- 允許清單、預先呼叫與說明
+
+
+def _ask(pid: str, step: int, trigger: str, message: str, answers: list) -> tuple[plan_answer.PlanReply, FakeLLM]:
+    """請教練回答；回傳回覆與腳本化的 LLM（可檢查送出的內容）。"""
+    llm = FakeLLM(answers)
+    return plan_answer.plan_reply(pid, "s1", step, trigger, message, [],
+                                  caller=caller(), llm=llm), llm
+
+
+def test_levels_and_tools_for_clients() -> None:
+    """客戶模式：W 只在第 4、5 步；第 1、2 步沒有財務摘要與計算工具；自己的數字維持原樣。"""
+    pid, own = xiaochen_at(3), xiaochen_at(3, own=True)
+    assert ["W" in plan_prepare.levels_for(pid, s) for s in range(1, 7)] == [False, False, False, True, True, False]
+    assert ["W" in plan_prepare.levels_for(own, s) for s in range(1, 7)] == [False, False, True, True, True, False]
+    for step in (1, 2):
+        assert set(plan_prepare.allowed_tools(step, ["D"], client=True)) == {
+            "validate_plan_profile", "get_fact_sheet", "search_docs"}
+    assert set(plan_prepare.allowed_tools(3, ["D", "R"], client=True)) == {
+        "get_fact_sheet", "search_docs", *plan_prepare.CALC_TOOLS, "get_plan_raw"}
+    for step in (4, 5):
+        assert set(plan_prepare.allowed_tools(step, ["D", "W"], client=True)) == {
+            "get_fact_sheet", "search_docs", "propose_plan_update", *plan_prepare.CALC_TOOLS,
+            *plan_prepare.SCENARIO_TOOLS}
+    assert plan_prepare.allowed_tools(2, ["D"]) == ["validate_plan_profile", "search_docs"]
+
+
+@pytest.mark.parametrize("persona", CLIENTS)
+def test_steps_one_to_three_prefetch_and_fit_budget(persona: str) -> None:
+    """四位客戶第 1–3 步的聊天（含知識檢索與原始金額）：預先呼叫符合第 2.6 節，答案卷不超過預算、不降級；
+    說明寫清楚使用者是規劃師。第 2 步的內容沒有系統指標。"""
+    pid = service.create_profile("persona", persona).profile_id
+    name = service.require_profile(pid).display_name
+    flow.complete_scope(pid, True)
+    expected = {1: ["get_fact_sheet", "validate_plan_profile", "search_docs"],
+                2: ["get_fact_sheet", "validate_plan_profile", "search_docs"], 3: ["get_plan_summary", "search_docs"]}
+    for step, tools in expected.items():
+        if step == 3:
+            finish_data(pid)
+        reply, llm = _ask(pid, step, "chat", "緊急預備金要怎麼看？", ["你會先看客戶資料中的哪一項，為什麼？"])
+        assert llm.calls and not reply.fallback, (step, reply.text)
+        assert [t.tool for t in reply.tools] == tools
+        system = "\n".join(m["content"] for m in llm.calls[0]["messages"] if m["role"] == "system")
+        assert f"正在替客戶{name}做規劃" in system and "{name}" not in system
+        if step <= 2:
+            zone = llm.calls[0]["messages"][1]["content"]
+            assert "get_plan_summary" not in zone and not [k for k in INDICATORS if f'"{k}"' in zone]
+            assert "get_plan_summary" not in {t["function"]["name"] for t in llm.calls[0]["tools"]}
+
+
+def test_self_mode_prefetch_and_notes_are_unchanged() -> None:
+    """自己的數字：第 2 步仍預先呼叫財務摘要，說明沿用原本的文字。"""
+    pid = xiaochen_at(2, own=True)
+    reply, llm = _ask(pid, 2, "step_opening", "", ["這一步要整理你的收支，你想先從哪一項開始？"])
+    assert [t.tool for t in reply.tools] == ["get_plan_summary", "validate_plan_profile"]
+    system = "\n".join(m["content"] for m in llm.calls[0]["messages"] if m["role"] == "system")
+    assert plan_prepare.STEP_NOTES[2] in system and "規劃師，正在替客戶" not in system
+    assert "propose_plan_update" in plan_prepare.allowed_tools(3, plan_prepare.levels_for(pid, 3))
+
+
+def test_step_two_fallback_does_not_reveal_indicators() -> None:
+    """客戶模式第 2 步改用範本回答時，也沒有財務摘要可以列出。"""
+    pid = xiaochen_at(2)
+    reply, _ = _ask(pid, 2, "chat", "他的狀況怎麼樣？", ["他的每月結餘是 9,000 元，儲蓄率約 25%。"])
+    assert reply.fallback and not any(ch.isdigit() for ch in reply.text)

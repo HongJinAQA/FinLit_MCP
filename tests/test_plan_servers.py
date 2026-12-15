@@ -127,11 +127,12 @@ def test_propose_update_needs_w_and_only_creates_pending() -> None:
 def test_consent_change_takes_effect_on_next_turn() -> None:
     """使用者關掉原始金額的同意後，下一輪的憑證就沒有 R，get_plan_raw 也不在允許清單。"""
     pid = service.create_profile("persona", "plan_xiaochen").profile_id
-    assert "R" in plan_prepare.levels_for(pid, 3)
+    assert "R" in plan_prepare.levels_for(pid, 4)
     service.set_consent(pid, service.CONSENT_RAW, False)
-    levels = plan_prepare.levels_for(pid, 3)
+    levels = plan_prepare.levels_for(pid, 4)
     assert levels == ["D", "W"]
-    assert "get_plan_raw" not in plan_prepare.allowed_tools(3, levels)
+    assert "get_plan_raw" not in plan_prepare.allowed_tools(4, levels)
+    assert "get_plan_raw" not in plan_prepare.allowed_tools(4, levels, client=True)
     assert "propose_plan_update" not in plan_prepare.allowed_tools(1, plan_prepare.levels_for(pid, 1))
     assert "W" not in plan_prepare.levels_for(pid, 2)          # 第 2 步由資料蒐集員處理
 
