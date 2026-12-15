@@ -73,6 +73,47 @@ def profit_text(profit: int, rate: float | None) -> str:
     return f"{signed_money(profit)}（{rate_text(rate)}）"
 
 
+INDICATOR_TEXT = {
+    "liquidity": months_text,
+    "savings": lambda v: "—" if v is None else f"{v * 100:.1f}%",
+    "debt": lambda v: "高利負債已還清" if v == 0 else f"高利負債剩 {v:,} 元",
+    "execution": lambda v: f"偏離 {v} 個月",
+    "fraud": lambda v: {"avoided": "識破詐騙", "victim": "誤信詐騙", "none": "沒有遇到"}.get(str(v), str(v)),
+}
+
+
+def points_text(value: float | int | None) -> str:
+    """分數（最多一位小數，整數不顯示小數點）。"""
+    return "—" if value is None else f"{round(value, 1):g}"
+
+
+def indicator_text(item: life_review.Indicator) -> str:
+    """一項年終指標的數值文字；不認得的指標，數字當成分數、文字照原樣顯示（之後新增的面向不必改畫面）。"""
+    if item.key in INDICATOR_TEXT:
+        return INDICATOR_TEXT[item.key](item.value)
+    if item.value is None or isinstance(item.value, str):
+        return item.value or "—"
+    return f"{points_text(item.value)} 分"
+
+
+def total_text(result: object) -> str | None:
+    """合計分數「72／100 分」（年終盤點或平行人生的一條路線）；沒有計分的規則版本為 None。"""
+    total, top = getattr(result, "total_points", None), getattr(result, "max_points", None)
+    if total is None:
+        return None
+    return f"{points_text(total)} 分" if top is None else f"{points_text(total)}／{points_text(top)} 分"
+
+
+def item_lines(item: life_review.Indicator) -> list[str]:
+    """一項指標的各子項（detail["items"]：label、points、max、note）；沒有子項時為空。"""
+    lines = []
+    for row in item.detail.get("items") or []:
+        points, top, note = row.get("points"), row.get("max"), row.get("note")
+        score = "不計分" if points is None else points_text(points) + (f"／{points_text(top)}" if top is not None else "") + " 分"
+        lines.append(f"- {row.get('label', '')}：{score}" + (f"（{note}）" if note else ""))
+    return lines
+
+
 def render(pid: str, profile: PlanProfile, state: flow.StepState) -> None:
     """模擬財務人生的進入點：還沒開始 → 開始頁；進行中 → 每日頁；完成 → 年終盤點。"""
     st.header(f"{CIRCLED[flow.display_no(flow.LIFE_STEP)]} 模擬財務人生（365 天）")
@@ -415,7 +456,7 @@ def _summary(pid: str) -> None:
         else:
             st.markdown(f"**投資**：目前沒有持股；累積領到股利 {money(s.dividends)}")
         if s.indicators:
-            lights = "　".join(f"{LIGHT_ICON[i.light]} {i.label} {INDICATOR_TEXT[i.key](i.value)}" for i in s.indicators)
+            lights = "　".join(f"{LIGHT_ICON[i.light]} {i.label} {indicator_text(i)}" for i in s.indicators)
             st.markdown(f"**暫定燈號**（以已經過完的 {s.months_closed} 個月計算，年底才是正式結果）  \n{lights}  \n"
                         f"暫定參考等第：**{s.reference_grade}**")
         else:
@@ -917,37 +958,39 @@ def _year_summary(pid: str) -> None:
     s = daily.year_summary(pid)
     st.markdown("**這一年**")
     top = "、".join(f"{t['title']} {t['count']} 次" for t in s["top_events"]) or "—"
+    auto = f"- 另外有 {s['auto_events']} 件小事由系統自動處理  \n" if s["auto_events"] else ""
     st.markdown(f"- 三餐花了 {money(s['meals_cost'])}，{s['meals_total']} 餐中有 {s['meals_out']} 餐在外面買  \n"
                 f"- 拿了 {s['invoices']} 張發票，中了 {s['invoice_wins']} 張，共 {money(s['invoice_prizes'])}  \n"
                 f"- 做了 {s['choices']} 次選擇，其中 {s['free_choices']} 次是自己寫的做法  \n"
-                f"- 最常遇到：{top}")
+                f"{auto}- 最常遇到：{top}")
     _history_chart(pid)
 
 
 # ---------------------------------------------------------------- 年終
 
 
+YEAR_NOTE = "這一年的行情只是其中一種情況（8 檔標的中有 7 檔下跌），不代表長期結果。"
+
+
 def year_end_page(pid: str) -> None:
     """年終資產盤點：燈號、參考等第、資產負債表、揭曉、參考欄、下載與重新開始。"""
     review = life.year_end(pid)
     st.subheader("年終資產盤點")
-    cards = []
-    for item in review.indicators:
-        value = item.value
-        if item.key == "liquidity":
-            shown = months_text(value)
-        elif item.key == "savings":
-            shown = "—" if value is None else f"{value * 100:.1f}%"
-        elif item.key == "debt":
-            shown = "高利負債已還清" if value == 0 else f"高利負債剩 {value:,} 元"
-        elif item.key == "execution":
-            shown = f"偏離 {value} 個月"
-        else:
-            shown = {"avoided": "識破詐騙", "victim": "誤信詐騙", "none": "沒有遇到"}.get(str(value), str(value))
-        cards.append((f"{LIGHT_ICON[item.light]} {item.label}", shown))
-    stat_cards(cards)
+    if life.engine_version(pid) >= 2:
+        st.caption(YEAR_NOTE)
+    stat_cards([(f"{LIGHT_ICON[i.light]} {i.label}", indicator_text(i)) for i in review.indicators])
+    details = [(i, item_lines(i)) for i in review.indicators]
+    if any(lines for _, lines in details):
+        with st.expander("各項分數怎麼來的"):
+            for item, lines in details:
+                if lines:
+                    st.markdown(f"**{item.label}**　{indicator_text(item)}  \n" + "  \n".join(lines))
     st.markdown("**投資行為紀錄**（只記錄，不亮燈、不影響等第）  \n" + "  \n".join(invest_lines(review)))
-    st.markdown(f"**參考等第：{review.reference_grade}**（只看燈號：紅燈與黃燈的個數，不使用權重）")
+    total = total_text(review)
+    if total is not None:
+        st.markdown(f"**合計：{total}**　**參考等第：{review.reference_grade}**")
+    else:
+        st.markdown(f"**參考等第：{review.reference_grade}**（只看燈號：紅燈與黃燈的個數，不使用權重）")
     ai = _ai_review(pid)
     if ai:
         tag = "（AI 暫時無法使用，以下為系統依燈號產生的評語）" if ai.get("source") == "template" else ""
@@ -991,17 +1034,13 @@ def year_end_page(pid: str) -> None:
 
 
 CF_KEY = "life_cf"
-INDICATOR_TEXT = {
-    "liquidity": lambda v: months_text(v),
-    "savings": lambda v: "—" if v is None else f"{v * 100:.1f}%",
-    "debt": lambda v: "已還清" if v == 0 else f"剩 {v:,} 元",
-    "execution": lambda v: f"偏離 {v} 個月",
-    "fraud": lambda v: {"avoided": "識破詐騙", "victim": "誤信詐騙", "none": "沒有遇到"}.get(str(v), str(v)),
-}
-
-
-def _diff_text(key: str, diff: dict) -> str:
-    """對照表的差額欄（如果當初 − 原本）。"""
+def _diff_text(original: life_review.Indicator, alternative: life_review.Indicator, diff: dict) -> str:
+    """對照表的差額欄（如果當初 − 原本）；不認得的指標是分數，直接相減。"""
+    key = original.key
+    if key not in INDICATOR_TEXT:
+        if any(v is None or isinstance(v, str) for v in (original.value, alternative.value)):
+            return "—"
+        return f"{round(alternative.value - original.value, 1):+g} 分"
     value = {"liquidity": diff.get("emergency_months"), "savings": diff.get("savings_rate"),
              "debt": diff.get("high_interest_left"), "execution": diff.get("execution_months")}.get(key)
     if value is None:
@@ -1073,13 +1112,19 @@ def _cf_metrics(cf) -> None:  # noqa: ANN001 — replay.Counterfactual
     """結果頂部的三個數字：值為「如果當初」，delta 為差額（cf.alternative 與 cf.diff，不在畫面重算）。"""
     alt = {i.key: i.value for i in cf.alternative.indicators}
     months, rate, net = cf.diff.get("emergency_months"), cf.diff.get("savings_rate"), cf.diff.get("net_worth")
-    cols = st.columns(3)
-    cols[0].metric("年底淨值", money(cf.alternative.net_worth),
-                   None if net is None else f"{net:+,} 元")
-    cols[1].metric("預備金月數", months_text(alt.get("liquidity")),
-                   None if months is None else f"{months:+.1f} 個月")
-    cols[2].metric("平均儲蓄率", INDICATOR_TEXT["savings"](alt.get("savings")),
-                   None if rate is None else f"{rate * 100:+.1f} 個百分點")
+    cards = [("年底淨值", money(cf.alternative.net_worth), None if net is None else f"{net:+,} 元")]
+    if "liquidity" in alt:
+        cards.append(("預備金月數", months_text(alt["liquidity"]), None if months is None else f"{months:+.1f} 個月"))
+    if "savings" in alt:
+        cards.append(("平均儲蓄率", INDICATOR_TEXT["savings"](alt["savings"]),
+                      None if rate is None else f"{rate * 100:+.1f} 個百分點"))
+    total = total_text(cf.alternative)
+    if total is not None:
+        before = getattr(cf.original, "total_points", None)
+        change = None if before is None else f"{round(cf.alternative.total_points - before, 1):+g} 分"
+        cards.append(("合計分數", total, change))
+    for col, (label, value, delta) in zip(st.columns(len(cards)), cards):
+        col.metric(label, value, delta)
 
 
 def _what_if(pid: str) -> None:
@@ -1142,9 +1187,8 @@ def _what_if_result(cf, reply, pid: str) -> None:  # noqa: ANN001 — replay.Cou
         _curve_chart(cf, pid)
         rows, changed = [], []
         for o, a in zip(cf.original.indicators, cf.alternative.indicators, strict=True):
-            show = INDICATOR_TEXT[o.key]
-            rows.append({"指標": o.label, "原本": f"{LIGHT_ICON[o.light]} {show(o.value)}",
-                         "如果當初": f"{LIGHT_ICON[a.light]} {show(a.value)}", "差額": _diff_text(o.key, cf.diff)})
+            rows.append({"指標": o.label, "原本": f"{LIGHT_ICON[o.light]} {indicator_text(o)}",
+                         "如果當初": f"{LIGHT_ICON[a.light]} {indicator_text(a)}", "差額": _diff_text(o, a, cf.diff)})
             changed.append(o.light != a.light)
         rows.append({"指標": "年底淨值", "原本": money(cf.original.net_worth),
                      "如果當初": money(cf.alternative.net_worth), "差額": f"{cf.diff['net_worth']:+,} 元"})
@@ -1198,7 +1242,15 @@ def full_plan_markdown(pid: str) -> str:
     parts = [flow.plan_markdown(flow.plan_document(pid), state.reason_struct)]
     review = life.year_end(pid)
     parts.append("\n## 年終資產盤點\n")
-    parts += [f"- {LIGHT_ICON[i.light]} {i.label}" for i in review.indicators]
+    for item in review.indicators:
+        parts.append(f"- {LIGHT_ICON[item.light]} {item.label}：{indicator_text(item)}")
+        parts += [f"  {line}" for line in item_lines(item)]
+    total = total_text(review)
+    if total is not None:
+        parts.append(f"\n合計：{total}")
+    records = daily.today(pid).state.meetings if daily.is_daily(pid) else []
+    if records:
+        parts += ["\n季度會議：\n", *meeting_lines(records)]
     parts.append("\n投資行為紀錄（只記錄，不亮燈、不影響等第）：\n")
     parts += invest_lines(review)
     parts.append(f"\n參考等第：{review.reference_grade}")
@@ -1208,4 +1260,6 @@ def full_plan_markdown(pid: str) -> str:
         parts += [f"- 建議：{s['text']}" for s in ai["suggestions"]]
         parts.append(f"\n下一輪：{ai['next_round']}")
     parts.append(f"\n行情期間：{review.period_label}")
+    if life.engine_version(pid) >= 2:
+        parts.append(f"\n{YEAR_NOTE}")
     return "\n".join(parts)

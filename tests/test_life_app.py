@@ -785,3 +785,63 @@ def test_self_mode_day_page_keeps_you() -> None:
     _button(app, "開始模擬").click().run()
     assert not app.exception and "你的帳戶" in [c.value for c in app.caption]
     assert not any("的要求：" in c.value for c in app.caption)
+
+
+def test_year_end_shows_unknown_indicators_and_points(monkeypatch: pytest.MonkeyPatch) -> None:
+    """年終盤點不綁定指標：新的面向以分數顯示、有子項時列出得分與說明、有合計時顯示；版本 2 說明行情只是其中一種情況。"""
+    from shared.life.review import Indicator
+    from ui.life_page import YEAR_NOTE, full_plan_markdown
+
+    pid = ready_for_life("plan_xiaochen", "year-points")
+    _finish_year_fast(pid)
+    flow.go_to(pid, LIFE_STEP)
+    app = _app(pid)
+    text = _page_text(app)
+    assert not app.exception and YEAR_NOTE in text and "合計：" not in text
+    assert not any(e.label == "各項分數怎麼來的" for e in app.expander)
+    assert "第 1 次（第 3 個月）：維持原計畫" in text and "件小事由系統自動處理" in text
+    review = life.year_end(pid)
+    rows = [{"label": "戶頭裡至少要留 30,000 元", "points": 5.25, "max": 7, "note": "12 個月中有 9 個月符合"},
+            {"label": "第 5 步的理由", "points": None, "max": 13, "note": None}]
+    scored = review.model_copy(update={
+        "indicators": [Indicator(key="client", label="客戶目標與要求", value=17.5, light="yellow", detail={"items": rows}),
+                       Indicator(key="reason", label="理由品質", value=20, light="green")],
+        "total_points": 72.5, "max_points": 100})
+    monkeypatch.setattr(life, "year_end", lambda _pid: scored)
+    app.run()
+    text = _page_text(app)
+    assert not app.exception and "合計：72.5／100 分" in text and "只看燈號" not in text
+    assert "客戶目標與要求" in text and "17.5 分" in text and "20 分" in text
+    assert "戶頭裡至少要留 30,000 元：5.2／7 分（12 個月中有 9 個月符合）" in text and "第 5 步的理由：不計分" in text
+    assert "客戶目標與要求：17.5 分" in full_plan_markdown(pid) and "合計：72.5／100 分" in full_plan_markdown(pid)
+
+
+def test_version_one_run_finishes_on_screen(monkeypatch: pytest.MonkeyPatch) -> None:
+    """規則版本 1 的舊存檔：在畫面上照原規則走完最後幾個月（沒有會議），年終沒有版本 2 的說明，平行人生可以重跑。"""
+    import shared.entry as entry
+    from system2.plan_answer import PlanReply
+    from ui.life_page import YEAR_NOTE
+
+    monkeypatch.setattr(entry, "plan_reply", lambda *a, **k: PlanReply(text="兩條路線差在這個選擇。"))
+    pid = ready_for_life("plan_xiaochen", "version-one")
+    flow.go_to(pid, LIFE_STEP)
+    app = _app(pid)
+    with monkeypatch.context() as patch:            # 只有開始時是版本 1；之後確認畫面依存檔的版本顯示
+        patch.setattr(daily, "ENGINE_VERSION", 1)
+        _button(app, "開始模擬").click().run()
+    assert daily.today(pid).engine_version == 1
+    while daily.today(pid).state.day < 330:         # 前面用服務帶過，最後一個多月在畫面上操作
+        service_step(pid)
+    app.run()
+    for _ in range(400):
+        if life.finished(pid):
+            break
+        if not _choose_first(app):
+            labels = [b.label for b in app.button]
+            _button(app, "過完這一年，看年終盤點" if "過完這一年，看年終盤點" in labels else "⏩ 快轉到下一個事件").click().run()
+        assert not app.exception
+    text = _page_text(app)
+    assert life.finished(pid) and "年終資產盤點" in text and YEAR_NOTE not in text and "季度會議" not in text
+    assert "流動性" in text and "參考等第" in text and "只看燈號" in text
+    _button(app, "重跑這一年").click().run()
+    assert not app.exception and "軌跡比較" in _page_text(app)
