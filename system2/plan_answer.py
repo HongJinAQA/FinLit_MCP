@@ -3,11 +3,14 @@
 - 每則訊息先經速率限制（每個 profile）與斷路器（LLM 連續失敗時直接回覆模板，不呼叫 LLM）。
 - TurnGate：同一個 profile 同時有兩輪時，較舊的一輪結果標成 superseded，畫面不顯示。
 - turns 存遮蔽個資後的訊息；永遠不丟例外。
+- 6 個輔助 Agent 的資料一律經 MCP 讀取（system2/helper_prepare.py）；讀不到時用範本或規則，不呼叫 LLM。
+  這裡直接讀 shared/ 的只有程式自己的判斷、範本與寫入（docs/spec/architecture_client.md 第 2.1 節）。
 """
 
 import threading
 import time
-from typing import Literal
+from collections.abc import Callable
+from typing import Any, Literal
 
 from pydantic import BaseModel
 
@@ -17,8 +20,8 @@ from shared.llm_client import LLMFn, chat_with_tools
 from shared.numbers import extract_numbers
 from shared.plan import service
 from shared.plan.resilience import CircuitBreaker, RateLimiter, TTLCache, TurnGate
-from shared.schemas import AuditSummary, Citation, ToolCallRecord, Turn
-from system2 import guardrails, plan_prepare
+from shared.schemas import AuditSummary, Citation, HelperName, ToolCallRecord, Turn
+from system2 import guardrails, helper_prepare, plan_prepare
 from system2.answer import _base_record, _describe, _log
 from system2.coordinator import TurnOutcome, TurnRequest, run_turn
 from system2.mcp_client import ToolCaller, get_caller
@@ -245,37 +248,13 @@ def _grader_prompt() -> str | None:
         return None
 
 
-def scenario_brief(chosen: dict | None, surplus: int, risk_note_required: bool = False) -> dict:
-    """選定方案的衍生摘要（給評分員）：名稱、各用途佔結餘的比例、存款動用與預備金、達成月份與衝擊結果，不含金額。
-
-    risk_note_required 為 True 代表取捨應該說明怎麼承擔風險（第 18.8 節）。
-    """
-    from shared.plan import flow
-
-    if not chosen:
-        return {}
-    alloc = chosen["allocation"].model_dump()
-    m = chosen.get("metrics") or {}
-    shock = m.get("shock") or {}
-    return {
-        "name": chosen["name"],
-        "shares": {k: round(v / surplus, 4) if surplus > 0 else None for k, v in alloc.items()},
-        **flow.coverage_view(chosen), "risk_note_required": risk_note_required,
-        "high_interest_free_month": m.get("high_interest_free_month"),
-        "goals": [{k: g[k] for k in ("name", "deadline", "reach_month", "within_deadline")} for g in m.get("goals", [])],
-        "shock": {"emergency_months_after": shock.get("emergency_months_after"),
-                  "has_cash_shortfall": bool(shock.get("cash_shortfall")),
-                  "goal_delays": [g.get("delay_months") for g in shock.get("goals", [])]},
-    }
-
-
-def plan_grade_reason(profile_id: str, fields: dict, llm: LLMFn | None = None) -> dict | None:
-    """第 5 步的結構化理由評分（評分員 v3：三欄，決策 D-87）；LLM 無法使用或輸出無法解析時回傳 None（畫面改用規則評分）。
+def plan_grade_reason(profile_id: str, fields: dict, llm: LLMFn | None = None,
+                      caller: ToolCaller | None = None) -> dict | None:
+    """第 5 步的結構化理由評分（評分員 v3：三欄，決策 D-87）；LLM 無法使用、讀不到資料或輸出無法解析時回傳 None（畫面改用規則評分）。
 
     輸入只有衍生數值（不含金額）、遮蔽個資後的理由與程式的數字比對結果；numbers 由程式強制（決策 D-39）。
     """
     from shared.plan import flow
-    from shared.plan import report as plan_report_mod
     from system2.agents import plan_grader
 
     g = guards()
@@ -284,14 +263,13 @@ def plan_grade_reason(profile_id: str, fields: dict, llm: LLMFn | None = None) -
     try:
         profile = service.require_profile(profile_id)
         verified = flow.verify_number(str(fields.get("scenario_why") or ""), profile)
-        surplus = service.summary(profile).data["surplus"]
-        summary = {"metrics": plan_report_mod.report_input(profile, service.rules(), raw=False)["metrics"],
-                   "chosen_scenario": scenario_brief(flow.chosen_scenario(profile_id), surplus,
-                                                     bool(flow.risk_note_required(profile_id)))}
+        fetched = helper_prepare.fetch(caller, "plan_grader", profile_id, 5)
+        if fetched is None:
+            return None
+        summary = helper_prepare.grader_summary(fetched)
         masked = {k: guardrails.mask_pii(str(v))[0] for k, v in fields.items() if k in plan_grader.REASON_LABELS}
-        chosen = flow.chosen_scenario(profile_id)
-        if chosen:
-            masked["scenario"] = chosen["name"]
+        if summary["chosen_scenario"]:
+            masked["scenario"] = summary["chosen_scenario"]["name"]
         grade, _usage = plan_grader.grade_reason(summary, masked, verified, llm or chat_with_tools, _grader_prompt())
     except Exception as exc:  # noqa: BLE001
         if any(name in type(exc).__name__ for name in _LLM_ERRORS):
@@ -306,15 +284,24 @@ def plan_grade_reason(profile_id: str, fields: dict, llm: LLMFn | None = None) -
     return data
 
 
-def life_review(profile_id: str, rerun: bool = False, llm: LLMFn | None = None) -> dict | None:
-    """年終 AI 評等（docs/spec/architecture_life.md 第 14 節）：已有結果且不是重跑時直接回傳；
-    重跑每輪最多 life.review_max_reruns 次。斷路器打開或 LLM 出錯時用模板（source 為 template），不丟例外。
+def life_review(profile_id: str, rerun: bool = False, llm: LLMFn | None = None,
+                caller: ToolCaller | None = None) -> dict | None:
+    """年終 AI 評等（內容見 _life_review）；永遠不丟例外，連模板都無法產生時回傳 None。"""
+    try:
+        return _life_review(profile_id, rerun, llm, caller)
+    except Exception:  # noqa: BLE001 — 例如資料庫錯誤
+        return None
 
-    輸入只有燈號、行為與參考等第，不含原始金額。
+
+def _life_review(profile_id: str, rerun: bool, llm: LLMFn | None, caller: ToolCaller | None) -> dict | None:
+    """年終 AI 評等（docs/spec/architecture_life.md 第 14 節）：已有結果且不是重跑時直接回傳；
+    重跑每輪最多 life.review_max_reruns 次。斷路器打開、讀不到資料或 LLM 出錯時用模板（source 為 template）。
+
+    給 AI 的輸入經 MCP 讀取，只有燈號、行為與參考等第，不含原始金額；模板由程式直接依年終盤點產生。
     """
     from shared.life import review as life_review_mod
     from shared.life import service as life
-    from shared.life.rules import load_rules
+    from shared.plan.flow import LIFE_STEP
     from system2.agents import life_reviewer
 
     if not life.finished(profile_id):
@@ -327,7 +314,6 @@ def life_review(profile_id: str, rerun: bool = False, llm: LLMFn | None = None) 
     if existing and runs > max_reruns:
         return existing
     year_end = life.year_end(profile_id)
-    inp = life_review_mod.review_input(year_end) | {"thresholds": life_review_mod.thresholds(load_rules())}
     terms, _ = life.load_market().blind_terms()
     prompt = None
     try:
@@ -337,18 +323,22 @@ def life_review(profile_id: str, rerun: bool = False, llm: LLMFn | None = None) 
     except Exception:  # noqa: BLE001 — 讀不到設定時用預設提示詞
         prompt = None
     g = guards()
-    if g.breaker.allow():
+    result = None
+    if not g.breaker.allow():
+        failed = ["斷路器打開"]
+    elif (fetched := helper_prepare.fetch(caller, "life_reviewer", profile_id, LIFE_STEP)) is None:
+        failed = [helper_prepare.DATA_UNAVAILABLE]
+    else:
         try:
-            result, _usage = life_reviewer.review(inp, llm or chat_with_tools, terms, prompt)
+            result, _usage = life_reviewer.review(fetched.of("get_life_review"), llm or chat_with_tools, terms, prompt)
             g.breaker.success()
         except Exception as exc:  # noqa: BLE001 — LLM 出錯時改用模板
             if any(name in type(exc).__name__ for name in _LLM_ERRORS):
                 g.breaker.failure()
-            result = life_reviewer.template(inp)
-            result.failed_checks = [f"{type(exc).__name__}"]
-    else:
-        result = life_reviewer.template(inp)
-        result.failed_checks = ["斷路器打開"]
+            failed = [type(exc).__name__]
+    if result is None:
+        result = life_reviewer.template(life_review_mod.review_input(year_end))
+        result.failed_checks = failed
     data = result.model_dump() | {"runs": runs + 1, "reference_grade": year_end.reference_grade}
     life.save_ai_review(profile_id, data)
     return data
@@ -446,10 +436,11 @@ def _intake_history_turns() -> int:
 
 
 def plan_intake(profile_id: str, session_id: str, message: str, history: list[Turn],
-                llm: LLMFn | None = None) -> IntakeReply:
+                llm: LLMFn | None = None, caller: ToolCaller | None = None) -> IntakeReply:
     """第 2 步的資料蒐集員：抽取欄位（程式驗證數字）→ 合併進草稿 → 追問；永遠不丟例外。
 
-    速率限制與斷路器沿用教練的；LLM 無法使用或回覆沒有通過檢查時改用模板追問（決策 D-44）。
+    速率限制與斷路器沿用教練的；LLM 無法使用、讀不到資料或回覆沒有通過檢查時改用模板追問（決策 D-44）。
+    已蒐集摘要與缺少項目經 MCP 讀取；使用者這一輪說的話直接傳給資料蒐集員。
     """
     from shared.plan import flow
     from shared.plan import intake as plan_intake_mod
@@ -471,16 +462,19 @@ def plan_intake(profile_id: str, session_id: str, message: str, history: list[Tu
         profile = service.require_profile(profile_id)
         _, state = flow.load_state(profile_id)
         draft = dict(state.intake_draft)
-        before = plan_intake_mod.effective(profile, draft)
         keep = _intake_history_turns() * 2
         recent = history[-keep:] if keep > 0 else []
         user_texts = [masked] + [t.content for t in history if t.role == "user"]
         result = None
-        if g.breaker.allow():
+        if not g.breaker.allow():
+            failed = ["斷路器打開"]
+        elif (fetched := helper_prepare.fetch(caller, "intake", profile_id, 2)) is None:
+            failed = [helper_prepare.DATA_UNAVAILABLE]
+        else:
+            known = fetched.of("validate_plan_profile")
             try:
                 result, usage = intake_agent.run(
-                    plan_intake_mod.collected_summary(before),
-                    [label for _, label in plan_intake_mod.missing_items(before)], recent, masked, user_texts,
+                    known["collected"], known["missing"], recent, masked, user_texts,
                     list(service.rules().priority_order), llm or chat_with_tools, _intake_prompt())
                 llm_calls = usage.calls
                 g.breaker.success()
@@ -489,8 +483,6 @@ def plan_intake(profile_id: str, session_id: str, message: str, history: list[Tu
                     g.breaker.failure()
                 error = _describe(exc)
                 failed = [type(exc).__name__]
-        else:
-            failed = ["斷路器打開"]
         if result is not None:
             accepted, rejected = plan_intake_mod.verify_numbers(result.updates, user_texts)
             if accepted:
@@ -540,11 +532,12 @@ def _report_settings() -> tuple[str | None, int]:
         return None, 3
 
 
-def plan_report(profile_id: str, rerun: bool = False, llm: LLMFn | None = None) -> dict | None:
+def plan_report(profile_id: str, rerun: bool = False, llm: LLMFn | None = None,
+                caller: ToolCaller | None = None) -> dict | None:
     """第 3 步的初步分析報告：已有未過期的報告且不是重跑時直接回傳；重跑每個檔案版本最多 report_max_reruns 次。
 
-    AI 只寫白話說明，數字由程式算；不通過檢查、斷路器打開或 LLM 出錯時用範本報告（source 為 template）。
-    輸入依 raw_amounts 同意項目分層（決策 D-46）。永遠不丟例外；連範本都無法產生時回傳 None。
+    AI 只寫白話說明，數字由程式算；不通過檢查、讀不到資料、斷路器打開或 LLM 出錯時用範本報告（source 為 template）。
+    輸入經 MCP 讀取，依 raw_amounts 同意項目分層（決策 D-46）。永遠不丟例外；連範本都無法產生時回傳 None。
     """
     from shared.plan import flow
     from shared.plan import report as plan_report_mod
@@ -557,20 +550,8 @@ def plan_report(profile_id: str, rerun: bool = False, llm: LLMFn | None = None) 
             return existing
         profile = service.require_profile(profile_id)
         rules = service.rules()
-        inp = plan_report_mod.report_input(profile, rules, service.raw_allowed(profile_id))
-        data = None
-        failed: list[str] = []
-        g = guards()
-        if g.breaker.allow():
-            try:
-                data, failed, _usage = report_writer.write(inp, llm or chat_with_tools, prompt)
-                g.breaker.success()
-            except Exception as exc:  # noqa: BLE001 — LLM 出錯時改用範本
-                if any(name in type(exc).__name__ for name in _LLM_ERRORS):
-                    g.breaker.failure()
-                failed = [type(exc).__name__]
-        else:
-            failed = ["斷路器打開"]
+        data, failed = _guarded(caller, "report_writer", profile_id, 3, lambda fetched: report_writer.write(
+            fetched.of("get_plan_summary"), llm or chat_with_tools, prompt))
         if data is None:
             data = {**plan_report_mod.template_report(profile, rules), "failed_checks": failed}
         return flow.save_report(profile_id, data)
@@ -591,13 +572,20 @@ def _prompt_file(attr: str) -> str | None:
         return None
 
 
-def _guarded(call):  # noqa: ANN001, ANN202 — 呼叫 LLM 的函式
-    """經過斷路器呼叫 LLM；回傳（結果或 None, 失敗原因）。LLM 出錯時記一次失敗，不丟例外。"""
+def _guarded(caller: ToolCaller | None, agent: HelperName, profile_id: str, step: int,
+             call: Callable[[helper_prepare.HelperData], tuple[Any, list[str], Any]]) -> tuple[Any, list[str]]:
+    """經過斷路器，替輔助 Agent 讀好資料再呼叫 LLM；回傳（結果或 None, 失敗原因），不丟例外。
+
+    讀不到資料時不呼叫 LLM（也不算 LLM 失敗）；LLM 出錯時記一次失敗。
+    """
     g = guards()
     if not g.breaker.allow():
         return None, ["斷路器打開"]
+    fetched = helper_prepare.fetch(caller, agent, profile_id, step)
+    if fetched is None:
+        return None, [helper_prepare.DATA_UNAVAILABLE]
     try:
-        value, failed, _usage = call()
+        value, failed, _usage = call(fetched)
     except Exception as exc:  # noqa: BLE001
         if any(name in type(exc).__name__ for name in _LLM_ERRORS):
             g.breaker.failure()
@@ -606,8 +594,8 @@ def _guarded(call):  # noqa: ANN001, ANN202 — 呼叫 LLM 的函式
     return value, failed
 
 
-def plan_alt_scenario(profile_id: str, llm: LLMFn | None = None) -> dict | None:
-    """請方案設計員提出第二個方案並存進方案槽 2；AI 無法使用或輸出不通過時用程式配的方案。
+def plan_alt_scenario(profile_id: str, llm: LLMFn | None = None, caller: ToolCaller | None = None) -> dict | None:
+    """請方案設計員提出第二個方案並存進方案槽 2；AI 無法使用、讀不到資料或輸出不通過時用程式配的方案。
 
     回傳 state.alt_scenario；連程式都配不出有差異的方案時回傳 {"error": 訊息}。永遠不丟例外（其他錯誤回傳 None）。
     """
@@ -615,9 +603,8 @@ def plan_alt_scenario(profile_id: str, llm: LLMFn | None = None) -> dict | None:
     from system2.agents import alt_planner
 
     try:
-        inp = flow.alt_input(profile_id)
-        proposal, failed = _guarded(lambda: alt_planner.propose(inp, llm or chat_with_tools,
-                                                                _prompt_file("alt_prompt_file")))
+        proposal, failed = _guarded(caller, "alt_planner", profile_id, 4, lambda fetched: alt_planner.propose(
+            helper_prepare.alt_input(fetched), llm or chat_with_tools, _prompt_file("alt_prompt_file")))
         return flow.save_alt_scenario(profile_id, proposal, failed)
     except flow.StepError as exc:
         return {"error": str(exc)}
@@ -625,15 +612,14 @@ def plan_alt_scenario(profile_id: str, llm: LLMFn | None = None) -> dict | None:
         return None
 
 
-def plan_tradeoff_draft(profile_id: str, llm: LLMFn | None = None) -> dict | None:
-    """請取捨草擬員草擬「接受的取捨」並存起來；AI 無法使用或沒通過檢查時用程式的草稿。永遠不丟例外。"""
+def plan_tradeoff_draft(profile_id: str, llm: LLMFn | None = None, caller: ToolCaller | None = None) -> dict | None:
+    """請取捨草擬員草擬「接受的取捨」並存起來；AI 無法使用、讀不到資料或沒通過檢查時用程式的草稿。永遠不丟例外。"""
     from shared.plan import flow
     from system2.agents import tradeoff_writer
 
     try:
-        inp = flow.tradeoff_input(profile_id)
-        text, failed = _guarded(lambda: tradeoff_writer.draft(inp, llm or chat_with_tools,
-                                                              _prompt_file("tradeoff_prompt_file")))
+        text, failed = _guarded(caller, "tradeoff_writer", profile_id, 5, lambda fetched: tradeoff_writer.draft(
+            fetched.of("get_plan_scenarios"), llm or chat_with_tools, _prompt_file("tradeoff_prompt_file")))
         return flow.save_tradeoff_draft(profile_id, text, "llm", failed)
     except Exception:  # noqa: BLE001
         return None

@@ -169,7 +169,7 @@ flowchart TB
 | `finlit-plan` | `plan_cashflow`, `plan_emergency_fund`, `plan_debt_payoff`, `plan_variance` | `plan://rules` | — | `shared/plan` formulas, `rules/plan_rules_2026.yaml` | Pure calculation, no DB, no network ｜ 純計算 |
 | `finlit-practice` | `get_plan_step`, `get_life_month`, `get_life_day`, `get_behaviors`, `get_life_review`, `replay_counterfactual` | — | — | `shared/life` engine, real 2022 daily prices (`data/history/`) | Capability D, read-only; server-side access log ｜ 只讀 |
 
-Every tool result carries `source`, `retrieved_at` and `status`, which Audit uses to check provenance, freshness and failure. Bound parameters (`cap`, `user_id`, `caller`) are injected by the Coordinator; the LLM never sees or sets them, so a prompt injection cannot read another user's data. 每筆結果附來源、時間與狀態；綁定參數由協調器注入，LLM 看不到也改不了。
+Every tool result carries `source`, `retrieved_at` and `status`, which Audit uses to check provenance, freshness and failure. Bound parameters (`cap`, `user_id`, `caller`, `view`) are injected by the Coordinator; the LLM never sees or sets them, so a prompt injection cannot read another user's data. 每筆結果附來源、時間與狀態；綁定參數由協調器注入，LLM 看不到也改不了。The six planning helper agents also get their data through these tools, so each read is access-logged under the agent's name. 六個輔助 Agent 也經這些工具讀資料，存取紀錄看得出是哪個 Agent。
 
 ### External APIs & data stores 外部 API 與資料庫
 

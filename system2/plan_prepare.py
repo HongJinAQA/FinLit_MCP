@@ -15,7 +15,7 @@ from pydantic import BaseModel
 from shared.plan import capability, flow, service
 from shared.plan.flow import LIFE_STEP
 from shared.schemas import ToolCallRecord
-from system2.mcp_client import ToolCaller, call_record
+from system2.mcp_client import CallerRole, ToolCaller, call_record
 
 BASE_TOOLS = ["validate_plan_profile", "search_docs"]
 CALC_TOOLS = ["get_plan_summary", "plan_cashflow", "plan_emergency_fund", "plan_debt_payoff"]
@@ -101,17 +101,19 @@ def _specs(step: int, state: flow.StepState, profile_id: str, message: str, want
 
 def run_specs(caller: ToolCaller, specs: list[tuple], bound: dict, ctx: PlanContext, next_ref: int,
               tool_timeout_s: float, search_timeout_s: float, top_k: int,
-              budgets: dict[str, float] | None = None) -> None:
+              budgets: dict[str, float] | None = None, who: CallerRole = "coordinator",
+              tool_bound: dict[str, dict] | None = None) -> None:
     """以執行緒池並行呼叫 specs，依固定順序編號寫進 ctx；逾時的工具略過並記在 ctx.skipped。
 
     budgets 可以替個別工具指定時間預算（例如重跑一年的 replay_counterfactual，D-117）。
+    who 是記在 ToolCallRecord 的呼叫者；tool_bound 替個別工具加上綁定參數（輔助 Agent 的 view，見 helper_prepare）。
     """
     # 不用 with：離開 with 會等所有呼叫結束，逾時就失去意義
     pool = ThreadPoolExecutor(max_workers=max(1, len(specs)), thread_name_prefix="plan-prepare")
     try:
         futures = [(tool, args, numbered, pool.submit(call_record, caller, 0, tool,
                                                       {**args, "k": top_k} if tool == "search_docs" else args,
-                                                      bound, "coordinator"))
+                                                      {**bound, **(tool_bound or {}).get(tool, {})}, who))
                    for tool, args, numbered in specs]
         start = time.perf_counter()
         for tool, _args, numbered, future in futures:

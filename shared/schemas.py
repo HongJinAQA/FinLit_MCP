@@ -52,11 +52,15 @@ class ToolResult(BaseModel):
     error: str | None           # status 為 failed 時必填，格式「代碼: 說明」
 
 
+# 經 MCP 讀取規劃資料的輔助 Agent（docs/spec/architecture_client.md 第 2.1 節）
+HelperName = Literal["intake", "report_writer", "alt_planner", "tradeoff_writer", "plan_grader", "life_reviewer"]
+
+
 class ToolCallRecord(BaseModel):
     """本輪的一次工具呼叫；ref 是模型可以引用的編號，從 1 開始。"""
 
     ref: int
-    caller: Literal["coordinator", "agent", "audit"]
+    caller: Literal["coordinator", "agent", "audit"] | HelperName
     server: str
     tool: str
     args: dict

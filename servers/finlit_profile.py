@@ -3,6 +3,8 @@
 - cap（能力憑證）與 caller 是綁定參數：由 Coordinator 注入，LLM 看不到也改不了。工具沒有 profile_id 參數，
   只從憑證取得，所以 LLM 無法讀取別人的資料。
 - 權限等級：D 讀取衍生數值；R 讀取原始金額（使用者同意時憑證才有 R）；W 只能提出變更（待使用者確認）。
+- view 也是綁定參數（docs/spec/architecture_client.md 第 2.1 節）：Coordinator 替輔助 Agent 選擇回傳內容的格式，
+  不放寬權限；沒有 R 時，任何 view 都不含原始金額（文字中的金額也換掉）。
 - 每次呼叫都寫一筆存取紀錄（plan_access_log）。
 - 計算一律呼叫 shared/plan（與畫面同一套）；資料庫操作經 shared/plan/service 與 shared/db。
 
@@ -14,15 +16,18 @@ from typing import Literal
 from fastmcp import FastMCP
 
 from servers.common import failed, ok, register_tools, run_stdio, tool_function
-from servers.plan_common import (CapabilityError, authorize, brief_summary, derived_summary, formulas_view, has_raw,
-                                 log_access)
-from shared.plan import calc, service
+from servers.plan_common import (CapabilityError, PlanCaller, authorize, brief_summary, derived_summary,
+                                 formulas_view, has_raw, hide_amounts, log_access)
+from shared.plan import calc, report, service
 from shared.plan.models import Allocation, Withdrawal, WithdrawUse
 from shared.schemas import ToolResult
 
 SERVER_NAME = "finlit-profile"
 SOURCE = "plan:profile"
-Caller = Literal["agent", "coordinator"]
+Caller = PlanCaller
+SummaryView = Literal["", "report"]                          # report：給輔助 Agent 的七項指標、目標、排序與擔心
+ScenarioView = Literal["", "alt", "tradeoff", "grader"]      # 方案設計員、取捨草擬員、評分員的輸入
+ProfileView = Literal["", "intake"]                          # 資料蒐集員：已蒐集摘要與缺少項目
 RawField = Literal["income", "expenses", "assets", "debts"]
 AmountSource = Literal["none", "message", "order"]
 AMOUNT_MAX = 100_000_000
@@ -38,9 +43,14 @@ def _forbidden(tool: str, exc: CapabilityError) -> ToolResult:
     return failed(tool, SOURCE, str(exc) if str(exc).startswith("FORBIDDEN") else f"FORBIDDEN: {exc}")
 
 
+def _view_data(data: dict, raw: bool) -> dict:
+    """輔助 Agent 的檢視內容：沒有 R 時換掉文字中的金額，並標出資料的層級。"""
+    return {**(data if raw else hide_amounts(data)), "detail_level": "raw" if raw else "derived"}
+
+
 @tool_function(SOURCE)
 def get_plan_summary(amount: int = 0, amount_source: AmountSource = "none", brief: bool = False,
-                     cap: str = "", caller: Caller = "agent") -> ToolResult:
+                     cap: str = "", caller: Caller = "agent", view: SummaryView = "") -> ToolResult:
     """讀取使用者的財務健檢摘要：每月結餘、儲蓄率、緊急預備金月數與差額、每月還款負擔、高利負債月息、各指標燈號。
 
     沒有原始金額權限時只回傳衍生數值與比率。amount 大於 0 時另外回傳 invest_check（這筆錢占流動資產、總資產的比例、
@@ -52,6 +62,7 @@ def get_plan_summary(amount: int = 0, amount_source: AmountSource = "none", brie
         brief: 只回傳不含金額的欄位
         cap: 能力憑證（由系統綁定）
         caller: 呼叫者（由系統綁定）
+        view: 檢視方式（由系統綁定）
     """
     try:
         capability = authorize(cap, "D")
@@ -60,8 +71,13 @@ def get_plan_summary(amount: int = 0, amount_source: AmountSource = "none", brie
     if not 0 <= amount <= AMOUNT_MAX:
         raise ValueError(f"amount 必須介於 0 與 {AMOUNT_MAX:,}")
     profile = service.require_profile(capability.pid)
-    result = service.summary(profile)
     raw = has_raw(capability) and not brief
+    if view == "report":
+        data = report.report_input(profile, service.rules(), raw)
+        data = _view_data(data, raw)
+        log_access(capability, "get_plan_summary", "R" if raw else "D", ["report"], None, caller)
+        return ok("get_plan_summary", SOURCE, data)
+    result = service.summary(profile)
     data = dict(result.data) if raw else derived_summary(result.data)
     formulas = result.formulas if raw else [f for f in result.formulas if f.name in DERIVED_FORMULAS]
     fields = ["summary"]
@@ -135,7 +151,7 @@ def try_allocation(debt_extra: int = 0, emergency: int = 0, insurance: int = 0, 
 
 
 @tool_function(SOURCE)
-def get_plan_scenarios(cap: str = "", caller: Caller = "agent") -> ToolResult:
+def get_plan_scenarios(cap: str = "", caller: Caller = "agent", view: ScenarioView = "") -> ToolResult:
     """讀取使用者在第 4 步存的方案（最多 3 個）與同一組比較指標：各用途佔每月結餘的比例、是否動用存款、預備金覆蓋
     月數（動用後、最低點、回補與達到使用者目標的月份）、目標與高利負債的月份、突發支出的影響，以及哪些方案幾乎相同。
     不比較好壞。
@@ -145,6 +161,7 @@ def get_plan_scenarios(cap: str = "", caller: Caller = "agent") -> ToolResult:
     Args:
         cap: 能力憑證（由系統綁定）
         caller: 呼叫者（由系統綁定）
+        view: 檢視方式（由系統綁定）
     """
     try:
         capability = authorize(cap, "D")
@@ -152,6 +169,14 @@ def get_plan_scenarios(cap: str = "", caller: Caller = "agent") -> ToolResult:
         return _forbidden("get_plan_scenarios", exc)
     from shared.plan import flow
 
+    if view:
+        # 三種檢視本來就只有比例與月份，有沒有 R 都不含金額
+        try:
+            data = _view_data(_scenario_view(capability.pid, view), False)
+        except flow.StepError as exc:
+            return failed("get_plan_scenarios", SOURCE, f"NOT_FOUND: {exc}")
+        log_access(capability, "get_plan_scenarios", "D", ["scenarios"], None, caller)
+        return ok("get_plan_scenarios", SOURCE, data)
     profile = service.require_profile(capability.pid)
     surplus = service.summary(profile).data["surplus"]
     raw = has_raw(capability)
@@ -180,24 +205,51 @@ def get_plan_scenarios(cap: str = "", caller: Caller = "agent") -> ToolResult:
     data = {"scenarios": items, "warnings": flow.scenario_warnings(capability.pid),
             "scenario_min": rules.scenario_min, "scenario_max": rules.scenario_max,
             "detail_level": "raw" if raw else "derived", "rule_version": rules.version}
+    if not raw:
+        data = hide_amounts(data)      # 使用者取的方案、目標名稱可能寫了金額
     log_access(capability, "get_plan_scenarios", "R" if raw else "D", ["scenarios"], None, caller)
     return ok("get_plan_scenarios", SOURCE, data)
 
 
+def _scenario_view(profile_id: str, view: ScenarioView) -> dict:
+    """方案設計員、取捨草擬員、評分員的輸入（都不含金額）；還沒有方案可用時丟出 flow.StepError。"""
+    from shared.plan import flow
+
+    if view == "alt":
+        # 指標、目標與排序由 get_plan_summary 的 report 檢視提供，這裡只給其餘欄位
+        return {k: v for k, v in flow.alt_input(profile_id).items() if k not in ("metrics", "goals", "ranking")}
+    if view == "tradeoff":
+        return flow.tradeoff_input(profile_id)
+    return flow.grader_input(profile_id)
+
+
 @tool_function(SOURCE)
-def validate_plan_profile(cap: str = "", caller: Caller = "agent") -> ToolResult:
+def validate_plan_profile(cap: str = "", caller: Caller = "agent", view: ProfileView = "") -> ToolResult:
     """檢查使用者的理財資料是否完整、有沒有可疑的數字（完整度、缺少的項目、需要確認的異常值）。
 
     Args:
         cap: 能力憑證（由系統綁定）
         caller: 呼叫者（由系統綁定）
+        view: 檢視方式（由系統綁定）
     """
     try:
         capability = authorize(cap, "D")
     except CapabilityError as exc:
         return _forbidden("validate_plan_profile", exc)
-    data = service.validate(service.require_profile(capability.pid)).data
-    log_access(capability, "validate_plan_profile", "D", ["completeness"], None, caller)
+    profile = service.require_profile(capability.pid)
+    raw = has_raw(capability)
+    if view == "intake":
+        from shared.plan import flow, intake
+
+        # 第 2 步的草稿還沒確認寫入，但已經算蒐集到：摘要與缺少項目都以「檔案＋草稿」計算
+        current = intake.effective(profile, flow.load_state(capability.pid)[1].intake_draft)
+        data = _view_data({**service.validate(current).data, "collected": intake.collected_summary(current)}, raw)
+        log_access(capability, "validate_plan_profile", "R" if raw else "D", ["completeness", "collected"], None, caller)
+        return ok("validate_plan_profile", SOURCE, data)
+    data = service.validate(profile).data
+    if not raw:
+        data = hide_amounts(data)      # 異常值的說明可能含收入金額
+    log_access(capability, "validate_plan_profile", "R" if raw else "D", ["completeness"], None, caller)
     return ok("validate_plan_profile", SOURCE, data)
 
 

@@ -15,15 +15,17 @@ from typing import Literal
 from fastmcp import FastMCP
 
 from servers.common import failed, ok, register_tools, run_stdio, tool_function
-from servers.plan_common import CapabilityError, authorize, has_raw, log_access
+from servers.plan_common import CapabilityError, PlanCaller, authorize, has_raw, hide_amounts, log_access
 from shared.life import review as life_review
 from shared.life import service as life
+from shared.life.rules import load_rules
 from shared.plan import flow
 from shared.schemas import ToolResult
 
 SERVER_NAME = "finlit-practice"
 SOURCE = "plan:practice"
-Caller = Literal["agent", "coordinator"]
+Caller = PlanCaller
+ReviewView = Literal["", "reviewer"]      # reviewer：年終評等，加上燈號門檻（docs/spec/architecture_client.md 第 2.1 節）
 
 
 def _forbidden(tool: str, exc: CapabilityError) -> ToolResult:
@@ -137,12 +139,13 @@ def get_behaviors(cap: str = "", caller: Caller = "agent") -> ToolResult:
 
 
 @tool_function(SOURCE)
-def get_life_review(cap: str = "", caller: Caller = "agent") -> ToolResult:
+def get_life_review(cap: str = "", caller: Caller = "agent", view: ReviewView = "") -> ToolResult:
     """讀取年終資產盤點：五項指標的燈號、行為紀錄與參考等第（投資行為在行為紀錄中，不亮燈）（完成 12 個月後才有）。
 
     Args:
         cap: 能力憑證（由系統綁定）
         caller: 呼叫者（由系統綁定）
+        view: 檢視方式（由系統綁定）
     """
     try:
         capability = authorize(cap, "D")
@@ -152,6 +155,9 @@ def get_life_review(cap: str = "", caller: Caller = "agent") -> ToolResult:
         return failed("get_life_review", SOURCE, "NOT_FOUND: 還沒完成 12 個月")
     raw = has_raw(capability)
     data = life_review.review_input(life.year_end(capability.pid), raw)
+    if view == "reviewer":
+        data["thresholds"] = life_review.thresholds(load_rules())
+        data = data if raw else hide_amounts(data)
     log_access(capability, "get_life_review", "R" if raw else "D", ["life_review"], None, caller)
     return ok("get_life_review", SOURCE, data)
 
