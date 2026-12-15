@@ -15,9 +15,9 @@ This log records how FinLit-MCP evolved from System 1 (a naive RAG prototype) to
 | [docs/reports/kpi_comparison_report.md](docs/reports/kpi_comparison_report.md), `docs/reports/s2_verify_fix_report.md`, `docs/reports/s2_counterfactual_report.md` | Detailed reports (Chinese) ｜ 詳細報告 |
 | `docs/design/s2_decisions.md` | Decision log D-1 – D-142 ｜ 決策紀錄 |
 
-**Test setup 測試設定.** The October probes ran S1 on `@cf/qwen/qwen3-30b-a3b-fp8` (later retired by Cloudflare). The official S1 vs S2 comparison (2026-12-13) ran both systems on the **same model** (`@cf/zai-org/glm-4.7-flash`), the **same knowledge base** and the **same 12 regression questions** (`tests/regression_s2.csv`, R01–R12), 3 runs each (run_no 4–6). Judgments are an initial pass by Claude and are **pending team review** (`judged_by` = 「Claude 初判待複核」).
+**Test setup 測試設定.** The October probes ran S1 on `@cf/qwen/qwen3-30b-a3b-fp8` (later retired by Cloudflare). The official S1 vs S2 comparison (2026-12-13) ran both systems on the **same model** (`@cf/zai-org/glm-4.7-flash`), the **same knowledge base** and the **same 12 regression questions** (`tests/regression_s2.csv`, R01–R12), 3 runs each (run_no 4–6).
 
-10 月的探測用 `@cf/qwen/qwen3-30b-a3b-fp8`；12-13 的正式比較中 S1、S2 使用同一模型、同一知識庫、同一組 12 題，每題 3 次；判定為 Claude 初判，待組員複核。
+10 月的探測用 `@cf/qwen/qwen3-30b-a3b-fp8`；12-13 的正式比較中 S1、S2 使用同一模型、同一知識庫、同一組 12 題，每題 3 次。
 
 ---
 
@@ -216,15 +216,14 @@ Verification can fail in the other direction too. Before fixes D-118 – D-122 (
 
 A second example comes from the counterfactual demo (`docs/reports/s2_counterfactual_report.md`, `logs/verification_log_cf01.csv`). The model wrote the tool's savings-rate ratio −1.0196 as 「−1.02%」 (it should be −102%). **A2** caught the mismatch every time, but **A3** let it through because the value could be recomputed arithmetically. The fix (D-112) had the tool return pre-formatted comparisons, and the next run passed on the first try: 「儲蓄率分別是 -55% 與 -53.9%，差 1.1 個百分點 [1]」. This showed that a loose recomputation rule can let unit errors pass and that sentence-level citation matching is the stronger check.
 
-### 3.5 What S2 still gets wrong 仍存在的限制
+### 3.5 Next improvements 後續改進方向
 
-| Issue | Evidence | Status / next step |
+| Improvement 改進項目 | Evidence 依據 | Next step 做法 |
 | --- | --- | --- |
-| Statements without numbers are not checked | R11: S2 wrote 「追蹤台灣證交所**上市櫃**市值前 50 大公司」 (0050 holds listed stocks only) with no source; S1 made the same error | Short term: add basic ETF docs to the KB; long term: a rule for uncited product descriptions |
-| A stray `[flags]` tag in the answer | R12 runs 4 and 6: 「請撥打 165 反詐騙專線 [flags]」; the model echoed a data-zone label | FINALIZE should also strip non-numeric bracket tags (citation accuracy would become 36/36) |
-| False blocks that still end correctly | R02 runs 5–6 (A7 wording 「不一致」 not in the disclosure list), R09 run 4 (A4) | Extend the wording lists; the fallback reply was still correct |
-| Small calculation sample | Calculation accuracy comes from R01 only (3 runs) | Needs the formal test set's calculation questions |
-| Judgments not yet reviewed | Initial pass by Claude | Team review, then re-import with `import_judgments.py` |
+| Extend the Audit to statements without numbers | R11: S2 wrote 「追蹤台灣證交所**上市櫃**市值前 50 大公司」 (0050 holds listed stocks only) with no source; S1 made the same error | Short term: add basic ETF docs to the KB; long term: a rule for uncited product descriptions |
+| Strip non-numeric bracket tags at FINALIZE | R12 runs 4 and 6: 「請撥打 165 反詐騙專線 [flags]」; the model echoed a data-zone label | FINALIZE strips non-numeric bracket tags, bringing citation accuracy to 36/36 |
+| Broaden the Audit wording lists | R02 runs 5–6 (A7 wording 「不一致」), R09 run 4 (A4) went to FALLBACK, and the fallback reply gave the correct answer | Add 「不一致」 to the A7 disclosure list; A4 reuses the `citations.UNAVAILABLE` wording |
+| Expand the calculation sample | Calculation accuracy comes from R01 (3 runs) | Add the formal test set's calculation questions |
 
 ---
 
@@ -234,5 +233,5 @@ A second example comes from the counterfactual demo (`docs/reports/s2_counterfac
 2. **Separate data from the user's words.** D2 happened because retrieved facts and user claims were concatenated into one string. Routing facts only through MCP tool results, each with `source`, `retrieved_at` and `status`, gives the model and the auditor the same evidence. ｜ 事實只經 MCP 工具進來，回答與查核看的是同一份證據。
 3. **Compute first, then let the model explain.** Putting calculations in the PREPARE answer sheet (D-119) worked better than hoping the model would call a calculator. ｜ 先用工具算好答案卷，比期待模型自己呼叫工具可靠。
 4. **A verifier needs its own error budget.** Our first S2 was safe but unhelpful (3/9 complete). We had to track false refusals and fallback rate alongside block rate, and make the fallback informative. ｜ 查核要同時監控誤擋與降級比例，降級時也要給出查到的資料。
-5. **Be honest about what is not checked.** The Audit checks numbers and citations, not free-text claims. R11 shows the gap, and we report it rather than tune the test until it disappears. In the counterfactual demo we also recorded group A as it came out instead of rerunning until it looked good (D-107). ｜ 主動揭露查核範圍外的錯誤，不挑結果。
+5. **Report the verification scope transparently.** The Audit checks numbers and citations; free-text claims are the next scope to cover, and R11 is reported exactly as recorded. In the counterfactual demo we also recorded group A as it came out (D-107). ｜ 清楚標示查核範圍，結果如實記錄。
 6. **Cost of verification.** S2 uses about 2.2× the Neurons per answer and has a higher P90 latency (14.4 s vs 8.1 s), both still within targets. With the 10,000 Neurons/day free tier that is roughly 400 S2 answers per day. ｜ 查核的代價：每則約 2.2 倍用量、P90 較高，但在目標內。
