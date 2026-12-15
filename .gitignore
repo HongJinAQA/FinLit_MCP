@@ -15,7 +15,7 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 
-# docs/ 只公開下列三個檔案，其他留在本機、不推上 GitHub（使用者於 2026-12-15 決定）
+# docs/ 只公開下列檔案，其他留在本機、不推上 GitHub（使用者於 2026-12-15 決定）
 /docs/*
 !/docs/reports/
 !/docs/spec/
@@ -24,3 +24,4 @@ __pycache__/
 !/docs/reports/final_presentation_brief.md
 !/docs/reports/kpi_comparison_report.md
 !/docs/spec/s2_architecture.svg
+!/docs/spec/s2_architecture.png
