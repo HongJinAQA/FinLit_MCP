@@ -2,12 +2,13 @@
 
 純函式：不呼叫 LLM、不連網、不讀寫資料庫（資料庫讀取在 daily_service.counterfactual）。
 兩條路線都用同一個 DayContext 從第 0 天重跑（D-100），所以 _rand、月度卡片與連鎖事件的種子都相同；
-改變的只有第 N 天的那個選擇，以及它引起的後果。
+改變的只有第 N 天的那個選擇，以及它引起的後果。規則版本由 DayContext.version 決定：版本 2 的自動事件由引擎重新產生，
+季度會議照原本的輸入套用，不可行時改為「維持」並記在 skipped（docs/spec/architecture_client.md 第 4.7 節）。
 """
 
 from pydantic import BaseModel
 
-from shared.life import days, review
+from shared.life import days, meetings, review
 from shared.life.days import (
     FREE_OPTION,
     ChoiceInput,
@@ -18,7 +19,7 @@ from shared.life.days import (
     DayState,
     PendingChoice,
 )
-from shared.life.models import LifeState, MonthLog
+from shared.life.models import LifeState, MeetingInput, MonthLog
 from shared.life.review import Indicator
 from shared.plan import calc
 
@@ -44,7 +45,7 @@ class SkippedInput(BaseModel):
     """重跑時因為失敗而跳過的操作。"""
 
     day: int
-    kind: str                          # trade／save／withdraw／repay／…；choice（沿用的選擇不能用）；order（預約單沒有成交）
+    kind: str                          # trade／save／withdraw／repay／…；choice（沿用的選擇不能用）；order（預約單沒有成交）；meeting（會議的調整不可行）
     text: str
     reason: str
 
@@ -201,6 +202,18 @@ def _choose(state: DayState, log: DayLog, ctx: DayContext, original: DayLog | No
     return days.resolve_choice(state, log, ChoiceInput(option_id=option_id), ctx)
 
 
+def _meet(state: DayState, log: DayLog, ctx: DayContext, original: MeetingInput | None,
+          notes: ReplayNotes) -> tuple[DayState, DayLog]:
+    """照原本的輸入完成今天的季度會議；調整不可行（例如結餘變少）時改為維持，並記在 skipped。"""
+    if original is not None:
+        try:
+            return meetings.resolve_meeting(state, log, original, ctx)
+        except DayError as exc:
+            notes.skipped.append(SkippedInput(day=log.day, kind="meeting", text="季度會議的調整", reason=str(exc)))
+    keep = MeetingInput(decision="keep", reason=original.reason if original is not None else "（沒有紀錄）")
+    return meetings.resolve_meeting(state, log, keep, ctx)
+
+
 def _failed_orders(log: DayLog) -> list[str]:
     """當天沒有成交的預約單（order_failed 的文字）。"""
     return [a.text for a in log.actions if a.kind == "order_failed"]
@@ -217,6 +230,19 @@ def _apply_inputs(state: DayState, log: DayLog, ctx: DayContext, inputs: list[Da
             notes.skipped.append(SkippedInput(day=log.day, kind=day_input.action.kind,
                                               text=_action_text(day_input, ctx), reason=str(exc)))
     return state, log
+
+
+def _steps(original: DayLog | None) -> list[DayInput]:
+    """那一天重跑的順序：照原本的輸入；原本沒有選擇時先選擇（D-113），原本沒有會議時最後開會。"""
+    choose, meet = DayInput(kind="choice"), DayInput(kind="meeting")
+    if original is None:
+        return [choose, meet]
+    before, after = split_actions(original)
+    recorded = [i for i in original.inputs if i.kind == "meeting"]
+    if not recorded:
+        return [*before, choose, *after, meet]
+    steps = list(original.inputs)
+    return steps if any(i.kind == "choice" for i in steps) else [choose, *steps]
 
 
 def replay(ctx: DayContext, day0: DayState, logs: list[DayLog], change: tuple[int, str] | None = None) -> Route:
@@ -237,13 +263,16 @@ def replay(ctx: DayContext, day0: DayState, logs: list[DayLog], change: tuple[in
         if result.month_log is not None:
             months.append(result.month_log)
         original = originals.get(log.day)
-        before, after = split_actions(original) if original is not None else ([], [])
-        state, log = _apply_inputs(state, log, ctx, before, notes)
-        if state.pending is not None:
-            state, log = _choose(state, log, ctx, original, change, notes)
-        elif original is not None and original.event is not None and change is not None and log.day > change[0]:
-            notes.diverged_days.append(log.day)
-        state, log = _apply_inputs(state, log, ctx, after, notes)
+        for day_input in _steps(original):
+            if day_input.kind == "action":
+                state, log = _apply_inputs(state, log, ctx, [day_input], notes)
+            elif day_input.kind == "meeting":
+                if state.meeting is not None:
+                    state, log = _meet(state, log, ctx, day_input.meeting, notes)
+            elif state.pending is not None:
+                state, log = _choose(state, log, ctx, original, change, notes)
+            elif original is not None and original.event is not None and change is not None and log.day > change[0]:
+                notes.diverged_days.append(log.day)
         before = _failed_orders(original) if original is not None else []
         for text in _failed_orders(log):
             if text in before:
@@ -309,9 +338,9 @@ def diff(original: RouteEnd, alternative: RouteEnd) -> dict:
 
 
 def _same_end(route: Route, stored_end: DayState) -> bool:
-    """照原本輸入重跑的年底狀態是否和存檔一致（帳面與統計）。"""
+    """照原本輸入重跑的年底狀態是否和存檔一致（帳面、統計與季度會議）。"""
     end = route.states[-1]
-    return end.life == stored_end.life and end.stats == stored_end.stats
+    return end.life == stored_end.life and end.stats == stored_end.stats and end.meetings == stored_end.meetings
 
 
 def counterfactual(ctx: DayContext, day0: DayState, logs: list[DayLog], stored_end: DayState, day: int,
