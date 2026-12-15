@@ -5,7 +5,7 @@
   在常駐背景執行緒的 asyncio 迴圈中維持連線；call() 是同步函式。
 - InProcessCaller：直接呼叫 servers/*.py 的普通函式，不啟動子行程；單元測試與 mcp.transport 為 inprocess 時使用。
 
-綁定參數（servers/common.BOUND_PARAMS：user_id、account_id、caller）：
+綁定參數（servers/common.BOUND_PARAMS：user_id、account_id、caller、cap、view）：
 - openai_tools() 把它們從提供給 LLM 的工具定義中移除。
 - call(tool, args, bound) 先丟掉 args 中所有綁定參數名稱，再放入 bound 中該工具接受的鍵，
   所以 LLM 送來的同名參數一律無效；bound 中工具不接受的鍵會被忽略（Coordinator 可以每次都傳同一組 bound）。
@@ -38,7 +38,7 @@ from pydantic import BaseModel
 
 from servers.common import BOUND_PARAMS, COORDINATOR_ONLY, failed
 from shared.config import PROJECT_ROOT, load_config
-from shared.schemas import ToolCallRecord, ToolResult
+from shared.schemas import HelperName, ToolCallRecord, ToolResult
 
 # Server 名稱 → 模組（python -m 的參數）
 SERVER_MODULES: dict[str, str] = {
@@ -64,7 +64,7 @@ RESOURCE_SCHEMES: dict[str, str] = {
     "plan": "finlit-plan",
 }
 
-CallerRole = Literal["coordinator", "agent", "audit"]
+CallerRole = Literal["coordinator", "agent", "audit"] | HelperName
 
 
 class MCPStartError(RuntimeError):

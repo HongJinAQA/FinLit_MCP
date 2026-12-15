@@ -4,11 +4,14 @@ system 為 None 時讀 config 的 system。S1 路徑呼叫 system1 的同名函�
 兩邊都在函式內才 import，切換時不載入另一邊的模組。
 """
 
-from typing import Literal, Optional
+from typing import TYPE_CHECKING, Literal, Optional
 
 from shared.config import load_config
 from shared.schemas import AnswerResult, CoachResult, Turn
 from shared.sim.models import Order
+
+if TYPE_CHECKING:
+    from system2.mcp_client import ToolCaller
 
 SystemName = Literal["S1", "S2"]
 Trigger = Literal["chat", "pre_trade", "round_review"]
@@ -71,6 +74,7 @@ def coach_reply(
 
 
 # ---------------------------------------------------------------- 理財規劃練習室（只有 System 2）
+# 輔助 Agent 的 caller 省略時用行程內共用的 MCP Client（第一次使用時啟動 Server）；畫面不必傳。
 
 
 def plan_reply(profile_id: str, session_id: str, step: int, trigger: str, message: str,
@@ -85,46 +89,47 @@ def plan_reply(profile_id: str, session_id: str, step: int, trigger: str, messag
                          counterfactual=counterfactual)
 
 
-def plan_intake(profile_id: str, session_id: str, message: str, history: list[Turn]):
+def plan_intake(profile_id: str, session_id: str, message: str, history: list[Turn],
+                caller: "Optional[ToolCaller]" = None):
     """第 2 步的資料蒐集員（docs/spec/architecture_flow.md 第 7 節）；回傳 system2.plan_answer.IntakeReply，永遠不丟例外。"""
     from system2.plan_answer import plan_intake as s2_plan_intake
 
-    return s2_plan_intake(profile_id, session_id, message, history)
+    return s2_plan_intake(profile_id, session_id, message, history, caller=caller)
 
 
-def plan_report(profile_id: str, rerun: bool = False) -> dict | None:
+def plan_report(profile_id: str, rerun: bool = False, caller: "Optional[ToolCaller]" = None) -> dict | None:
     """第 3 步的初步分析報告（docs/spec/architecture_flow.md 第 8 節）；AI 無法使用時回傳範本報告，永遠不丟例外。"""
     from system2.plan_answer import plan_report as s2_plan_report
 
-    return s2_plan_report(profile_id, rerun)
+    return s2_plan_report(profile_id, rerun, caller=caller)
 
 
-def plan_grade_reason(profile_id: str, fields: dict) -> dict | None:
+def plan_grade_reason(profile_id: str, fields: dict, caller: "Optional[ToolCaller]" = None) -> dict | None:
     """第 5 步的結構化理由評分（評分員 v2）；LLM 無法使用時回傳 None（由畫面改用規則評分）。"""
     from system2.plan_answer import plan_grade_reason as s2_grade
 
-    return s2_grade(profile_id, fields)
+    return s2_grade(profile_id, fields, caller=caller)
 
 
-def plan_alt_scenario(profile_id: str) -> dict | None:
+def plan_alt_scenario(profile_id: str, caller: "Optional[ToolCaller]" = None) -> dict | None:
     """第 4 步：AI 依資產與負債提出第二個方案（只有 System 2；AI 無法使用時由程式配）。"""
     from system2.plan_answer import plan_alt_scenario as s2_alt
 
-    return s2_alt(profile_id)
+    return s2_alt(profile_id, caller=caller)
 
 
-def plan_tradeoff_draft(profile_id: str) -> dict | None:
+def plan_tradeoff_draft(profile_id: str, caller: "Optional[ToolCaller]" = None) -> dict | None:
     """第 5 步：AI 草擬「接受的取捨」（只有 System 2；AI 無法使用時由程式草擬）。"""
     from system2.plan_answer import plan_tradeoff_draft as s2_tradeoff
 
-    return s2_tradeoff(profile_id)
+    return s2_tradeoff(profile_id, caller=caller)
 
 
-def life_review(profile_id: str, rerun: bool = False) -> dict | None:
+def life_review(profile_id: str, rerun: bool = False, caller: "Optional[ToolCaller]" = None) -> dict | None:
     """模擬財務人生的年終 AI 評等（只有 System 2）；已有結果時直接回傳，rerun 為 True 時重新評等。"""
     from system2.plan_answer import life_review as s2_life_review
 
-    return s2_life_review(profile_id, rerun)
+    return s2_life_review(profile_id, rerun, caller=caller)
 
 
 def plan_reply_stream(profile_id: str, session_id: str, step: int, trigger: str, message: str,

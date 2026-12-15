@@ -145,11 +145,15 @@ def write_config(path: Path, overrides: dict[str, dict | str]) -> Path:
 def use_temp_config(monkeypatch: object, tmp_path: Path, overrides: dict[str, dict | str] | None = None) -> Path:
     """填入假金鑰，寫出暫存設定檔（資料庫預設為 tmp_path/test.db）並以 FINLIT_CONFIG_PATH 指向它；回傳設定檔路徑。
 
+    mcp.transport 預設為 inprocess：輔助 Agent 沒有傳 caller 時會用 get_caller()，單元測試不啟動 Server 子行程
+    （要測 stdio 的測試自行覆寫或直接建立 StdioCaller）。
+
     呼叫端必須在測試結束時執行 load_config.cache_clear()（通常放在 fixture 的 yield 之後）。
     """
     from shared.config import load_config
 
-    merged: dict[str, dict | str] = {"paths": {"db": str(tmp_path / "test.db")}}
+    merged: dict[str, dict | str] = {"paths": {"db": str(tmp_path / "test.db")},
+                                          "mcp": {"transport": "inprocess"}}
     for key, value in (overrides or {}).items():
         if isinstance(value, dict) and isinstance(merged.get(key), dict):
             merged[key] = {**merged[key], **value}  # type: ignore[dict-item]
