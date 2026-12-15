@@ -629,11 +629,16 @@ def plan_alt_scenario(profile_id: str, llm: LLMFn | None = None, caller: ToolCal
 
 
 def plan_tradeoff_draft(profile_id: str, llm: LLMFn | None = None, caller: ToolCaller | None = None) -> dict | None:
-    """請取捨草擬員草擬「接受的取捨」並存起來；AI 無法使用、讀不到資料或沒通過檢查時用程式的草稿。永遠不丟例外。"""
+    """送出理由之後，請取捨草擬員寫「AI 的對照」並存起來；AI 無法使用、讀不到資料或沒通過檢查時用程式的版本。
+
+    還沒送出理由時不讀資料、不呼叫 LLM，直接回傳 None。永遠不丟例外。
+    """
     from shared.plan import flow
     from system2.agents import tradeoff_writer
 
     try:
+        if not flow.reason_submitted(flow.load_state(profile_id)[1]):
+            return None
         text, failed = _guarded(caller, "tradeoff_writer", profile_id, 5, lambda fetched: tradeoff_writer.draft(
             fetched.of("get_plan_scenarios"), llm or chat_with_tools, _prompt_file("tradeoff_prompt_file")))
         return flow.save_tradeoff_draft(profile_id, text, "llm", failed)

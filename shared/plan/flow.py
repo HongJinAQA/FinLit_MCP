@@ -32,9 +32,8 @@ STEP_TITLES: dict[int, str] = {
 CLIENT_STEP_TITLES: dict[int, str] = {2: "了解客戶"}      # 客戶模式的標題（內部編號不變）
 LIFE_STEP = 6
 LAST_STEP = 6
-# 第 5 步「我的規劃書」不再顯示（試玩回饋，決策 D-140）：選定方案時一併完成，內部編號不變，
-# 畫面上的步驟依序重新編號為 1–5（模擬財務人生顯示為第 5 步）。
-HIDDEN_STEPS = frozenset({5})
+# 不在畫面上顯示的步驟：K4 起六個步驟都顯示（docs/spec/architecture_client.md 第 3 節第 3 點，取代決策 D-140）
+HIDDEN_STEPS: frozenset[int] = frozenset()
 VISIBLE_STEPS = tuple(n for n in STEP_TITLES if n not in HIDDEN_STEPS)
 DISPLAY_NO: dict[int, int] = {n: i for i, n in enumerate(VISIBLE_STEPS, 1)}
 
@@ -45,7 +44,7 @@ def step_title(step: int, client: bool) -> str:
 
 
 def display_no(step: int) -> int:
-    """畫面上顯示的步驟編號（隱藏的第 5 步之後往前遞補）；隱藏的步驟顯示為前一個可見步驟的編號。"""
+    """畫面上顯示的步驟編號（有隱藏的步驟時往前遞補）；隱藏的步驟顯示為前一個可見步驟的編號。"""
     if step in DISPLAY_NO:
         return DISPLAY_NO[step]
     return DISPLAY_NO[max(n for n in VISIBLE_STEPS if n < step)]
@@ -58,6 +57,8 @@ def visible_step(step: int, completed: list[int]) -> int:
     if step in completed:
         return min(n for n in VISIBLE_STEPS if n > step)
     return max(n for n in VISIBLE_STEPS if n < step)
+
+
 FLOW_VERSION = 2
 TOPIC = "cashflow_debt"
 TOPIC_LABEL = "現金流與負債管理（含緊急預備金）"
@@ -70,7 +71,7 @@ TRADEOFF_MAX = 200
 # 結構化理由的三欄：(最少字數, 最多字數)；Y5 刪掉「引用的數字」（決策 D-87）
 REASON_FIELDS: dict[str, tuple[int, int]] = {"goal": (2, 100), "scenario_why": (2, 200), "tradeoff": (2, TRADEOFF_MAX)}
 # number 只用來顯示舊資料
-REASON_LABELS = {"goal": "目標", "number": "引用的數字", "scenario_why": "選擇的方案", "tradeoff": "接受的取捨"}
+REASON_LABELS = {"goal": "目標", "number": "引用的數字", "scenario_why": "為什麼選這個方案", "tradeoff": "接受的取捨"}
 TRADEOFF_WORDS = ("但是", "不過", "風險", "代價", "犧牲", "延後", "萬一", "突發", "放棄", "少了")
 # 需要說明風險時，取捨欄要有的「風險承擔」詞（決策 D-61）
 RISK_WORDS = ("風險", "突發", "萬一", "急用", "預備金", "存款", "回補", "保險", "家人", "緊急")
@@ -103,7 +104,7 @@ class StepState(BaseModel):
     reason_grade: dict | None = None
     emergency_target_months: float | None = None   # 使用者自訂的預備金目標月數；None 用參考下界（決策 D-57）
     alt_scenario: dict | None = None    # AI 的方案：base（產生時你的方案）、by、note、runs、failed（第 16.3 節）
-    tradeoff_draft: dict | None = None  # 接受的取捨草稿：scenario_id、text、by（第 16.4 節）
+    tradeoff_draft: dict | None = None  # AI 的取捨對照：scenario_id、text、by、after_reason（送出理由之後才產生）
     research: dict = {}
     finished: bool = False
 
@@ -444,7 +445,7 @@ def save_scenario(profile_id: str, slot: int | str, allocation: Allocation, name
     state.scenario_saves += 1
     if state.chosen_scenario_id is not None and not any(
             s["id"] == state.chosen_scenario_id for s in db.list_plan_scenarios(profile_id)):
-        state.chosen_scenario_id = None
+        _unchoose(state)       # 選定的方案被新的內容取代：要重新比較並選定
     _save(profile_id, version, state)
     return {"id": sid, "slot": label, "name": _name(name, label), "metrics": metrics.data}
 
@@ -458,6 +459,13 @@ def rename_scenario(profile_id: str, slot: int | str, name: str) -> None:
         raise StepError(f"方案 {label} 還沒有存") from exc
 
 
+def _unchoose(state: StepState) -> None:
+    """取消選定的方案：第 4 步與之後的步驟改回未完成（寫過的理由保留，重新選定後可以修改再送出）。"""
+    state.chosen_scenario_id = None
+    state.completed = [s for s in state.completed if s < 4]
+    state.step = min(state.step, 4)
+
+
 def delete_scenario(profile_id: str, slot: int | str) -> None:
     """刪除一個方案槽；刪掉的是選定的方案時取消選定，並把第 4 步改回未完成。"""
     _require_unlocked(profile_id)
@@ -466,9 +474,7 @@ def delete_scenario(profile_id: str, slot: int | str) -> None:
     chosen = next((s for s in db.list_plan_scenarios(profile_id) if s["chosen"]), None)
     db.delete_plan_scenario(profile_id, label)
     if chosen is not None and chosen["label"] == label:
-        state.chosen_scenario_id = None
-        state.completed = [s for s in state.completed if s < 4]
-        state.step = min(state.step, 4)
+        _unchoose(state)
         _save(profile_id, version, state)
 
 
@@ -688,7 +694,10 @@ def scenario_warnings(profile_id: str) -> list[str]:
 
 
 def choose_scenario(profile_id: str, scenario_id: int) -> StepState:
-    """步驟 4：選定一個方案；已存方案至少 scenario_min 個、兩兩都有差異且都可行才可以選定。"""
+    """步驟 4：選定一個方案並前進到第 5 步；已存方案至少 scenario_min 個、兩兩都有差異且都可行才可以選定。
+
+    換成另一個方案時，第 5 步改回未完成：理由是針對原本的方案寫的，要重新確認後再送出。
+    """
     _require_unlocked(profile_id)
     version, state = load_state(profile_id)
     _require(profile_id, state, 4)
@@ -714,28 +723,12 @@ def choose_scenario(profile_id: str, scenario_id: int) -> StepState:
                      for a, b in combinations(items, 2)},
         "withdrawal": target["withdrawal"].model_dump(), "target_months": target_months(state),
         "target_custom": target_is_custom(state)}}
+    if state.chosen_scenario_id != scenario_id:
+        state.completed = [s for s in state.completed if s != 5]
+        state.research.pop("reason", None)
     state.chosen_scenario_id = scenario_id
     _complete(state, 4)
-    _skip_plan_document(state)
     return _save(profile_id, version, state)
-
-
-def _skip_plan_document(state: StepState) -> None:
-    """第 5 步「我的規劃書」不再顯示（決策 D-140）：選定方案後一併標為完成，停在第 4 步看取捨卡片。"""
-    _complete(state, 5)
-    state.step = 4
-    state.research = {**state.research, "reason": {**state.research.get("reason", {}), "skipped": True}}
-
-
-def finish_plan(profile_id: str) -> StepState:
-    """補完第 5 步（舊資料：改版前選定了方案、還沒寫規劃書）；沒有選定方案時丟出 StepError。"""
-    version, state = load_state(profile_id)
-    if 4 not in state.completed or chosen_scenario(profile_id) is None:
-        raise StepError("請先在第 4 步選定一個方案")
-    if 5 not in state.completed:
-        _skip_plan_document(state)
-        return _save(profile_id, version, state)
-    return state
 
 
 def chosen_scenario(profile_id: str) -> dict | None:
@@ -954,8 +947,16 @@ def apply_risk_cap(grade: dict, tradeoff: str, required: bool) -> dict:
     return capped
 
 
+def reason_submitted(state: StepState) -> bool:
+    """規劃師是否已經送出第 5 步的三欄理由；改版前略過規劃書（或只有舊版的一段理由）時為 False。"""
+    return 5 in state.completed and bool((state.reason_struct or {}).get("scenario_why"))
+
+
 def submit_reason(profile_id: str, fields: dict[str, Any], grade: dict | None = None) -> StepState:
-    """步驟 5：送出結構化理由；grade 為評分員的結果，沒有時用規則評分。"""
+    """步驟 5：送出結構化理由；grade 為評分員的結果，沒有時用規則評分。
+
+    送出前產生的取捨草稿（改版前的舊資料）作廢：AI 的對照只能在送出之後產生。
+    """
     _require_unlocked(profile_id)
     errors = validate_reason(fields)
     if errors:
@@ -968,8 +969,10 @@ def submit_reason(profile_id: str, fields: dict[str, Any], grade: dict | None = 
     profile = service.require_profile(profile_id)
     clean = {key: str(fields[key]).strip()[:REASON_FIELDS[key][1]] for key in REASON_FIELDS}
     verified = verify_number(clean["scenario_why"], profile)
-    draft = current_tradeoff_draft(profile_id)
-    from_ai = draft is not None and draft["text"].strip() == clean["tradeoff"]
+    draft = state.tradeoff_draft or {}
+    from_ai = draft.get("scenario_id") == state.chosen_scenario_id and draft.get("text", "").strip() == clean["tradeoff"]
+    if not draft.get("after_reason"):
+        state.tradeoff_draft = None
     risk_required = bool(risk_note_required(profile_id))
     clean.update({"scenario": chosen["name"], "number_verified": verified, "risk_note_required": risk_required})
     final = dict(grade) if grade else rule_grade_reason(clean, verified)
@@ -984,7 +987,7 @@ def submit_reason(profile_id: str, fields: dict[str, Any], grade: dict | None = 
     return _save(profile_id, version, state)
 
 
-# ---------------------------------------------------------------- 步驟 5：接受的取捨草稿（第 16.4 節）
+# ---------------------------------------------------------------- 步驟 5：AI 的取捨對照（送出理由之後）
 
 
 def other_scenario(profile_id: str) -> dict | None:
@@ -1038,7 +1041,12 @@ def _comparisons(chosen: dict, other: dict) -> list[dict]:
 
 
 def tradeoff_input(profile_id: str) -> dict:
-    """給取捨草擬員的輸入（不含金額）：選定方案、另一個方案、比較與 risk_note_required。"""
+    """給取捨草擬員的輸入（不含金額）：選定方案、另一個方案、比較與 risk_note_required。
+
+    規劃師還沒送出自己的理由時丟出 StepError：AI 的對照不能在他自己想之前出現。
+    """
+    if not reason_submitted(load_state(profile_id)[1]):
+        raise StepError("請先寫完並送出你的理由，再看 AI 的對照")
     chosen = chosen_scenario(profile_id)
     if chosen is None:
         raise StepError("請先在第 4 步選定一個方案")
@@ -1050,21 +1058,31 @@ def tradeoff_input(profile_id: str) -> dict:
             "risk_note_required": bool(risk_note_required(profile_id))}
 
 
-def template_tradeoff(inp: dict) -> str:
-    """程式寫的取捨草稿：選定方案比較晚達成的項目；需要說明風險時加上突發支出的承擔方式。"""
+def template_tradeoff(inp: dict, client: bool = False) -> str:
+    """程式寫的取捨：選定方案比較晚達成的項目；需要說明風險時加上突發支出的承擔方式。
+
+    client 為 True（替客戶規劃）時以「這個方案」為主詞、描述客戶要接受什麼，不用第一人稱。
+    """
     other = (inp.get("other") or {}).get("name", "另一個方案")
     later = [c for c in inp["comparisons"] if c.get("later_months")]
     parts = [f"{c['item']}比「{other}」晚 {c['later_months']} 個月" for c in later[:2]]
     missing = [c["item"] for c in inp["comparisons"] if "chosen_month" in c and c["chosen_month"] is None
                and c["other_month"] is not None]
     parts += [f"{item}在試算期間內沒有達成" for item in missing[:1]]
-    text = ("選這個方案，我接受" + "、".join(parts) + "。") if parts else "這個方案沒有比另一個方案晚達成的項目，但每月結餘都已分完。"
+    if client:
+        text = ("這個方案讓客戶要接受" + "、".join(parts) + "。") if parts \
+            else "這個方案沒有比另一個方案晚達成的項目，但每月可分配的錢都已分完。"
+    else:
+        text = ("選這個方案，我接受" + "、".join(parts) + "。") if parts \
+            else "這個方案沒有比另一個方案晚達成的項目，但每月結餘都已分完。"
+    risk = "，客戶要先想好從哪裡拿錢、之後怎麼補回來。" if client \
+        else "，我會先暫停投資和目標儲蓄，把錢補回預備金。"
     shock = next((c for c in inp["comparisons"] if "chosen" in c), None)
     if shock is not None:
-        text += f"萬一遇到突發支出，預備金約剩 {shock['chosen']:.1f} 個月"
-        text += "，我會先暫停投資和目標儲蓄，把錢補回預備金。" if inp.get("risk_note_required") else "。"
+        text += f"萬一遇到突發支出，{'客戶的' if client else ''}預備金約剩 {shock['chosen']:.1f} 個月"
+        text += risk if inp.get("risk_note_required") else "。"
     elif inp.get("risk_note_required"):
-        text += "萬一遇到突發支出，我會先暫停投資和目標儲蓄，把錢補回預備金。"
+        text += "萬一遇到突發支出，客戶的預備金會比較少" + risk if client else "萬一遇到突發支出" + risk
     return text[:TRADEOFF_MAX]
 
 
@@ -1082,24 +1100,25 @@ def check_tradeoff(text: str, inp: dict) -> list[str]:
 
 
 def current_tradeoff_draft(profile_id: str) -> dict | None:
-    """目前選定方案的取捨草稿；換了選定的方案或還沒產生時為 None。"""
+    """選定方案的 AI 取捨對照；還沒送出理由、換了選定的方案或還沒產生時為 None。"""
     state = load_state(profile_id)[1]
     draft = state.tradeoff_draft
-    if not draft or draft.get("scenario_id") != state.chosen_scenario_id:
+    if not draft or not reason_submitted(state) or draft.get("scenario_id") != state.chosen_scenario_id:
         return None
     return draft
 
 
 def save_tradeoff_draft(profile_id: str, text: str | None, by: str = "llm", failed: list[str] | None = None) -> dict:
-    """存取捨草稿：text 為 None 或沒通過檢查時用程式的草稿。回傳草稿。"""
+    """存 AI 的取捨對照：text 為 None 或沒通過檢查時用程式的版本。還沒送出理由時丟出 StepError。"""
     inp = tradeoff_input(profile_id)
     failed = list(failed or [])
     if text is not None:
         failed += check_tradeoff(text, inp)
     if text is None or failed:
-        text, by = template_tradeoff(inp), "rule"
+        text, by = template_tradeoff(inp, service.require_profile(profile_id).is_client), "rule"
     version, state = load_state(profile_id)
-    state.tradeoff_draft = {"scenario_id": state.chosen_scenario_id, "text": text.strip(), "by": by, "failed": failed}
+    state.tradeoff_draft = {"scenario_id": state.chosen_scenario_id, "text": text.strip(), "by": by, "failed": failed,
+                            "after_reason": True}
     _save(profile_id, version, state)
     return state.tradeoff_draft
 

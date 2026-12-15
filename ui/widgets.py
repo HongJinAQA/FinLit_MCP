@@ -197,7 +197,7 @@ CARD_CSS = """<style>
                          flex-wrap: wrap; }
 .fl-card .fl-card-title { font-weight: 600; }
 .fl-card .fl-card-value { font-size: 1.35rem; font-weight: 700; overflow-wrap: anywhere; }
-.fl-card .fl-card-text { margin-top: 0.35rem; line-height: 1.55; }
+.fl-card .fl-card-text { margin-top: 0.35rem; line-height: 1.55; white-space: pre-line; }
 .fl-card .fl-card-ref { margin-top: 0.35rem; font-size: 0.8rem; opacity: 0.7; }
 </style>"""
 

@@ -105,7 +105,7 @@ def plan_report(profile_id: str, rerun: bool = False, caller: "Optional[ToolCall
 
 
 def plan_grade_reason(profile_id: str, fields: dict, caller: "Optional[ToolCaller]" = None) -> dict | None:
-    """第 5 步的結構化理由評分（評分員 v2）；LLM 無法使用時回傳 None（由畫面改用規則評分）。"""
+    """第 5 步的結構化理由評分（評分員）；LLM 無法使用時回傳 None（由畫面改用規則評分）。"""
     from system2.plan_answer import plan_grade_reason as s2_grade
 
     return s2_grade(profile_id, fields, caller=caller)
@@ -119,7 +119,7 @@ def plan_alt_scenario(profile_id: str, caller: "Optional[ToolCaller]" = None) ->
 
 
 def plan_tradeoff_draft(profile_id: str, caller: "Optional[ToolCaller]" = None) -> dict | None:
-    """第 5 步：AI 草擬「接受的取捨」（只有 System 2；AI 無法使用時由程式草擬）。"""
+    """第 5 步送出理由之後：AI 的取捨對照（只有 System 2；AI 無法使用時由程式撰寫）；還沒送出時回傳 None。"""
     from system2.plan_answer import plan_tradeoff_draft as s2_tradeoff
 
     return s2_tradeoff(profile_id, caller=caller)

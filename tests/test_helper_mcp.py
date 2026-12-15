@@ -49,7 +49,7 @@ def temp_db(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
 
 
 def _self_profile() -> str:
-    """自己的數字模式（預設沒有 R），名稱與擔心的事都寫了金額，走到第 5 步並存好兩個方案。"""
+    """自己的數字模式（預設沒有 R），名稱與擔心的事都寫了金額，存好兩個方案、走完第 5 步。"""
     pid = service.create_profile("self").profile_id
     flow.complete_scope(pid, True)
     service.save_profile(PlanProfile(**{
@@ -68,6 +68,7 @@ def _self_profile() -> str:
     chosen = two_scenarios(pid)
     flow.rename_scenario(pid, 1, "每月存5千")
     flow.choose_scenario(pid, chosen)
+    flow.submit_reason(pid, REASON)                 # 取捨草擬員只在送出理由之後執行
     return pid
 
 

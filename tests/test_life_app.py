@@ -537,7 +537,7 @@ def test_coach_panel_survives_auto_advance() -> None:
     app = _app(pid)
     _button(app, "開始模擬").click().run()
     assert any("scrollTo({top: 0})" in s for s in _scripts(app))             # 開始模擬捲回頂端
-    _button(app, "問教練").click().run()
+    _button(app, "問督導").click().run()
     chat = app.chat_input(key="plan_chat_input")
     before = (chat.proto.id, _coach_path(app))
     start = daily.today(pid).state.day
@@ -682,7 +682,7 @@ def test_meeting_stops_timer_and_keeps_typed_reason(monkeypatch: pytest.MonkeyPa
         app.session_state["life_last_tick"] = 0.0
         app.run()
         assert app.text_area(key="life_meeting_reason_1").value == "預備金比上次少"
-    _button(app, "問督導").click().run()
+    app.button(key="life_meeting_ask_1").click().run()        # 右下角的圓形按鈕也叫「問督導」
     assert not app.exception and len(asked) == 1 and "第 1 次季度會議" in asked[0] and "預備金比上次少" not in asked[0]
     _button(app, "⏸ 暫停並調整").click().run()
     assert app.text_area(key="life_meeting_reason_1").value == "預備金比上次少"
