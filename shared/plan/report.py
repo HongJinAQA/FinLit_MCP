@@ -29,6 +29,7 @@ WORRY_KEYWORDS: dict[str, tuple[str, ...]] = {
     "protection_gap": ITEM_KEYWORDS["insurance"],
     "goals": ITEM_KEYWORDS["goal_saving"],
 }
+CLIENT_CLOSING = "以上是{name}目前的狀況；想調整你的判斷，可以回第 2 步。"
 CLOSING = "以上的資料與重點正確嗎？有不對的地方可以回第 2 步修改，或在下面調整你的排序。"
 MONEY_KEYS = {"high_interest_debt"}      # value 是金額的指標（沒有 R 權限時不給 AI）
 DISPLAY_HAS_MONEY = {"high_interest_debt", "goals"}   # display 文字含金額的指標（沒有 R 權限時不給 display）
@@ -74,7 +75,8 @@ def _months_sentence(value: float | None, rules: PlanRules) -> str:
 
 
 def template_items(profile: PlanProfile, rules: PlanRules) -> list[dict]:
-    """範本報告的七段說明：由程式依指標填入固定句型（數字與畫面相同）。"""
+    """範本報告的七段說明：由程式依指標填入固定句型（數字與畫面相同）；客戶模式以客戶的名字稱呼。"""
+    owner = profile.owner
     s = calc.summarize(profile, rules).data
     by_key = {m["key"]: m for m in calc.report_metrics(profile, rules)}
 
@@ -82,15 +84,16 @@ def template_items(profile: PlanProfile, rules: PlanRules) -> list[dict]:
         return LIGHT_TEXT[by_key[key]["light"]]
 
     texts: dict[str, str] = {}
-    texts["savings_rate"] = (f"你的每月結餘是 {calc.fmt(s['surplus'])} 元，結餘率 {calc.pct(s['savings_rate'])}，"
+    texts["savings_rate"] = (f"{owner}的每月結餘是 {calc.fmt(s['surplus'])} 元，結餘率 {calc.pct(s['savings_rate'])}，"
                              f"落在{light('savings_rate')}（{by_key['savings_rate']['reference']}）。")
     texts["emergency_months"] = _months_sentence(s["emergency_months"], rules)
     texts["debt_service"] = (f"每月最低還款佔收入 {calc.pct(s['debt_service_ratio'])}，落在{light('debt_service')}"
                              f"（{by_key['debt_service']['reference']}）。")
     if s["debt_to_asset_ratio"] is None:
-        texts["debt_to_asset"] = "你沒有列出資產，負債比無法計算。" if s["debt_total"] else "你沒有負債，也沒有列出資產。"
+        texts["debt_to_asset"] = (f"{owner}沒有列出資產，負債比無法計算。" if s["debt_total"]
+                                  else f"{owner}沒有負債，也沒有列出資產。")
     elif s["debt_total"] == 0:
-        texts["debt_to_asset"] = "你沒有負債，負債比是 0.0%。"
+        texts["debt_to_asset"] = f"{owner}沒有負債，負債比是 0.0%。"
     else:
         texts["debt_to_asset"] = (f"負債比是 {calc.pct(s['debt_to_asset_ratio'])}，落在{light('debt_to_asset')}"
                                   f"（{by_key['debt_to_asset']['reference']}）。")
@@ -104,10 +107,10 @@ def template_items(profile: PlanProfile, rules: PlanRules) -> list[dict]:
     texts["protection_gap"] = (f"目前沒有{'、'.join(gap)}，保障缺口落在{light('protection_gap')}。" if gap
                                else "醫療險與意外險都已具備，沒有保障缺口。")
     if not profile.goals:
-        texts["goals"] = "你還沒有設定目標。"
+        texts["goals"] = f"{owner}還沒有設定目標。"
     else:
         names = "、".join(f"「{g.name}」" for g in profile.goals)
-        need = f"你的目標{names}每月需要 {calc.fmt(s['goal_monthly_need'])} 元"
+        need = f"{owner}的目標{names}每月需要 {calc.fmt(s['goal_monthly_need'])} 元"
         ratio = s["goal_need_ratio"]
         texts["goals"] = need + (f"，佔每月結餘 {calc.pct(ratio)}。" if ratio is not None else "，但每月結餘不是正數。")
     return [{"key": key, "text": texts[key]} for key in calc.REPORT_KEYS]
@@ -117,11 +120,12 @@ def ranking_note(profile: PlanProfile) -> str:
     """把使用者的擔心與排序並列描述（不判斷對錯）。"""
     parts = []
     if profile.worries.strip():
-        parts.append(f"你最擔心的是「{profile.worries.strip()}」")
+        lead = f"你判斷{profile.owner}最大的風險是" if profile.is_client else "你最擔心的是"
+        parts.append(f"{lead}「{profile.worries.strip()}」")
     if profile.priority_ranking:
         parts.append(f"你排的第一件事是「{PRIORITY_LABELS[profile.priority_ranking[0]]}」")
     if not parts:
-        return "你還沒有寫下擔心的事與優先順序。"
+        return "你還沒有選出最大的風險與優先順序。" if profile.is_client else "你還沒有寫下擔心的事與優先順序。"
     return "；".join(parts) + "。上面的指標可以對照著看。"
 
 
@@ -129,10 +133,11 @@ def template_report(profile: PlanProfile, rules: PlanRules) -> dict:
     """範本報告（AI 無法使用或沒有通過檢查時使用；F1 的畫面也直接使用）。"""
     metrics = calc.report_metrics(profile, rules)
     lights = [m["light"] for m in metrics if m["light"]]
-    overview = (f"這份報告整理了你的 {len(metrics)} 項指標：{lights.count('red')} 項紅燈、"
+    overview = (f"這份報告整理了{profile.owner}的 {len(metrics)} 項指標：{lights.count('red')} 項紅燈、"
                 f"{lights.count('yellow')} 項黃燈、{lights.count('green')} 項綠燈。報告只描述現況，怎麼安排由你決定。")
     return {"source": "template", "overview": overview, "items": template_items(profile, rules),
-            "ranking_note": ranking_note(profile), "closing": CLOSING, "failed_checks": []}
+            "ranking_note": ranking_note(profile),
+            "closing": CLIENT_CLOSING.format(name=profile.owner) if profile.is_client else CLOSING, "failed_checks": []}
 
 
 def worry_match(profile: PlanProfile, rules: PlanRules, risk: str | None = None) -> dict:

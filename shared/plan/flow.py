@@ -488,7 +488,8 @@ def scenarios(profile_id: str) -> list[dict]:
         metrics = None if errors else calc.scenario_metrics(profile, allocation, rules, _horizon(), withdrawal,
                                                             target).data
         hints = [] if metrics is None else calc.emergency_hints(metrics["coverage_after"], target, rules, custom,
-                                                                    withdrawal.amount > 0)
+                                                                    withdrawal.amount > 0,
+                                                                    profile.owner if profile.is_client else "")
         is_alt = s["label"] == ALT_SLOT and bool(alt)
         result.append({"id": s["id"], "slot": s["label"], "name": s.get("name") or f"方案 {s['label']}",
                        "chosen": s["chosen"], "allocation": allocation, "withdrawal": withdrawal,
@@ -752,7 +753,8 @@ def risk_note_required(profile_id: str) -> list[str]:
         shown = "" if after is None else f"（動用後預備金可撐 {after:.1f} 個月）"
         reasons.append(f"你的方案動用了存款 {chosen['withdrawal'].amount:,} 元{shown}")
     if target_is_custom(state) and target_months(state) < rules.emergency_months_min:
-        reasons.append(f"你的預備金目標 {target_months(state):g} 個月低於一般常見的 "
+        owner = service.require_profile(profile_id).owner
+        reasons.append(f"{owner}的預備金目標 {target_months(state):g} 個月低於一般常見的 "
                        f"{rules.emergency_months_min:g} 到 {rules.emergency_months_target:g} 個月")
     return reasons
 
@@ -802,7 +804,7 @@ def plan_document(profile_id: str) -> dict:
     rules = service.rules()
     state = load_state(profile_id)[1]
     return {
-        "name": profile.display_name, "summary": summary, "allocation": allocation.model_dump(),
+        "name": profile.display_name, "client": profile.is_client, "summary": summary, "allocation": allocation.model_dump(),
         "scenario_name": chosen["name"], "withdrawal": withdrawal.model_dump(),
         "target_months": target_months(state), "target_custom": target_is_custom(state),
         "reference": (rules.emergency_months_min, rules.emergency_months_target),
@@ -827,20 +829,25 @@ def _coverage_line(doc: dict, months: float | None) -> str:
     """規劃書「現況」的預備金覆蓋月數，附上使用者的目標與參考範圍（第 18.8 節）。"""
     lo, hi = doc.get("reference", (3, 6))
     target = doc.get("target_months", lo)
-    whose = "你的目標" if doc.get("target_custom") else "目標"
+    whose = "你的目標" if doc.get("target_custom") and not doc.get("client") else "目標"
     return f"- 預備金覆蓋月數：約 {months or 0:.1f} 個月（{whose} {target:g} 個月；一般常見 {lo:g} 到 {hi:g} 個月）"
 
 
 def plan_markdown(doc: dict, reason: dict | None = None) -> str:
-    """把規劃書排成 Markdown（給使用者下載；決策 D-05）。reason 為結構化理由（reason_struct）。"""
+    """把規劃書排成 Markdown（給使用者下載；決策 D-05）。reason 為結構化理由（reason_struct）。
+
+    doc["client"] 為 True 時是規劃師替客戶寫的：目標與預備金是客戶的，優先順序與理由是規劃師的。
+    """
     s = doc["summary"]
+    client = bool(doc.get("client"))
+    whose = f"{doc['name']}的" if client else "你的"
     lines = [f"# {doc['name']}的理財規劃書", "", "教育用途，非投資建議。數字由理財規劃練習室的計算服務產生。", "",
              "## 現況", f"- 每月收入：{s['income_total']:,} 元", f"- 每月結餘：{s['surplus']:,} 元",
              f"- 結餘率：{calc.pct(s['savings_rate'])}",
              _coverage_line(doc, s["emergency_months"]),
-             f"- 高利負債：{s['high_interest_debt']:,} 元", "", "## 你的目標"]
+             f"- 高利負債：{s['high_interest_debt']:,} 元", "", f"## {whose}目標"]
     lines += [f"- {g['name']}：{g['amount']:,} 元，{g['months']} 個月內" for g in doc.get("goals", [])] or ["- （沒有）"]
-    lines += ["", "## 你的優先順序"]
+    lines += ["", "## 規劃師排的優先順序" if client else "## 你的優先順序"]
     lines += [f"{i}. {label}" for i, label in enumerate(doc["priorities"], 1)] or ["（沒有）"]
     lines += ["", f"## 每月結餘分配（{doc.get('scenario_name', '選定的方案')}）"]
     lines += [f"- {ALLOCATION_LABELS[k]}：{v:,} 元" for k, v in doc["allocation"].items() if v]
@@ -856,14 +863,14 @@ def plan_markdown(doc: dict, reason: dict | None = None) -> str:
     not_cleared = f"{doc['months']} 個月內未還清"
     lines += ["", "## 里程碑",
               f"- 高利負債還清：{_month_text(m['high_interest_free_month'], not_cleared)}",
-              f"- 預備金達你的目標 {doc.get('target_months', 3):g} 個月："
+              f"- 預備金達{whose}目標 {doc.get('target_months', 3):g} 個月："
               f"{_month_text(m.get('emergency_target_month'), '期間內未達成')}"]
     lines += [f"- 目標「{g['name']}」：{_month_text(g['reach_month'], '期間內未達成')}（期限第 {g['deadline']} 個月）"
               for g in m.get("goals", [])]
     lines += [f"- {doc['months']} 個月累計利息：{m['interest_paid_total']:,} 元",
               f"- {doc['months']} 個月後淨資產：{m['net_worth_end']:,} 元"]
     if reason:
-        lines += ["", "## 我的理由"]
+        lines += ["", "## 規劃理由" if client else "## 我的理由"]
         if "legacy" in reason and len(reason) == 1:
             lines.append(str(reason["legacy"]))
         else:

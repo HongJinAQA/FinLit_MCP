@@ -228,7 +228,10 @@ def test_validate_allocation_explains_how_to_fix() -> None:
     no_debt = profile.model_copy(update={"debts": [], "no_debt_confirmed": True})
     surplus = calc.summarize(no_debt, rules()).data["surplus"]
     errors = calc.validate_allocation(no_debt, Allocation(debt_extra=1000, emergency=surplus - 1000), rules())
-    assert errors == ["你沒有負債，額外還債請填 0。"]
+    assert errors == ["小陳沒有負債，額外還債請填 0。"]
+    own = no_debt.model_copy(update={"mode": "self", "persona_id": None})
+    assert calc.validate_allocation(own, Allocation(debt_extra=1000, emergency=surplus - 1000), rules()) == [
+        "你沒有負債，額外還債請填 0。"]
     broke = profile.model_copy(update={"incomes": [IncomeItem(name="薪資", monthly=20000)]})
     assert "沒有可以分配的錢" in calc.validate_allocation(broke, Allocation(), rules())[0]
 
@@ -297,7 +300,7 @@ def test_withdrawal_hard_limits_only_block_impossible_cases() -> None:
     no_debt = profile.model_copy(update={"debts": [], "no_debt_confirmed": True})
     surplus = calc.summarize(no_debt, rules()).data["surplus"]
     assert calc.validate_allocation(no_debt, Allocation(goal=surplus), rules(), Withdrawal(amount=1000)) == [
-        "你沒有負債，動用存款的用途請選目標儲蓄或投資。"]
+        "小陳沒有負債，動用存款的用途請選目標儲蓄或投資。"]
     rich = profile.model_copy(update={"assets": [AssetItem(name="活存", value=500000)]})
     assert "還債最多只需要 340,000 元" in calc.validate_allocation(rich, alloc, rules(), Withdrawal(amount=340001))[0]
     with pytest.raises(ValueError, match="最多只能動用"):
