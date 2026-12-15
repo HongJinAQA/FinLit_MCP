@@ -6,7 +6,7 @@
 # - topic 相同的題目同一年不重複；chain: true 的後續事件只由 follow 排程出現。
 # - 選項的效果（income、save、buy、chance、monthly、follow、insure）定義見 shared/life/daily_env.py 的 EventOption。
 version: "life-events-2026.2"
-auto_event_rate: 0.10     # 每天出現自動事件的機率；小額開銷另計在生活預算之外，單筆不宜太大（一年合計約 5,000 元以內，K6）
+auto_event_rate: 0.10     # 每天出現自動事件的機率；小額開銷另計在生活預算之外，單筆不宜太大（一年合計約 1,500–6,000 元，K6）
 
 fixed_events:
   - id: year_end_party
