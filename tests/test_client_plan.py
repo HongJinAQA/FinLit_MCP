@@ -206,3 +206,18 @@ def test_confirming_after_choosing_returns_to_step_four() -> None:
     flow.decide_allocation(pid, True)
     state = flow.load_state(pid)[1]
     assert state.step == 4 and 4 not in state.completed and flow.chosen_scenario(pid) is None
+
+
+def test_plan_document_lists_reserve_and_requirements() -> None:
+    """規劃書寫出留給聚會的錢與每項要求是否符合；自己的數字沒有這兩段。"""
+    pid = client_at_step4("plan_amei")
+    flow.save_scenario(pid, 1, Allocation(emergency=1000, invest=600), "我的方案")
+    flow.save_alt_scenario(pid, None)
+    flow.choose_scenario(pid, flow.user_scenario(pid)["id"])
+    doc = flow.plan_document(pid)
+    text = flow.plan_markdown(doc)
+    assert "- 留給和朋友聚會：1,400 元（每月會花掉，不算進預備金）" in text
+    assert "## 阿美的要求\n- 不符合：每月保留 2,000 元和朋友聚會\n- 不符合：第一次投資，每月最多投入 500 元" in text
+    assert doc["milestones"]["net_worth_end"] == 20000 + 1600 * 12          # 聚會花掉的錢不留在淨資產
+    own = flow.plan_markdown(flow.plan_document(xiaochen_at(5, own=True)))
+    assert "要求" not in own and "留給" not in own

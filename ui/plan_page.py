@@ -33,7 +33,7 @@ from shared.plan.models import (
 )
 from shared.plan.personas import Persona, list_personas
 from shared.schemas import Turn
-from ui.widgets import info_cards, money_input, request_scroll, run_scroll_top, run_with_progress
+from ui.widgets import info_cards, money_input, plain_text, request_scroll, run_scroll_top, run_with_progress
 
 DISCLOSURE = ("理財規劃練習室是教育用的練習工具，不是投資顧問服務，也不推薦任何金融商品、保險商品或個股。"
               "畫面上的數字由系統的計算服務產生；AI {coach}負責解釋與追問，回答中的數字都經過查核。")
@@ -817,11 +817,19 @@ def _compare_table(items: list[dict], slots: list[str] | None = None, whose: str
         put(f"衝擊後「{name}」延後", [
             "—" if m["shock"]["goals"][i]["delay_months"] is None else f"{m['shock']['goals'][i]['delay_months']} 個月"
             for m in metrics])
-    # 客戶要求：逐項顯示符合或不符合，不排名、不加總（docs/spec/architecture_client.md 第 3 節第 1 點）
-    for check in next((s["requirements"] for s in items if s.get("requirements")), []):
-        put(f"客戶要求：{check['text']}", [
-            next((MET_TEXT[c["met"]] for c in s.get("requirements") or [] if c["id"] == check["id"]), "—") for s in items])
     return pd.DataFrame(rows, index=[s["name"] for s in items]).T
+
+
+def requirement_table(items: list[dict]) -> str:
+    """比較表的「客戶要求」區（Markdown 表格，長的要求會換行）：每個方案逐項顯示符合或不符合，不排名、不加總。
+
+    沒有客戶要求（自己的數字）時為空字串；不可行的方案顯示「—」。
+    """
+    rows = []
+    for check in next((s["requirements"] for s in items if s["requirements"]), []):
+        rows.append((check["text"], *[next((MET_TEXT[c["met"]] for c in s["requirements"] if c["id"] == check["id"]), "—")
+                                      for s in items]))
+    return _md_table(("客戶要求", *[plain_text(s["name"]) for s in items]), rows) if rows else ""
 
 
 TARGET_NOTE = "一般常見 3 到 6 個月，只是參考；合理的月數會因收入穩定度、家人支援與保險而不同。"
@@ -1022,7 +1030,11 @@ def step4(pid: str, profile: PlanProfile, state: flow.StepState) -> None:
     rules = service.rules()
     st.subheader("方案比較")
     st.caption("同一組指標，全部由系統計算；不排名、不標好壞，選哪一個由你決定。")
-    st.dataframe(_compare_table(items, shown_slots(profile, items), _whose(profile)), use_container_width=True)
+    st.dataframe(_compare_table(items, shown_slots(profile, items), _whose(profile)), use_container_width=True,
+                 height="content")        # 全部展開，不用在表格裡捲動
+    requirements = requirement_table(items)
+    if requirements:
+        st.markdown(requirements)
     for s in items:
         for hint in s["hints"]:
             st.info(f"{s['name']}：{hint}")
@@ -1112,6 +1124,7 @@ def reason_form(pid: str, profile: PlanProfile, state: flow.StepState, scenario_
     grade = run_with_progress(lambda: entry.plan_grade_reason(pid, fields), GRADE_STAGES, expected=6)
     try:
         flow.submit_reason(pid, fields, grade)
+        flow.go_to(pid, 5)             # 留在這一步看回饋（重新整理或問教練時也是第 5 步），按「下一步」才前往模擬
     except (flow.StepError, VersionConflict) as exc:
         st.error(str(exc))
     else:

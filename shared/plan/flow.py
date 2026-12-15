@@ -15,7 +15,7 @@ from pydantic import BaseModel, ValidationError
 from shared import db, lexicon, numbers
 from shared.db import VersionConflict
 from shared.plan import calc, report, service
-from shared.plan.client import client_for, share_limits
+from shared.plan.client import client_for, reserve_use, share_limits
 from shared.plan.models import (
     ALLOCATION_LABELS,
     MAX_MONEY,
@@ -892,7 +892,8 @@ def plan_document(profile_id: str) -> dict:
     state = load_state(profile_id)[1]
     return {
         "name": profile.display_name, "client": profile.is_client, "summary": summary, "allocation": allocation.model_dump(),
-        "scenario_name": chosen["name"], "withdrawal": withdrawal.model_dump(),
+        "requirements": chosen["requirements"], "reserved": sim["reserved"],
+        "reserve_use": reserve_use(client_for(profile)), "scenario_name": chosen["name"], "withdrawal": withdrawal.model_dump(),
         "target_months": target_months(state), "target_custom": target_is_custom(state),
         "reference": (rules.emergency_months_min, rules.emergency_months_target),
         "coverage_after": metrics.get("coverage_after"), "recovery_month": metrics.get("recovery_month"),
@@ -938,6 +939,11 @@ def plan_markdown(doc: dict, reason: dict | None = None) -> str:
     lines += [f"{i}. {label}" for i, label in enumerate(doc["priorities"], 1)] or ["（沒有）"]
     lines += ["", f"## 每月結餘分配（{doc.get('scenario_name', '選定的方案')}）"]
     lines += [f"- {ALLOCATION_LABELS[k]}：{v:,} 元" for k, v in doc["allocation"].items() if v]
+    if doc.get("reserved"):
+        lines.append(f"- 留給{doc['reserve_use']}：{doc['reserved']:,} 元（每月會花掉，不算進預備金）")
+    if doc.get("requirements"):
+        lines += ["", f"## {whose}要求"]
+        lines += [f"- {'符合' if c['met'] else '不符合'}：{c['text']}" for c in doc["requirements"]]
     w = doc.get("withdrawal") or {}
     if w.get("amount"):
         after = doc.get("coverage_after")

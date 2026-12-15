@@ -277,6 +277,7 @@ def test_plan_document_shows_ai_comparison_only_after_submission(monkeypatch: py
     assert any(e.label == "修改理由，重新送出" for e in app.expander)
     assert _button(app, "下一步：開始模擬財務人生") is not None
     again = _plan_app(pid)
+    assert any("⑤ 我的規劃書" in h.value for h in again.header)                 # 重新整理後仍在這一步看回饋
     assert calls == ["grade", "draft"] and not again.exception                 # 已有結果時不重新呼叫
 
 
@@ -313,8 +314,9 @@ def test_step_four_reads_naturally_with_reserved_money() -> None:
     assert any("⚠️ 不符合：每月保留 2,000 元和朋友聚會" in m.value for m in app.markdown)
     _button(app, "存好我的方案").click().run()
     assert not app.exception
-    table = next(d.value for d in app.dataframe if "客戶要求：每月保留 2,000 元和朋友聚會" in d.value.index)
-    assert list(table.loc["客戶要求：每月保留 2,000 元和朋友聚會"]) == ["不符合", "符合"]
+    table = next(m.value for m in app.markdown if "客戶要求" in m.value and m.value.lstrip().startswith("|"))
+    row = next(line for line in table.splitlines() if "每月保留 2,000 元和朋友聚會" in line)
+    assert [c.strip() for c in row.strip().strip("|").split("|")][1:] == ["不符合", "符合"]
     own = _plan_app(xiaochen_at(4, own=True))
     assert own.get("progress")[0].proto.text == "已分配 8,000 元／每月結餘 8,000 元，剛好分完"
     assert not any("可分配" in m.value or "符合" in m.value for m in own.markdown)
