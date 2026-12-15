@@ -134,10 +134,17 @@ def test_allowlist_and_prefetch() -> None:
     ctx = life_prepare.prepare_life(caller(), pid, "如果當初", "counterfactual", _cap(pid, ["D"]), ["D"], 1, 10, 10,
                                     3, {"day": day, "option_id": option})
     tools = [r.tool for r in ctx.records]
+    assert tools[0] == "get_fact_sheet"
     assert tools[-1] == "replay_counterfactual" and ctx.records[-1].result.status == "ok"
     assert any(n.startswith("觸發方式：counterfactual") and f"第 {day} 天" in n for n in ctx.notes)
     chat = life_prepare.prepare_life(caller(), pid, "如果當初", "chat", _cap(pid, ["D"]), ["D"], 1, 10, 10, 3, None)
-    assert "replay_counterfactual" not in [r.tool for r in chat.records]
+    chat_tools = [r.tool for r in chat.records]
+    assert "replay_counterfactual" not in chat_tools
+    # 年終後的聊天不預先呼叫客戶資料表（D-146）；降級時改列年終燈號，不含金額
+    assert "get_fact_sheet" not in chat_tools and "get_life_review" in chat_tools
+    text = life_prepare.fallback_text(chat.records)
+    assert text is not None and text.startswith("我暫時無法產生說明，以下是系統算出的年終燈號：")
+    assert any(word in text for word in ("綠燈", "黃燈", "紅燈")) and "元" not in text
 
 
 def test_allowlist_off_by_config(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

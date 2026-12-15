@@ -113,3 +113,5 @@ def test_year_end_chat_fits_answer_sheet() -> None:
     assert llm.calls and not reply.fallback, reply.text
     zone = llm.calls[0]["messages"][1]["content"]
     assert "get_life_review" in zone and "get_life_month" not in zone
+    # 年終後不預先呼叫客戶資料表：它的行為紀錄和年終盤點重複，加上檢索段落會超過預算（D-146）
+    assert "get_fact_sheet" not in zone
