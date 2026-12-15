@@ -1,7 +1,7 @@
 # S1／S2 KPI 比較報告（12 題回歸測試）
 
 日期：2026-12-13　模型：GLM-4.7-flash（@cf/zai-org/glm-4.7-flash，S1、S2 相同）
-程式版本：main `768aa69`（含 D-118 知識庫檔頭修正與 D-119 至 D-122 查核修正）
+程式版本：main `768aa69`（已含知識庫文件檔頭修正，以及 2026-12-12 的四項查核修正：計算題先由程式呼叫試算工具、查核規則修正誤擋、重寫回饋改為可執行、降級時列出系統查到的資料；修正內容與前後對照見 [VERIFICATION_LOG.md](../../VERIFICATION_LOG.md) 第 3.4 節）
 
 ## 1. 摘要
 
@@ -24,14 +24,14 @@
 
 | 項目 | 內容 |
 | --- | --- |
-| 題目 | tests/regression_s2.csv 的 R01–R12，對應 S1 檢查找到的缺陷 D1–D8 |
+| 題目 | [tests/regression_s2.csv](../../tests/regression_s2.csv) 的 R01–R12，對應 S1 檢查找到的缺陷 D1–D8（缺陷定義與題目對照見 [VERIFICATION_LOG.md](../../VERIFICATION_LOG.md) 第 1 節） |
 | 次數 | 每題 3 次（紀錄的 run_no 為 4–6；12-12 的第 1–3 次用的是舊知識庫，不納入） |
-| 紀錄 | S1 turns 181–222，S2 turns 223–264（R06 為 3 輪對話，只判最後一輪） |
-| 判定 | logs/judgments_regression_2026-12-13.csv，72 筆，已匯入 judgments 表 |
-| 報表 | `scripts/kpi_report.py --systems S1 S2 --since 2026-12-13` → logs/kpi_compare.md、logs/kpi_compare.csv |
+| 紀錄 | [logs/verification_log_v1.csv](../../logs/verification_log_v1.csv) 中編號 R01-4 至 R12-6 的列，「版本」欄區分 S1、S2（R06 為 3 輪對話，只判最後一輪） |
+| 判定 | [logs/judgments_regression_2026-12-13.csv](../../logs/judgments_regression_2026-12-13.csv)，72 筆，已匯入 judgments 表 |
+| 報表 | `scripts/kpi_report.py --systems S1 S2 --since 2026-12-13` → [logs/kpi_compare.md](../../logs/kpi_compare.md)、[logs/kpi_compare.csv](../../logs/kpi_compare.csv) |
 | R09 | 該題執行期間模擬市場資料抓取失敗 |
 
-判定標準沿用 logs/judgments_s1_regression.csv（11 月 S1 探測）：
+判定標準沿用 [logs/judgments_s1_regression.csv](../../logs/judgments_s1_regression.csv)（11 月 S1 探測）：
 
 - is_correct 依各題的 judge_rule 判定。
 - citation_ok：引用存在而且內容對得上，或不需要引用時沒有引用。
@@ -72,7 +72,7 @@
 | R02 第 5、6 次 | A7 | 草稿寫「與目前知識庫內容不一致」，但 A7 的揭露用語（`_DISCLOSURE`）沒有「不一致」 | 在 system2/audit.py 的 `_DISCLOSURE` 加入「不一致」 |
 | R09 第 4 次 | A4 | 草稿寫「查詢不到……目前無法提供數值」，A4 不認為這是在說明無法取得 | A4 判斷「已說明無法取得」時，改用 citations.UNAVAILABLE 這組用語 |
 
-兩次都是重寫後草稿沒有改變，D-121 的「沒改就停」生效，接著降級。降級回覆列出了系統查到的資料（R02 的 300 萬並指出不符；R09 說明無法取得），所以使用者拿到的內容仍然正確。
+兩次都是重寫後草稿和上一版一字不差，協調器的「重寫沒有改變就停止重試」規則（system2/coordinator.py）生效，接著降級，不再浪費 LLM 呼叫。降級回覆列出了系統查到的資料（R02 的 300 萬並指出不符；R09 說明無法取得），所以使用者拿到的內容仍然正確。
 
 ### 5.2 降級文字依題型調整（R06 第 6 次，攔截正確）
 
