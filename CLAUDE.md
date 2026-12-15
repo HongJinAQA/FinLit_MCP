@@ -9,6 +9,7 @@
 6. docs/spec/architecture_flow.md（規劃流程修訂，F0 建立；第 1–5 步的流程、評分、提示詞與允許清單以它與 docs/design/plan_flow_revision.md 為準）
 7. docs/spec/architecture_daily.md（每日人生，Y0 建立；模擬財務人生改為 365 天的範圍內以它為準）
 8. docs/spec/architecture_profile.md（財務資料連接，P0 建立；知識問答與投資練習讀取規劃的財務摘要、tutor／coach 提示詞 v2、側欄模式順序的範圍內以它為準）
+9. docs/spec/architecture_client.md（規劃師與客戶改版，K0 建立；理財規劃練習的角色、客戶要求、重要事件、季度會議、評分，以及輔助 Agent 經 MCP 讀資料的範圍內以它為準）
 
 docs/design/s2_revamp_plan.md 是 System 2 改版計畫（理財規劃練習室 × 模擬財務人生），docs/design/product_design_proposal.md 是理財規劃練習室的產品設計，docs/design/s2_decisions.md 是開發中自行做的決定。開始任何階段或里程碑前，先讀相關章節；規格沒寫到的地方先問，不要自行假設。
 
@@ -39,6 +40,20 @@ System 1 已凍結（使用者於 2026-12-01 決定只開發 System 2）：S1 �
 14. 單元測試不得呼叫 Cloudflare 或任何外部網站；需要連線的測試標記 @pytest.mark.live。
 15. 指南的第一部分（檢查）是唯讀的：除了建立 docs/reports/s1_audit_report.md，不得修改任何檔案，也不得 commit。
 16. MCP 一律使用 2026-07-28 修訂版（無狀態），依架構書 v3 第 2 節：建立 Client 時都傳入 `mode=MCP_PROTOCOL`（system2/mcp_client.py 的常數），不得使用 `"auto"` 或 `"legacy"`；Server 不得保存跨請求的狀態；不得使用 `ping`、logging capability 等 2026-07-28 已移除或棄用的功能。測試中直接建立的 `fastmcp.Client` 也一樣。
+
+## 規劃師與客戶改版連續開發（使用者於 2026-12-15 授權）
+適用於里程碑 K0 至 K6（docs/spec/architecture_client.md 第 0.3 節）。規則同「S2 改版連續開發」第 2–5 條；決策接續寫在 docs/design/s2_decisions.md（D-147 起）。
+全部留在 client-revamp 分支：不合併到 main、不 push、不開 PR，由使用者之後決定。
+| 代號 | 內容 |
+| --- | --- |
+| K0 | 施工規格、決策、提示詞原文、主文件改定位 |
+| K1 | 6 個輔助 Agent 改經 MCP 讀資料 |
+| K2 | 教練圓形按鈕、查看依據、步驟說明、捲動、付款方式 |
+| K3 | 客戶資料唯讀與第 1–3 步 |
+| K4 | 方案的客戶要求檢查、恢復規劃書 |
+| K5 | 重要事件、自動事件、季度會議、規則版本 |
+| K6 | 四面向評分、新版提示詞、README 與報告 |
+Commit 訊息的里程碑代號為 [K0] 至 [K6]，例如 feat(life): [K5] add quarterly client meeting。
 
 ## Git 與 GitHub
 1. 遠端儲存庫在 GitHub（HongJinAQA/FinLit_MCP，2026-12-13 起公開）；main 分支必須隨時可以執行。不得提交課程講義等第三方著作或個人資料。
