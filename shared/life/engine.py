@@ -215,8 +215,17 @@ def _execute(state: LifeState, orders: list[OrderInput], n: int, ctx: EngineCont
 
 
 def deviated(plan: Allocation, used: Allocation, rules: LifeRules) -> bool:
-    """調整後的分配合計與計畫差超過 max(deviation_floor, 計畫合計 × deviation_rate) 時算偏離。"""
-    return abs(used.total() - plan.total()) > max(rules.deviation_floor, plan.total() * rules.deviation_rate)
+    """調整後的分配合計與計畫差超過 max(deviation_floor, 計畫合計 × deviation_rate) 時算偏離。
+
+    規則檔有 use_deviation_rate 時（版本 2）每一種用途也要比較：合計不變、只在用途之間搬動也算偏離。
+    """
+    if abs(used.total() - plan.total()) > max(rules.deviation_floor, plan.total() * rules.deviation_rate):
+        return True
+    if rules.use_deviation_rate is None:
+        return False
+    before, after = plan.model_dump(), used.model_dump()
+    return any(abs(after[use] - amount) > max(rules.use_deviation_floor, amount * rules.use_deviation_rate)
+               for use, amount in before.items())
 
 
 def step(state: LifeState, plan: LifePlan, decisions: MonthDecisions, effect: CardEffect,

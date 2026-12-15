@@ -8,7 +8,7 @@
 
 from pydantic import BaseModel
 
-from shared.life import days, meetings, review
+from shared.life import days, meetings, review, scoring
 from shared.life.days import (
     FREE_OPTION,
     ChoiceInput,
@@ -20,8 +20,9 @@ from shared.life.days import (
     PendingChoice,
 )
 from shared.life.models import LifeState, MeetingInput, MonthLog
-from shared.life.review import Indicator
+from shared.life.review import Indicator, Score
 from shared.plan import calc
+from shared.plan.client import life_checks
 
 
 class ReplayError(Exception):
@@ -38,6 +39,13 @@ class RouteEnd(BaseModel):
     market_value: int
     debt_total: int
     net_worth: int
+    emergency_months: float | None = None      # 以下為對照用（不看評分規則的版本）
+    savings_rate: float | None = None          # 平均儲蓄率
+    deviated_months: int = 0
+    high_interest_left: int = 0
+    requirements: list[dict] = []              # 客戶要求符合的月數（規則版本 2）
+    total_points: float | None = None          # 規則版本 2 的合計；版本 1 為 None
+    max_points: float | None = None
     curve: list[int]                   # 第 1..最後一天每天結束時的淨值（畫面畫資產曲線用）
 
 
@@ -297,44 +305,59 @@ def _net_worth(state: DayState, ctx: DayContext) -> tuple[int, int]:
     return value, life.cash + life.goal + life.other_assets + value - life.debt_total
 
 
-def route_end(route: Route, start: LifeState, ctx: DayContext) -> RouteEnd:
-    """一條路線的年終結果：沿用年終盤點的五項指標與參考等第。"""
-    end = route.states[-1]
+def score_route(ctx: DayContext, start: LifeState, state: DayState, logs: list[DayLog], months: list[MonthLog],
+                reason_grade: dict | None = None) -> Score:
+    """依規則版本評分：規則檔有 scoring 時為四個面向（scoring.py），否則為五項燈號。months 至少一筆。"""
     rules = ctx.engine.rules
-    items = review.indicators(route.months, start, end.life, rules)
+    if rules.scoring is not None:
+        return scoring.score(scoring.score_input(ctx, start, state, logs, months, reason_grade), rules.scoring)
+    items = review.indicators(months, start, state.life, rules)
+    return Score(indicators=items, reference_grade=review.reference_grade(items, rules))
+
+
+def route_end(route: Route, start: LifeState, ctx: DayContext, reason_grade: dict | None = None) -> RouteEnd:
+    """一條路線的年終結果：沿用年終盤點的評分與參考等第。"""
+    end = route.states[-1]
+    result = score_route(ctx, start, end, route.logs, route.months, reason_grade)
     value, net = _net_worth(end, ctx)
-    return RouteEnd(indicators=items, reference_grade=review.reference_grade(items, rules), cash=end.life.cash,
-                    goal=end.life.goal, market_value=value, debt_total=end.life.debt_total, net_worth=net,
+    scored = ctx.engine.rules.scoring is not None and ctx.profile is not None
+    return RouteEnd(**result.model_dump(), cash=end.life.cash, goal=end.life.goal, market_value=value,
+                    debt_total=end.life.debt_total, net_worth=net,
+                    emergency_months=route.months[-1].emergency_months,
+                    savings_rate=scoring.average_savings(route.months),
+                    deviated_months=sum(1 for m in route.months if m.deviated),
+                    high_interest_left=end.life.high_interest_left,
+                    requirements=life_checks(ctx.client, ctx.profile, route.months) if scored else [],
                     curve=[_net_worth(s, ctx)[1] for s in route.states])
 
 
-def _value(route: RouteEnd, key: str) -> float | int | str | None:
-    """某項指標的值。"""
-    return next(i.value for i in route.indicators if i.key == key)
-
-
-def _sub(a: float | int | str | None, b: float | int | str | None, digits: int) -> float | None:
-    """a − b（四捨五入）；任一邊不是數字時為 None。"""
-    if not isinstance(a, (int, float)) or not isinstance(b, (int, float)):
-        return None
-    return round(a - b, digits)
+def _sub(a: float | int | None, b: float | int | None, digits: int) -> float | None:
+    """a − b（四捨五入）；任一邊沒有數字時為 None。"""
+    return None if a is None or b is None else round(a - b, digits)
 
 
 def diff(original: RouteEnd, alternative: RouteEnd) -> dict:
-    """差額：一律是「如果當初 − 原本」（第 17.4.3 節）。"""
+    """差額：一律是「如果當初 − 原本」（第 17.4.3 節）。
+
+    規則版本 2 另有 points：四個面向與合計（total）的分數差。
+    """
+    pairs = list(zip(original.indicators, alternative.indicators, strict=True))
     lights = [{"key": o.key, "label": o.label, "original": o.light, "alternative": a.light}
-              for o, a in zip(original.indicators, alternative.indicators, strict=True) if o.light != a.light]
-    execution = _sub(_value(alternative, "execution"), _value(original, "execution"), 0)
-    return {
-        "emergency_months": _sub(_value(alternative, "liquidity"), _value(original, "liquidity"), 1),
-        "savings_rate": _sub(_value(alternative, "savings"), _value(original, "savings"), 4),
-        "execution_months": None if execution is None else int(execution),
-        "high_interest_left": int(_value(alternative, "debt") or 0) - int(_value(original, "debt") or 0),
+              for o, a in pairs if o.light != a.light]
+    data = {
+        "emergency_months": _sub(alternative.emergency_months, original.emergency_months, 1),
+        "savings_rate": _sub(alternative.savings_rate, original.savings_rate, 4),
+        "execution_months": alternative.deviated_months - original.deviated_months,
+        "high_interest_left": alternative.high_interest_left - original.high_interest_left,
         "net_worth": alternative.net_worth - original.net_worth,
         "net_worth_ratio": calc.ratio(alternative.net_worth / original.net_worth - 1) if original.net_worth > 0 else None,
         "lights_changed": lights,
         "grade_changed": original.reference_grade != alternative.reference_grade,
     }
+    if original.total_points is not None:
+        data["points"] = {o.key: _sub(a.value, o.value, 1) for o, a in pairs} | {
+            "total": _sub(alternative.total_points, original.total_points, 1)}
+    return data
 
 
 def _same_end(route: Route, stored_end: DayState) -> bool:
@@ -344,8 +367,10 @@ def _same_end(route: Route, stored_end: DayState) -> bool:
 
 
 def counterfactual(ctx: DayContext, day0: DayState, logs: list[DayLog], stored_end: DayState, day: int,
-                   option_id: str) -> Counterfactual:
-    """「如果第 day 天改選 option_id」的一年（第 17.4 節）；參數不合法時丟出 ReplayError。"""
+                   option_id: str, reason_grade: dict | None = None) -> Counterfactual:
+    """「如果第 day 天改選 option_id」的一年（第 17.4 節）；參數不合法時丟出 ReplayError。
+
+    reason_grade 為第 5 步的理由評分（規則版本 2 的評分用；兩條路線相同）。"""
     if not 1 <= day <= len(logs):
         raise ReplayError(f"沒有第 {day} 天的紀錄")
     original_log = logs[day - 1]
@@ -362,7 +387,7 @@ def counterfactual(ctx: DayContext, day0: DayState, logs: list[DayLog], stored_e
         raise ReplayError("這個事件沒有這個選項")
     alternative = replay(ctx, day0, logs, (day, option_id))
     start = day0.life
-    orig_end, alt_end = route_end(original, start, ctx), route_end(alternative, start, ctx)
+    orig_end, alt_end = (route_end(r, start, ctx, reason_grade) for r in (original, alternative))
     notes = alternative.notes
     replayed = original.notes
     exact = (notes.legacy_days == 0 and not replayed.defaults_used and not replayed.skipped

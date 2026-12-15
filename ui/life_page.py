@@ -21,6 +21,7 @@ from shared.life.days import FREE_OPTION, MEAL_SLOTS, PAY_FROM_LABELS, ChoiceInp
 from shared.life.models import MeetingInput, MeetingRecord, OrderInput
 from shared.numbers import group_digits
 from shared.plan import flow
+from shared.plan import service as plan_service
 from shared.plan.client import client_for, life_checks
 from shared.plan.models import ALLOCATION_LABELS, WITHDRAW_USE_LABELS, Allocation, PlanProfile
 from ui.widgets import money_input, parse_money, plain_text, request_scroll, run_scroll_to, run_with_progress, stat_cards
@@ -458,7 +459,8 @@ def _summary(pid: str) -> None:
         if s.indicators:
             lights = "　".join(f"{LIGHT_ICON[i.light]} {i.label} {indicator_text(i)}" for i in s.indicators)
             st.markdown(f"**暫定燈號**（以已經過完的 {s.months_closed} 個月計算，年底才是正式結果）  \n{lights}  \n"
-                        f"暫定參考等第：**{s.reference_grade}**")
+                        f"暫定參考等第：**{s.reference_grade}**"
+                        + (f"（合計 {s.total_points:g}／{s.max_points:g} 分）" if s.total_points is not None else ""))
         else:
             st.caption("第 1 個月過完之後才有暫定燈號。")
         if s.behaviors:
@@ -643,7 +645,8 @@ def _meeting(pid: str, view: daily.TodayView) -> None:
                 else:
                     st.session_state["life_last_tick"] = time.time()
                     st.rerun()
-        if c2.button("問督導", key=f"life_meeting_ask_{n}", width="stretch"):
+        label = "問督導" if plan_service.require_profile(pid).is_client else "問教練"
+        if c2.button(label, key=f"life_meeting_ask_{n}", width="stretch"):
             from ui.plan_page import ask_coach
 
             ask_coach("step_feedback", f"第 {n} 次季度會議：請幫我看這一季的數據，有哪些地方是我做決定前要先想清楚的？")
@@ -969,7 +972,7 @@ def _year_summary(pid: str) -> None:
 # ---------------------------------------------------------------- 年終
 
 
-YEAR_NOTE = "這一年的行情只是其中一種情況（8 檔標的中有 7 檔下跌），不代表長期結果。"
+YEAR_NOTE = "這一年的行情只是其中一種情況（8 檔標的中有 7 檔下跌），不代表長期結果；評分不看投資損益。"
 
 
 def year_end_page(pid: str) -> None:
@@ -1109,14 +1112,16 @@ def _curve_chart(cf, pid: str) -> None:  # noqa: ANN001 — replay.Counterfactua
 
 
 def _cf_metrics(cf) -> None:  # noqa: ANN001 — replay.Counterfactual
-    """結果頂部的三個數字：值為「如果當初」，delta 為差額（cf.alternative 與 cf.diff，不在畫面重算）。"""
+    """結果頂部的數字：值為「如果當初」，delta 為差額（cf.alternative 與 cf.diff，不在畫面重算）。"""
     alt = {i.key: i.value for i in cf.alternative.indicators}
     months, rate, net = cf.diff.get("emergency_months"), cf.diff.get("savings_rate"), cf.diff.get("net_worth")
     cards = [("年底淨值", money(cf.alternative.net_worth), None if net is None else f"{net:+,} 元")]
-    if "liquidity" in alt:
-        cards.append(("預備金月數", months_text(alt["liquidity"]), None if months is None else f"{months:+.1f} 個月"))
-    if "savings" in alt:
-        cards.append(("平均儲蓄率", INDICATOR_TEXT["savings"](alt["savings"]),
+    reserve = alt.get("liquidity", cf.alternative.emergency_months)      # 規則版本 2 的面向沒有這兩項，用對照用的欄位
+    savings = alt.get("savings", cf.alternative.savings_rate)
+    if reserve is not None:
+        cards.append(("預備金月數", months_text(reserve), None if months is None else f"{months:+.1f} 個月"))
+    if savings is not None:
+        cards.append(("平均儲蓄率", INDICATOR_TEXT["savings"](savings),
                       None if rate is None else f"{rate * 100:+.1f} 個百分點"))
     total = total_text(cf.alternative)
     if total is not None:

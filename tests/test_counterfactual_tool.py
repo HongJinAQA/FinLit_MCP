@@ -99,8 +99,7 @@ def test_tool_layers_blind_terms_and_access_log() -> None:
     assert list(data)[:7] == ["day", "date", "event", "original_choice", "new_choice", "compare", "diff"]
     savings = next(row for row in data["compare"] if row["item"] == "平均儲蓄率")
     assert savings["difference"] == round(savings["alternative"] - savings["original"], 1)
-    assert savings["original"] == round(next(i.value for i in cf_route(pid, day, option).original.indicators
-                                             if i.key == "savings") * 100, 1)
+    assert savings["original"] == round(cf_route(pid, day, option).original.savings_rate * 100, 1)
     assert "net_worth" not in data["diff"] and "net_worth" not in data["original"]
     assert not re.search(r"\d[\d,]*\s*元", str(data))
     assert isinstance(data["diverged_days"], int) and data["exact"] is True and data["legacy_days"] == 0

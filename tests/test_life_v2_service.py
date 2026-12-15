@@ -167,7 +167,8 @@ def test_year_end_summary_and_what_if_days() -> None:
     pid = _started("plan_amei")
     finish_year(pid, -2)
     review = life.year_end(pid)
-    assert review.rule_version == "life-rules-2026.2" and len(review.reveal) == 3 and len(review.indicators) == 5
+    assert review.rule_version == "life-rules-2026.2" and len(review.reveal) == 3
+    assert [i.key for i in review.indicators] == ["client", "risk", "revision", "reason"] and review.max_points == 100
     summary = daily.year_summary(pid)
     items = daily.choice_days(pid)
     assert summary["choices"] == len(items) and 15 <= len(items) <= 20 and summary["auto_events"] > 10

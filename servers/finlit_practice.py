@@ -19,7 +19,6 @@ from servers.common import failed, ok, register_tools, run_stdio, tool_function
 from servers.plan_common import CapabilityError, PlanCaller, authorize, has_raw, hide_amounts, log_access
 from shared.life import review as life_review
 from shared.life import service as life
-from shared.life.rules import load_rules
 from shared.plan import flow
 from shared.schemas import ToolResult
 
@@ -141,7 +140,7 @@ def get_behaviors(cap: str = "", caller: Caller = "agent") -> ToolResult:
 
 @tool_function(SOURCE)
 def get_life_review(cap: str = "", caller: Caller = "agent", view: ReviewView = "") -> ToolResult:
-    """讀取年終資產盤點：五項指標的燈號、行為紀錄與參考等第（投資行為在行為紀錄中，不亮燈）（完成 12 個月後才有）。
+    """讀取年終資產盤點：各項指標（或四個評分面向）的燈號、行為紀錄與參考等第（投資行為在行為紀錄中，不影響等第）（完成 12 個月後才有）。
 
     Args:
         cap: 能力憑證（由系統綁定）
@@ -157,8 +156,11 @@ def get_life_review(cap: str = "", caller: Caller = "agent", view: ReviewView = 
     raw = has_raw(capability)
     data = life_review.review_input(life.year_end(capability.pid), raw)
     if view == "reviewer":
-        data["thresholds"] = life_review.thresholds(load_rules())
+        data["thresholds"] = life_review.thresholds(life.rules_for(capability.pid))
         data = data if raw else hide_amounts(data)
+        if data.get("total_points") is not None:      # 規則版本 2：評審要知道客戶是誰（self 模式為本人）
+            profile = life.profile_of(capability.pid)
+            data["client"] = profile.display_name if profile.mode == "persona" else "本人"
     log_access(capability, "get_life_review", "R" if raw else "D", ["life_review"], None, caller)
     return ok("get_life_review", SOURCE, data)
 

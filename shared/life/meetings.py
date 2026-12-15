@@ -26,7 +26,7 @@ GOAL_BEHIND = 0.9                # 目標儲蓄低於應有進度的比例時算
 TOP_AUTO = 2
 FLAG_LABELS: dict[str, str] = {
     "requirement_unmet": "有月份沒有符合客戶的要求",
-    "emergency_down": "預備金月數比上次會議少",
+    "emergency_down": "預備金月數減少",
     "goal_behind": "目標儲蓄落後進度",
     "revolving": "這一季動用了信用卡循環",
     "high_interest_left": "高利負債沒有減少",

@@ -2,15 +2,18 @@
 （docs/spec/architecture_life.md 第 13 節）。
 """
 
+from pathlib import PurePath
+
 from shared.life import daily_service as daily
 from shared.life import service as life
+from shared.plan import service as plan_service
 from shared.plan.flow import LIFE_STEP, display_no
 from system2.mcp_client import ToolCaller
 from system2.plan_prepare import TRIGGER_NOTES, PlanContext, run_specs
 
 BASE_TOOLS = ["validate_plan_profile", "search_docs", "get_plan_summary", "plan_cashflow", "plan_emergency_fund",
               "plan_debt_payoff", "get_fact_sheet", "get_life_month", "get_life_day", "get_behaviors"]
-SHOWN_STEP = display_no(LIFE_STEP)   # 畫面上的步驟編號（第 5 步的規劃書不再顯示，決策 D-140）
+SHOWN_STEP = display_no(LIFE_STEP)   # 畫面上的步驟編號
 MONTH_NOTE = (f"使用者在第 {SHOWN_STEP} 步「模擬財務人生」的" + "第 {n} 個月。依本月卡片、行情與他的計畫，說明各選項對現金、"
               "預備金與負債的影響，讓他自己決定。")
 DAY_NOTE = (f"使用者在第 {SHOWN_STEP} 步「模擬財務人生」的" + "第 {d} 天（{date}）。依 get_life_day 今天發生的事、"
@@ -46,6 +49,27 @@ def counterfactual_enabled() -> bool:
         return load_config().life.counterfactual_tool
     except Exception:  # noqa: BLE001
         return True
+
+
+def coach_prompt(profile_id: str, default: str, client: str) -> str:
+    """第 6 步教練的提示詞檔（architecture_client.md 第 6 節）：客戶的模擬用 client（版本 2，或還沒開始）；
+    self 模式與版本 1 的舊存檔用 default。"""
+    if life.started(profile_id):
+        return client if life.engine_version(profile_id) >= 2 and life.profile_of(profile_id).is_client else default
+    profile = plan_service.load_profile(profile_id)
+    return client if profile is not None and profile.is_client else default
+
+
+def prompt_version(profile_id: str) -> str | None:
+    """寫進 turns 的提示詞版本：第 6 步實際使用的提示詞檔名（例如 life-coach-v3）；讀不到設定或資料時為 None。"""
+    try:
+        from shared.config import load_config
+
+        settings = load_config().life
+        file = coach_prompt(profile_id, settings.coach_prompt_file, settings.client_coach_prompt_file)
+    except Exception:  # noqa: BLE001 — 紀錄用，失敗時沿用 plan 的版本
+        return None
+    return PurePath(file).stem.replace("_", "-")
 
 
 def allowed_tools(levels: list[str], finished: bool = False, meeting_due: bool = False) -> list[str]:

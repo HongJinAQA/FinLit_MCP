@@ -96,6 +96,8 @@ class LifeSummary(BaseModel):
     holdings: list[MarketRow]
     indicators: list[life_review.Indicator]
     reference_grade: str | None
+    total_points: float | None = None      # 規則版本 2 的暫定合計
+    max_points: float | None = None
     behaviors: list[tuple[int, str]]
     choices: int
     free_choices: int
@@ -191,8 +193,7 @@ def start_daily(profile_id: str, dca_code: str | None = None, setup: DailySetup 
         return LifePlan(**existing["plan"])
     _, state = flow.load_state(profile_id)
     if flow.LIFE_STEP - 1 not in state.completed:
-        # 第 5 步的規劃書不再顯示，選定方案時一併完成（決策 D-140）
-        raise life.LifeError("請先在第 4 步「方案試算與比較」選定一個方案")
+        raise life.LifeError("請先選定一個方案，並完成第 5 步的規劃書")
     allocation = flow.chosen_allocation(profile_id)
     if allocation is None:
         raise life.LifeError("請先在第 4 步選定一個方案")
@@ -593,6 +594,23 @@ def year_summary(profile_id: str) -> dict:
             "top_events": [{"title": titles.get(k, k), "count": v} for k, v in top]}
 
 
+def _reason_grade(profile_id: str) -> dict | None:
+    """第 5 步的理由評分；舊規劃沒有時為 None。"""
+    return flow.load_state(profile_id)[1].reason_grade
+
+
+def score(profile_id: str) -> life_review.Score:
+    """到目前為止的評分：規則版本 2 為四個面向（docs/spec/architecture_client.md 第 5 節），版本 1 為五項燈號。
+
+    只用已經月結的月份、已經開過的會議與做過的選擇；還沒有任何月份過完時丟出 LifeError。
+    """
+    months = life.history(profile_id)
+    if not months:
+        raise life.LifeError("第 1 個月還沒過完")
+    ctx, day0, logs, state = replay_inputs(profile_id)
+    return replay.score_route(ctx, day0.life, state, logs, months, _reason_grade(profile_id))
+
+
 def summary(profile_id: str) -> LifeSummary:
     """到今天為止的總結（第 18.3 節）：資產與淨值變化、收支、投資報酬、預備金與負債、暫定燈號、行為紀錄、選擇。
 
@@ -604,7 +622,7 @@ def summary(profile_id: str) -> LifeSummary:
     day0 = DayState(**rows[0]["state"]).life
     logs = [DayLog(**r["log"]) for r in rows[1:] if r["log"]]
     months = life.history(profile_id)
-    items = life_review.indicators(months, day0, view.state.life, ctx.engine.rules) if months else []
+    result = replay.score_route(ctx, day0, view.state, logs, months, _reason_grade(profile_id)) if months else None
     held = [r for r in view.market if r.shares]
     cost = sum(r.cost for r in held)
     profit = sum(r.profit for r in held)
@@ -617,8 +635,9 @@ def summary(profile_id: str) -> LifeSummary:
         income_total=sum(log.income for log in logs), spending_total=sum(log.spending for log in logs),
         emergency_months=view.emergency_months, emergency_target=days.target_months(ctx),
         invest_cost=cost, invest_profit=profit, invest_rate=calc.ratio(profit / cost) if cost else None,
-        dividends=view.state.life.cum_dividends, holdings=held, indicators=items,
-        reference_grade=life_review.reference_grade(items, ctx.engine.rules) if items else None,
+        dividends=view.state.life.cum_dividends, holdings=held, indicators=result.indicators if result else [],
+        reference_grade=result.reference_grade if result else None,
+        total_points=result.total_points if result else None, max_points=result.max_points if result else None,
         behaviors=[(b.month, b.id) for m in months for b in m.behaviors],
         choices=year["choices"], free_choices=year["free_choices"], top_events=year["top_events"])
 
@@ -642,7 +661,7 @@ def counterfactual(profile_id: str, day: int, option_id: str) -> replay.Counterf
         raise life.LifeError("還沒過完一年，不能比較")
     ctx, day0, logs, stored_end = replay_inputs(profile_id)
     try:
-        return replay.counterfactual(ctx, day0, logs, stored_end, day, option_id)
+        return replay.counterfactual(ctx, day0, logs, stored_end, day, option_id, _reason_grade(profile_id))
     except replay.ReplayError as exc:
         raise life.LifeError(str(exc)) from exc
 
@@ -656,33 +675,46 @@ def _route_view(route: replay.RouteEnd, raw: bool) -> dict:
     """一條路線的年終指標（review_input 的格式；沒有 R 時負債健康寫成文字）。"""
     review = life_review.YearEndReview.model_construct(indicators=route.indicators, behaviors=[],
                                                        reference_grade=route.reference_grade, allowed_grades=[])
-    data: dict = {"indicators": life_review.review_input(review, raw)["indicators"],
-                  "reference_grade": route.reference_grade}
+    indicators = life_review.review_input(review, raw)["indicators"]
+    if route.total_points is not None:
+        # 版本 2 的子項說明很長，兩條路線一起放會超過答案卷的預算（D-110）；對照用的數字在 compare
+        indicators = [{k: i[k] for k in ("key", "label", "value", "light")} for i in indicators]
+    data: dict = {"indicators": indicators, "reference_grade": route.reference_grade}
+    if route.total_points is not None:
+        data["total_points"] = route.total_points
     if raw:
         data |= {"net_worth": route.net_worth, "cash": route.cash, "goal": route.goal,
                  "market_value": route.market_value, "debt_total": route.debt_total}
     return data
 
 
-def _compare(cf: replay.Counterfactual) -> list[dict]:
+def _compare(cf: replay.Counterfactual, raw: bool) -> list[dict]:
     """教練直接照寫的對照（D-112）：月數與百分比已換算成畫面上的單位，差額一律是「如果當初 − 原本」。
 
     連線展示時模型把儲蓄率的比例（−1.0196）寫成「−1.02%」；給換算好的數字與單位，模型不必自己換算。
+    規則版本 2 另有每項客戶要求符合的月數、四個面向與合計的分數；沒有 R 時要求文字中的金額換掉。
     """
-    def value(route: replay.RouteEnd, key: str) -> float | int | None:
-        v = next(i.value for i in route.indicators if i.key == key)
-        return v if isinstance(v, (int, float)) else None
+    def row(item: str, unit: str, original: float | int | None, alternative: float | int | None, digits: int) -> dict:
+        def conv(v: float | int | None) -> float | int | None:
+            return None if v is None else round(v, digits) if digits else int(v)
 
-    rows = []
-    for key, label, unit, scale, digits in (("liquidity", "預備金月數", "個月", 1, 1),
-                                            ("savings", "平均儲蓄率", "%（差額為百分點）", 100, 1),
-                                            ("execution", "偏離計畫的月數", "個月", 1, 0)):
-        o, a = value(cf.original, key), value(cf.alternative, key)
-        conv = (lambda v: None if v is None else round(v * scale, digits) if digits else int(v))
-        oc, ac = conv(o), conv(a)
-        rows.append({"item": label, "original": oc, "alternative": ac,
-                     "difference": None if oc is None or ac is None else round(ac - oc, digits) if digits else ac - oc,
-                     "unit": unit})
+        o, a = conv(original), conv(alternative)
+        return {"item": item, "original": o, "alternative": a,
+                "difference": None if o is None or a is None else round(a - o, digits) if digits else a - o, "unit": unit}
+
+    def percent(v: float | None) -> float | None:
+        return None if v is None else v * 100
+
+    o, a = cf.original, cf.alternative
+    rows = [row("預備金月數", "個月", o.emergency_months, a.emergency_months, 1),
+            row("平均儲蓄率", "%（差額為百分點）", percent(o.savings_rate), percent(a.savings_rate), 1),
+            row("偏離計畫的月數", "個月", o.deviated_months, a.deviated_months, 0)]
+    rows += [row(f"符合要求「{_hide(x['text'], raw)}」的月數", "個月", x["months_met"], y["months_met"], 0)
+             for x, y in zip(o.requirements, a.requirements, strict=True)]
+    if o.total_points is not None:
+        rows += [row(f"{x.label}的分數", "分", x.value, y.value, 1)
+                 for x, y in zip(o.indicators, a.indicators, strict=True)]
+        rows.append(row("合計分數", "分", o.total_points, a.total_points, 1))
     return rows
 
 
@@ -695,11 +727,11 @@ def counterfactual_view(profile_id: str, day: int, option_id: str, raw: bool) ->
     cf = counterfactual(profile_id, day, option_id)
     label = (lambda t: t) if raw else plain_label
     keep = {"emergency_months", "savings_rate", "execution_months", "net_worth_ratio", "lights_changed",
-            "grade_changed"} | ({"high_interest_left", "net_worth"} if raw else set())
+            "grade_changed", "points"} | ({"high_interest_left", "net_worth"} if raw else set())
     return {
         "day": cf.day, "date": cf.date, "event": cf.event_title,
         "original_choice": label(cf.original_option["label"]), "new_choice": label(cf.new_option["label"]),
-        "compare": _compare(cf),
+        "compare": _compare(cf, raw),
         "diff": {k: v for k, v in cf.diff.items() if k in keep},
         "original": _route_view(cf.original, raw), "alternative": _route_view(cf.alternative, raw),
         "diverged_days": len(cf.diverged_days), "first_diverged_day": min(cf.diverged_days, default=None),

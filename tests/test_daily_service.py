@@ -116,7 +116,10 @@ def test_full_year_finishes_with_review_and_summary() -> None:
     _play_to_end(pid)
     assert life.finished(pid) and len(life.history(pid)) == 12
     review = life.year_end(pid)
-    assert len(review.indicators) == 5 and review.end_sheet.cash == daily.today(pid).cash
+    # 版本 1 為五項燈號，版本 2 為四個評分面向與合計
+    assert len(review.indicators) == (5 if daily.ENGINE_VERSION == 1 else 4)
+    assert (review.total_points is None) == (daily.ENGINE_VERSION == 1)
+    assert review.end_sheet.cash == daily.today(pid).cash
     summary = daily.year_summary(pid)
     assert summary["meals_total"] == 365 * 3 and summary["top_events"]
     assert summary["choices"] > 50 if daily.ENGINE_VERSION == 1 else 15 <= summary["choices"] <= 20
@@ -210,7 +213,9 @@ def test_summary_matches_days_and_holdings() -> None:
     assert s.spending_total == sum(log["spending"] for log in logs) > 0
     assert s.net_worth == view.net_worth and s.start_net_worth == 50000 - sum(
         d["balance"] for d in db.list_life_days(pid, 0, 0)[0]["state"]["life"]["debts"])
-    assert s.months_closed == 1 and len(s.indicators) == 5 and s.reference_grade
+    # 版本 2 還沒開過會議：會議的子項不計，只看規劃書的理由評分
+    assert s.months_closed == 1 and len(s.indicators) == (5 if daily.ENGINE_VERSION == 1 else 4) and s.reference_grade
+    assert s.max_points == (None if daily.ENGINE_VERSION == 1 else 100)
     held = [r for r in view.market if r.shares]
     assert held
     for r in held:

@@ -144,8 +144,7 @@ def start(profile_id: str, dca_code: str | None = None) -> LifePlan:
         return LifePlan(**existing["plan"])
     _, state = flow.load_state(profile_id)
     if flow.LIFE_STEP - 1 not in state.completed:
-        # 第 5 步的規劃書不再顯示，選定方案時一併完成（決策 D-140）
-        raise LifeError("請先在第 4 步「方案試算與比較」選定一個方案")
+        raise LifeError("請先選定一個方案，並完成第 5 步的規劃書")
     allocation = flow.chosen_allocation(profile_id)
     if allocation is None:
         raise LifeError("請先在第 4 步選定一個方案")
@@ -300,10 +299,16 @@ def _finish(profile_id: str) -> None:
 
 
 def build_year_end(profile_id: str) -> review.YearEndReview:
-    """由月份紀錄計算年終盤點。"""
+    """由月份紀錄計算年終盤點；規則檔有 scoring 時（版本 2）用四個評分面向。"""
     start_state = LifeState(**_run(profile_id)["start"])
+    rules = rules_for(profile_id)
+    score = None
+    if rules.scoring is not None:
+        from shared.life import daily_service   # 延遲匯入：daily_service 匯入了本模組
+
+        score = daily_service.score(profile_id)
     return review.build_review(history(profile_id), start_state, current_state(profile_id), market_for(profile_id),
-                               rules_for(profile_id))
+                               rules, score)
 
 
 def year_end(profile_id: str) -> review.YearEndReview:

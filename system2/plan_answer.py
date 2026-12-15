@@ -231,9 +231,14 @@ def finish(profile_id: str, session_id: str, trigger: str, outcome: TurnOutcome 
     else:
         text = ERROR_TEXT
     question = (outcome.masked_message if outcome and outcome.masked_message else masked_question)         or plan_prepare.DEFAULT_MESSAGES.get(trigger, "")
+    version = None
+    if step == plan_prepare.LIFE_STEP:
+        from system2 import life_prepare
+
+        version = life_prepare.prompt_version(profile_id)
     record = _base_record(outcome, question, text, profile_id, session_id,
                           outcome.llm.model if outcome and outcome.llm.model else _model(),
-                          _prompt_version(profile_id, step),
+                          version or _prompt_version(profile_id, step),
                           latency_ms, error, test_case_id, run_no, "plan")
     record["trigger"] = trigger
     turn_id, error = _log(record, outcome, error)
@@ -350,7 +355,10 @@ def _life_review(profile_id: str, rerun: bool, llm: LLMFn | None, caller: ToolCa
     try:
         from shared.config import PROJECT_ROOT
 
-        prompt = (PROJECT_ROOT / load_config().life.review_prompt_file).read_text(encoding="utf-8")
+        settings = load_config().life
+        # 版本 2（含 self 模式）的年終盤點是四個評分面向，用 life_review_v3；舊存檔用 v2
+        prompt_file = settings.v2.review_prompt_file if year_end.total_points is not None else settings.review_prompt_file
+        prompt = (PROJECT_ROOT / prompt_file).read_text(encoding="utf-8")
     except Exception:  # noqa: BLE001 — 讀不到設定時用預設提示詞
         prompt = None
     g = guards()

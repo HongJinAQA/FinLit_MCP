@@ -8,12 +8,13 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from shared.config import LifeV2Settings
-from shared.life import cards, daily_env, days, engine, market, meetings
+from shared.life import cards, daily_env, days, engine, market, meetings, replay
 from shared.life import rules as life_rules
 from shared.life.days import FREE_OPTION, ChoiceInput, DayContext, DayLog, DayState
 from shared.life.models import LifePlan, MeetingInput, MeetingRecord, MonthLog
+from shared.life.review import Score
 from shared.plan import calc
-from shared.plan.client import cash_floor, client_for, requirement
+from shared.plan.client import cash_floor, client_for, requirement, reserve_amount
 from shared.plan.models import Allocation, AssetItem, ExpenseItem, GoalItem, IncomeItem, PlanProfile
 from shared.plan.personas import load_persona
 from shared.plan.rules import load_rules as load_plan_rules
@@ -21,7 +22,7 @@ from shared.sim.models import CostParams
 
 CLIENTS = ("plan_xiaochen", "plan_amei", "plan_xiaoya", "plan_zhiming")
 SELF = "self"
-STRATEGIES = ("cheapest", "expensive", "random")     # 另有 "values"：依客戶在意的事、守住現金底線
+STRATEGIES = ("cheapest", "expensive", "random")     # 另有 "values"（取中間花費）與 "balanced"（認真的規劃師，見 _balanced）
 PLAN_RULES = "rules/plan_rules_2026.yaml"
 COSTS = CostParams(fee_rate=0.001425, fee_discount=1.0, fee_min=20, tax_rate_stock=0.003, tax_rate_etf=0.001,
                    annualize_min_months=12)
@@ -127,6 +128,20 @@ def _by_values(state: DayState, ctx: DayContext, pending: days.PendingChoice, id
     return sorted(left, key=cost.get)[(len(left) - 1) // 2]
 
 
+def _balanced(state: DayState, ctx: DayContext, pending: days.PendingChoice, ids: list[str]) -> str:
+    """認真的規劃師：付得起（付完仍高於客戶的現金底線）時選符合客戶在意的事的選項，否則選最便宜的。
+
+    有幾個符合時取花費中間的一個（偶數取較低）。
+    """
+    cost = {i: option_cost(ctx, pending, i) for i in ids}
+    for tag in (ctx.client.values if ctx.client else []):
+        tagged = [i for i in ids if tag in option_tags(ctx, pending, i)
+                  and (cost[i] <= 0 or state.life.cash - cost[i] >= cash_floor(ctx.client))]
+        if tagged:
+            return sorted(tagged, key=cost.get)[(len(tagged) - 1) // 2]
+    return min(ids, key=cost.get)
+
+
 def choose(state: DayState, ctx: DayContext, strategy: str, rng: random.Random) -> ChoiceInput:
     """依策略回答今天的題目（不用「其他（自己寫）」）。"""
     pending = state.pending
@@ -134,6 +149,8 @@ def choose(state: DayState, ctx: DayContext, strategy: str, rng: random.Random) 
     ids = [o["id"] for o in pending.options if o["id"] != FREE_OPTION]
     if strategy == "values":
         return ChoiceInput(option_id=_by_values(state, ctx, pending, ids))
+    if strategy == "balanced":
+        return ChoiceInput(option_id=_balanced(state, ctx, pending, ids))
     if strategy == "random":
         return ChoiceInput(option_id=rng.choice(ids))
     pick = min if strategy == "cheapest" else max
@@ -145,9 +162,43 @@ def keep(_state: DayState, _ctx: DayContext) -> MeetingInput:
     return MeetingInput(decision="keep", reason="照原本的計畫進行")
 
 
+SAME_REASON = "先顧客戶的要求與預備金，再看目標的進度"     # 比較策略時每次會議都用同一個理由，理由品質才公平
+
+
+def adjust_when_flagged(state: DayState, ctx: DayContext) -> MeetingInput:
+    """認真的規劃師：沒有落差就維持；現金有問題時少存目標、多留預備金，只有目標落後時多存目標。
+
+    新的分配不超過目前的每月結餘，也保留每月聚會的錢；沒有東西可以調整時維持。
+    """
+    assert state.meeting is not None
+    data = meetings.quarter_data(state, ctx, state.meeting)
+    same = MeetingInput(decision="keep", reason=SAME_REASON)
+    if not data.flags:
+        return same
+    now, limit = state.allocation, max(0, data.surplus - reserve_amount(ctx.client))
+    floor = requirement(ctx.client, "min_cash")
+    short = bool({"emergency_down", "revolving"} & set(data.flags)) or (floor is not None and data.cash < floor.amount)
+    invest, wanted = min(now.invest, limit), requirement(ctx.client, "slot_min")
+    least = wanted.amount if wanted is not None and wanted.slot == "goal" else 0
+    goal = max(least, now.goal - 1000) if short else now.goal + 1000 if "goal_behind" in data.flags else now.goal
+    goal = min(goal, limit - invest)
+    after = Allocation(goal=goal, invest=invest, emergency=limit - invest - goal)
+    return same if after == now else MeetingInput(decision="adjust", reason=SAME_REASON, allocation=after)
+
+
+def keep_same(_state: DayState, _ctx: DayContext) -> MeetingInput:
+    """會議一律維持，理由和 adjust_when_flagged 相同。"""
+    return MeetingInput(decision="keep", reason=SAME_REASON)
+
+
+def score_of(run: YearRun, reason_grade: dict | None = None) -> Score:
+    """一年的評分（四個面向）。"""
+    return replay.score_route(run.ctx, run.day0.life, run.states[-1], run.logs, run.months, reason_grade)
+
+
 def simulate_year(persona: str, seed: int | str, strategy: str = "random", decide: Decide = keep,
                   allocation: Allocation | None = None) -> YearRun:
-    """跑完一年：每一題依 strategy（cheapest、expensive、random、values）選，會議由 decide 決定。"""
+    """跑完一年：每一題依 strategy（cheapest、expensive、random、values、balanced）選，會議由 decide 決定。"""
     ctx = build_context(persona, seed, allocation)
     assert ctx.profile is not None
     rng = random.Random(f"{persona}:{seed}:{strategy}")
@@ -199,5 +250,5 @@ def finish_year(pid: str, index: int = 0) -> None:
         pass
 
 
-__all__ = ["CLIENTS", "SELF", "STRATEGIES", "YearRun", "build_context", "cash_floor", "finish_year", "keep", "service_step",
-           "simulate_year"]
+__all__ = ["CLIENTS", "SELF", "STRATEGIES", "YearRun", "adjust_when_flagged", "build_context", "cash_floor", "finish_year", "keep", "keep_same",
+           "score_of", "service_step", "simulate_year"]
