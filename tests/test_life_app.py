@@ -154,8 +154,10 @@ def test_persona_plays_year_on_screen() -> None:
     text = _page_text(app)
     assert "參考等第" in text and "2022 年 1 月至 12 月" in text and "這一年" in text and "張發票" in text
     assert "AI 評等" in text and "行為建議" in text
-    cards = next(m.value for m in app.markdown if "fl-stats" in m.value)     # 年終的五個燈號（指標卡，D-114）
-    assert "投資行為紀錄" in text and "不亮燈" in text and "投資行為" not in cards and "流動性" in cards
+    cards = next(m.value for m in app.markdown if "fl-stats" in m.value)     # 年終的四個評分面向（指標卡，D-114、K6）
+    assert "投資行為紀錄" in text and "不亮燈" in text and "投資行為" not in cards
+    assert all(label in cards for label in ("客戶目標與要求", "風險控管", "計畫修正", "理由品質")) and "流動性" not in cards
+    assert "各項分數怎麼來的" in [e.label for e in app.expander] and "／100 分" in text
     assert len(life.history(pid)) == 12
     records = daily.today(pid).state.meetings
     assert [(m.quarter, m.decision) for m in records] == [(1, "keep"), (2, "adjust"), (3, "keep")]
@@ -336,8 +338,8 @@ def _finish_year_fast(pid: str) -> None:
 
 
 def test_what_if_panel_shows_two_curves_table_and_coach(monkeypatch: pytest.MonkeyPatch) -> None:
-    """年終的「如果當初…」：選一天與另一個選項 → 重跑 → 「軌跡比較」區塊有三個 metric（年底淨值、預備金月數、
-    平均儲蓄率）、兩張圖（曲線與每月差額）、對照表、分歧說明與教練解釋（假教練；D-136）。"""
+    """年終的「如果當初…」：選一天與另一個選項 → 重跑 → 「軌跡比較」區塊有 metric（年底淨值、合計分數；
+    規則版本 2 的評分，K6）、兩張圖（曲線與每月差額）、對照表、分歧說明與教練解釋（假教練；D-136）。"""
     import shared.entry as entry
     from system2.plan_answer import PlanReply
 
@@ -364,7 +366,7 @@ def test_what_if_panel_shows_two_curves_table_and_coach(monkeypatch: pytest.Monk
     assert not app.exception
     assert _charts(app) == charts + 2
     metrics = [m.label for m in app.metric]
-    assert metrics == ["年底淨值", "預備金月數", "平均儲蓄率"]
+    assert metrics == ["年底淨值", "合計分數"] and "／100 分" in app.metric[1].value
     assert app.metric[0].delta   # 年底淨值的差額一定有；儲蓄率可能是 None
     text = _page_text(app)
     assert "軌跡比較" in text and "每月差額（如果當初 − 原本）" in text
@@ -803,8 +805,9 @@ def test_year_end_shows_unknown_indicators_and_points(monkeypatch: pytest.Monkey
     flow.go_to(pid, LIFE_STEP)
     app = _app(pid)
     text = _page_text(app)
-    assert not app.exception and YEAR_NOTE in text and "合計：" not in text
-    assert not any(e.label == "各項分數怎麼來的" for e in app.expander)
+    assert not app.exception and YEAR_NOTE in text
+    assert f"合計：{round(life.year_end(pid).total_points, 1):g}／100 分" in text      # 版本 2 的評分（K6）
+    assert any(e.label == "各項分數怎麼來的" for e in app.expander)
     assert "第 1 次（第 3 個月）：維持原計畫" in text and "件小事由系統自動處理" in text
     review = life.year_end(pid)
     rows = [{"label": "戶頭裡至少要留 30,000 元", "points": 5.25, "max": 7, "note": "12 個月中有 9 個月符合"},
