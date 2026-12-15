@@ -12,7 +12,7 @@ import math
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Literal
 
-from shared.plan.client import client_for, reserve_amount
+from shared.plan.client import client_for, plan_checks, reserve_amount
 from shared.plan.models import (
     ALLOCATION_LABELS,
     PRIORITY_LABELS,
@@ -765,7 +765,10 @@ def allocation_for_ranking(profile: PlanProfile, rules: PlanRules, ranking: list
 
 
 def allocation_shares(allocation: Allocation, surplus: int) -> dict[str, int]:
-    """各用途佔每月結餘的百分比（四捨五入到整數；結餘 ≤ 0 時全部為 0）。"""
+    """各用途佔可分配金額的百分比（四捨五入到整數；surplus 為 allocatable 的值，≤ 0 時全部為 0）。
+
+    玩家分掉客戶要保留的錢時，合計會超過 100。
+    """
     if surplus <= 0:
         return {k: 0 for k in Allocation.model_fields}
     return {k: money(v * 100 / surplus) for k, v in allocation.model_dump().items()}
@@ -799,11 +802,11 @@ def shares_note(alt: Allocation, user: Allocation, surplus: int) -> str:
 def alt_allocation(profile: PlanProfile, rules: PlanRules, user: Allocation) -> tuple[str, Allocation] | None:
     """程式配的第二個方案（決策 D-84）：依序試「一般順序」「反過來的排序」「使用者配最少的用途優先」。
 
-    回傳第一個可行且和使用者方案有差異的（名稱, 分配）；都不行時回傳 None。
+    候選要可行、和使用者方案有差異；替客戶規劃時優先挑符合最多要求的，一樣多時取順序在前的。
+    回傳（名稱, 分配）；都不行時回傳 None。
     """
-    surplus = summarize(profile, rules).data["surplus"]
     share_base = allocatable(profile, rules)
-    if surplus <= 0:
+    if share_base <= 0:
         return None
     usable = [s for s in Allocation.model_fields if s in applicable_slots(profile)]
     reverse = list(reversed(profile.priority_ranking)) if profile.priority_ranking else []
@@ -814,11 +817,29 @@ def alt_allocation(profile: PlanProfile, rules: PlanRules, user: Allocation) -> 
     least = min(usable, key=lambda k: (getattr(user, k), usable.index(k)))
     candidates.append((f"{ALLOCATION_LABELS[least]}優先", Allocation(**{k: (share_base if k == least else 0)
                                                                          for k in Allocation.model_fields})))
-    for name, allocation in candidates:
-        feasible = allocation.total() == share_base and not validate_allocation(profile, allocation, rules)
-        if feasible and scenario_distinct(allocation, user, surplus, rules):
-            return name, allocation
-    return None
+    usable_ones = [c for c in candidates if c[1].total() == share_base
+                   and not validate_allocation(profile, c[1], rules)
+                   and scenario_distinct(c[1], user, share_base, rules)]
+    if not usable_ones:
+        return None
+    return max(usable_ones, key=lambda c: sum(r["met"] for r in requirement_checks(profile, c[1], rules)))
+
+
+def requirement_checks(profile: PlanProfile, allocation: Allocation, rules: PlanRules,
+                       withdrawal: Withdrawal | None = None, goals: list[dict] | None = None,
+                       horizon: int = 60) -> list[dict]:
+    """這個方案是否符合客戶的每一項要求（{"id", "text", "met"}）；self 模式為空清單，不排名、不加總。
+
+    goals 為 scenario_metrics 的目標清單；沒有給時重新試算 horizon 個月。分配超過每月結餘時丟出 ValueError。
+    """
+    client = client_for(profile)
+    if client is None:
+        return []
+    if goals is None:
+        goals = scenario_metrics(profile, allocation, rules, horizon, withdrawal,
+                                 reserved=reserved_amount(profile)).data["goals"]
+    surplus = summarize(profile, rules).data["surplus"]
+    return plan_checks(client, profile, surplus, allocation, withdrawal, goals)
 
 
 def liquid_total(profile: PlanProfile) -> int:

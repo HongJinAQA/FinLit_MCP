@@ -17,7 +17,7 @@ from shared.db import VersionConflict
 from shared.numbers import group_digits
 from shared.life import service as life
 from shared.plan import calc, flow, intake, learning, service
-from shared.plan.client import VALUE_LABELS, client_for
+from shared.plan.client import VALUE_LABELS, client_for, reserve_use
 from shared.plan.models import (
     ALLOCATION_LABELS,
     PRIORITY_LABELS,
@@ -678,9 +678,48 @@ def _whose(profile: PlanProfile) -> str:
     return f"{profile.owner}的"
 
 
+def reserve_left(profile: PlanProfile) -> int:
+    """從每月結餘保留、不分配的錢（客戶的 monthly_reserve）；沒有這種要求時為 0。"""
+    return service.summary(profile).data["surplus"] - calc.allocatable(profile, service.rules())
+
+
+def surplus_line(profile: PlanProfile) -> str:
+    """第 4 步最上方的每月結餘；客戶有要保留的錢時，寫出可以分配多少。"""
+    summary = service.summary(profile).data
+    reserved = reserve_left(profile)
+    text = f"{profile.owner}的每月結餘" if profile.is_client else "每月結餘"
+    text += f" **{money(summary['surplus'])}**（負債的最低還款 {money(summary['min_payments'])} 已先扣除，是必付項目）。"
+    if not reserved:
+        return text + "請把結餘分到下面三個用途、剛好分完；"
+    return (text + f"**可分配 {money(summary['surplus'] - reserved)}**（另有 {money(reserved)}要留給"
+            f"{reserve_use(client_for(profile))}），請把可分配的錢分到下面三個用途、剛好分完；")
+
+
+def progress_text(profile: PlanProfile, total: int) -> str:
+    """「已分配」進度條的文字：分母是可分配金額；超過時說明用到了客戶要保留的錢，或超過每月結餘。"""
+    surplus = service.summary(profile).data["surplus"]
+    reserved = reserve_left(profile)
+    base = surplus - reserved
+    whose = _whose(profile) if profile.is_client else ""
+    lead = f"已分配 {money(total)}／{whose}{'可分配金額' if reserved else '每月結餘'} {money(base)}，"
+    if total == base:
+        return lead + "剛好分完"
+    if total < base:
+        return lead + f"還差 {money(base - total)}"
+    if total <= surplus:
+        return lead + f"多分了 {money(total - base)}，會用到{reserve_use(client_for(profile))}的錢（不符合要求）"
+    return lead + f"超過{'每月結餘 ' if reserved else ' '}{money(total - surplus)}"
+
+
+def requirement_lines(checks: list[dict]) -> str:
+    """客戶要求的檢查結果，一行一項（符合／不符合）。"""
+    return "  \n".join(f"{'✅' if c['met'] else '⚠️'} {MET_TEXT[c['met']]}：{c['text']}" for c in checks)
+
+
 def _assumptions(profile: PlanProfile, target: float) -> None:
     """方案試算的假設（設計原則 3）：規則版本、門檻、利率、策略與衝擊；示意的項目加註。"""
     r = service.rules()
+    reserved = reserve_left(profile)
     mark = lambda key: "（示意）" if key in r.illustrative else ""  # noqa: E731
     rows = [
         ("規則版本", r.version),
@@ -693,7 +732,8 @@ def _assumptions(profile: PlanProfile, target: float) -> None:
         ("衝擊測試" + mark("shock_outflow_months"),
          f"第 {r.shock_month} 個月發生 {r.shock_outflow_months:g} 個月必要支出的突發支出"),
         ("起點的比例" + mark("default_weights"), "、".join(f"{w * 100:g}%" for w in r.default_weights)),
-        ("方案差異門檻", f"至少一個用途相差每月結餘的 {r.scenario_diff_min * 100:g}%"),
+        *([("保留的錢", f"每月 {money(reserved)}會花掉，不算進預備金")] if reserved else []),
+        ("方案差異門檻", f"至少一個用途相差{'可分配金額' if reserved else '每月結餘'}的 {r.scenario_diff_min * 100:g}%"),
         ("試算月數", f"{flow._horizon()} 個月"),
     ]
     with st.expander("試算的假設"):
@@ -720,6 +760,9 @@ def shown_slots(profile: PlanProfile, items: list[dict] | None = None) -> list[s
     usable = calc.applicable_slots(profile)
     used = {k for s in items or [] for k, v in s["allocation"].model_dump().items() if v}
     return [k for k in ALLOCATION_LABELS if k in usable or k in used]
+
+
+MET_TEXT = {True: "符合", False: "不符合"}
 
 
 def _compare_table(items: list[dict], slots: list[str] | None = None, whose: str = "你的") -> pd.DataFrame:
@@ -764,6 +807,10 @@ def _compare_table(items: list[dict], slots: list[str] | None = None, whose: str
         put(f"衝擊後「{name}」延後", [
             "—" if m["shock"]["goals"][i]["delay_months"] is None else f"{m['shock']['goals'][i]['delay_months']} 個月"
             for m in metrics])
+    # 客戶要求：逐項顯示符合或不符合，不排名、不加總（docs/spec/architecture_client.md 第 3 節第 1 點）
+    for check in next((s["requirements"] for s in items if s.get("requirements")), []):
+        put(f"客戶要求：{check['text']}", [
+            next((MET_TEXT[c["met"]] for c in s.get("requirements") or [] if c["id"] == check["id"]), "—") for s in items])
     return pd.DataFrame(rows, index=[s["name"] for s in items]).T
 
 
@@ -876,8 +923,7 @@ def _user_editor(pid: str, profile: PlanProfile, state: flow.StepState, summary:
                                       max_value=surplus, disabled=locked, help=slot_help(profile)[key])
     allocation = Allocation(**values)
     total = allocation.total()
-    st.progress(min(1.0, total / surplus), text=f"已分配 {money(total)}／{_whose(profile) if profile.is_client else ''}每月結餘 {money(surplus)}，"
-                                                 f"{'還差 ' + money(surplus - total) if total <= surplus else '超過 ' + money(total - surplus)}")
+    st.progress(min(1.0, total / calc.allocatable(profile, rules)), text=progress_text(profile, total))
     errors = calc.validate_allocation(profile, allocation, rules)
     for e in errors:
         st.warning(e)
@@ -886,6 +932,9 @@ def _user_editor(pid: str, profile: PlanProfile, state: flow.StepState, summary:
         preview = calc.scenario_metrics(profile, allocation, rules, flow._horizon(), None, target,
                                         calc.reserved_amount(profile)).data
         target_month = preview["target_month"]
+        checks = calc.requirement_checks(profile, allocation, rules, None, preview["goals"])
+        if checks:
+            st.markdown(f"**{profile.owner}的要求**（不符合也可以存，由你決定）  \n{requirement_lines(checks)}")
     line.markdown(_emergency_line(status, allocation.emergency, target_month, target, _whose(profile)))
     changed = existing is None or existing["allocation"] != allocation or existing["name"] != (name or USER_NAME)
     if st.button("存好我的方案" if existing is None else "更新我的方案", key="plan_s4_save", type="primary",
@@ -982,10 +1031,7 @@ def step4(pid: str, profile: PlanProfile, state: flow.StepState) -> None:
         st.error(f"{profile.owner}的每月結餘是 {money(surplus)}，沒有可以分配的錢。" if profile.is_client
                  else f"每月結餘是 {money(surplus)}，要先回到第 2 步調整收支。")
         return
-    lead = f"{profile.owner}的每月結餘" if profile.is_client else "每月結餘"
-    st.markdown(f"{lead} **{money(surplus)}**（負債的最低還款 {money(summary['min_payments'])} 已先扣除，是必付項目）。"
-                "請把結餘分到下面三個用途、剛好分完；"
-                f"AI 會依{_whose(profile)}資產與負債提出第二個方案，兩個比較後選一個。")
+    st.markdown(f"{surplus_line(profile)}AI 會依{_whose(profile)}資產與負債提出第二個方案，兩個比較後選一個。")
     if profile.priority_ranking:
         st.caption("你的排序：" + " → ".join(PRIORITY_LABELS[k] for k in profile.priority_ranking))
     slot_cards(profile)

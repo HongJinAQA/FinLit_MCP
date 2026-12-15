@@ -107,7 +107,7 @@ def try_allocation(debt_extra: int = 0, emergency: int = 0, insurance: int = 0, 
     """試算一種每月結餘分配（額外還債、存預備金、保費、目標儲蓄、投資，單位：元／月）在 months 個月後的結果。
 
     可以加上一次性動用現有存款（含預備金），在第 1 個月月初發生。分配合計不得超過每月結餘，動用不得超過流動存款。
-    投資以投入本金計算，不假設任何報酬。
+    投資以投入本金計算，不假設任何報酬。替客戶規劃時另有 requirements：客戶的每項要求是否符合。
 
     Args:
         debt_extra: 每月額外還債金額
@@ -125,6 +125,8 @@ def try_allocation(debt_extra: int = 0, emergency: int = 0, insurance: int = 0, 
         capability = authorize(cap, "D")
     except CapabilityError as exc:
         return _forbidden("try_allocation", exc)
+    from shared.plan import flow
+
     if not 1 <= months <= 60:
         raise ValueError("months 必須介於 1 與 60")
     allocation = Allocation(debt_extra=debt_extra, emergency=emergency, insurance=insurance, goal=goal,
@@ -147,7 +149,10 @@ def try_allocation(debt_extra: int = 0, emergency: int = 0, insurance: int = 0, 
         "coverage_after": d["coverage_after"], "has_withdrawal": withdrawal.amount > 0,
         "withdraw_use": withdrawal.use if withdrawal.amount > 0 else None,
     }
+    requirements = calc.requirement_checks(profile, allocation, service.rules(), withdrawal, horizon=flow._horizon())
+    data["requirements"] = requirements if raw else hide_amounts(requirements)
     if raw:
+        data["reserved"] = d["reserved"]
         data["withdrawal"] = d["withdrawal"]
         data["rows"] = [r for r in d["rows"] if r["month"] in SUMMARY_ROWS or r["month"] == months]
         data["net_worth_end"] = d["net_worth_end"]
@@ -157,9 +162,8 @@ def try_allocation(debt_extra: int = 0, emergency: int = 0, insurance: int = 0, 
 
 @tool_function(SOURCE)
 def get_plan_scenarios(cap: str = "", caller: Caller = "agent", view: ScenarioView = "") -> ToolResult:
-    """讀取使用者在第 4 步存的方案（最多 3 個）與同一組比較指標：各用途佔每月結餘的比例、是否動用存款、預備金覆蓋
-    月數（動用後、最低點、回補與達到使用者目標的月份）、目標與高利負債的月份、突發支出的影響，以及哪些方案幾乎相同。
-    不比較好壞。
+    """讀取使用者在第 4 步存的方案（最多 3 個）與同一組比較指標：各用途佔可分配金額的比例、是否動用存款、預備金覆蓋
+    月數（動用後、最低點、回補與達到使用者目標的月份）、目標與高利負債的月份、突發支出的影響、是否符合客戶的每項要求，以及哪些方案幾乎相同。不比較好壞。
 
     沒有原始金額權限時只回傳比例與月份；有權限時加上每月金額、動用金額、利息與現金缺口。
 
@@ -183,9 +187,9 @@ def get_plan_scenarios(cap: str = "", caller: Caller = "agent", view: ScenarioVi
         log_access(capability, "get_plan_scenarios", "D", ["scenarios"], None, caller)
         return ok("get_plan_scenarios", SOURCE, data)
     profile = service.require_profile(capability.pid)
-    surplus = service.summary(profile).data["surplus"]
     raw = has_raw(capability)
     rules = service.rules()
+    base = calc.allocatable(profile, rules)
     items = []
     for s in flow.scenarios(capability.pid):
         alloc = s["allocation"].model_dump()
@@ -193,8 +197,8 @@ def get_plan_scenarios(cap: str = "", caller: Caller = "agent", view: ScenarioVi
         shock = m.get("shock") or {}
         item = {
             "slot": s["slot"], "name": s["name"], "chosen": s["chosen"], "feasible": not s["errors"],
-            "shares": {k: calc.ratio(v / surplus) if surplus > 0 else None for k, v in alloc.items()},
-            **flow.coverage_view(s),
+            "shares": {k: calc.ratio(v / base) if base > 0 else None for k, v in alloc.items()},
+            **flow.coverage_view(s), "requirements": s["requirements"],
             "high_interest_free_month": m.get("high_interest_free_month"),
             "goals": [{k: g[k] for k in ("name", "deadline", "reach_month", "within_deadline")}
                       for g in m.get("goals", [])],

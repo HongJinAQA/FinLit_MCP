@@ -194,12 +194,13 @@ def test_agent_inputs_are_equivalent_to_program_inputs() -> None:
     written = got("report_writer").of("get_plan_summary")
     assert written == report.report_input(profile, service.rules(), raw=True)
     assert written["goals"][0]["amount"] and db.list_plan_access(pid)[0]["level"] == "R"
-    assert helper_prepare.alt_input(got("alt_planner")) == flow.alt_input(pid)
+    # 客戶要求的文字有金額：方案設計員沒有 R，只看得到百分比的上下限
+    assert helper_prepare.alt_input(got("alt_planner")) == hide_amounts(flow.alt_input(pid))
     assert list(helper_prepare.alt_input(got("alt_planner"))) == list(flow.alt_input(pid))      # 提示詞中的順序也相同
     assert got("tradeoff_writer").of("get_plan_scenarios") == flow.tradeoff_input(pid)
     assert helper_prepare.grader_summary(got("plan_grader")) == {
         "metrics": report.report_input(profile, service.rules(), raw=False)["metrics"],
-        "chosen_scenario": flow.grader_input(pid)}
+        "chosen_scenario": hide_amounts(flow.grader_input(pid))}
     known = got("intake").of("validate_plan_profile")
     assert known["collected"] == intake.collected_summary(profile)
     assert known["missing"] == [label for _, label in intake.missing_items(profile)]

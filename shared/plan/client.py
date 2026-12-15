@@ -86,6 +86,37 @@ def fact_view(client: ClientInfo, profile: PlanProfile) -> dict:
             "goals": [{"name": g.name, "months": g.months} for g in profile.goals]}
 
 
+# 每月保留的錢花在哪裡（畫面用，依 monthly_reserve 的 tag）
+RESERVE_USES: dict[str, str] = {
+    "family": "陪家人", "friends": "和朋友聚會", "health": "照顧健康", "growth": "學習與工作", "fun": "生活樂趣",
+    "stability": "生活開銷",
+}
+
+
+def reserve_use(client: ClientInfo | None) -> str:
+    """每月保留的錢要花在哪裡，例如「和朋友聚會」；沒有這種要求時為空字串。"""
+    found = requirement(client, "monthly_reserve")
+    return RESERVE_USES.get(str(found.tag), "客戶要求的用途") if found else ""
+
+
+def share_limits(client: ClientInfo | None, base: int) -> list[dict]:
+    """給方案設計員的要求：文字，slot_min、slot_max 另加用途與佔可分配金額（base）的百分比上下限。
+
+    百分比往符合要求的方向取整數（下限進位、上限捨去）。
+    """
+    if client is None:
+        return []
+    items = []
+    for r in client.requirements:
+        item: dict = {"text": r.text}
+        if base > 0 and r.kind == "slot_min":
+            item |= {"slot": r.slot, "min_pct": min(100, -(-r.amount * 100 // base))}
+        elif base > 0 and r.kind == "slot_max":
+            item |= {"slot": r.slot, "max_pct": min(100, r.amount * 100 // base)}
+        items.append(item)
+    return items
+
+
 def requirement(client: ClientInfo | None, kind: RequirementKind) -> Requirement | None:
     """某一種要求；沒有時為 None。"""
     return next((r for r in client.requirements if r.kind == kind), None) if client else None

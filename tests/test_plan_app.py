@@ -10,7 +10,7 @@ from shared.config import load_config
 from shared.plan import flow, service
 from shared.schemas import Citation
 from tests.fakes import use_temp_config
-from tests.plan_helpers import xiaochen_at
+from tests.plan_helpers import client_at_step4, xiaochen_at
 from ui.widgets import SCROLL_TOP
 
 APP = str(Path(__file__).resolve().parent.parent / "app.py")
@@ -241,6 +241,25 @@ def test_steps_render_for_persona_without_llm() -> None:
     assert app.sidebar.radio(key="plan_page_radio").value == "5. 模擬財務人生"
     assert any("⑤ 模擬財務人生" in h.value for h in app.header)
     assert _button(app, "← 回到第 4 步「方案試算與比較」") is not None
+
+
+def test_step_four_reads_naturally_with_reserved_money() -> None:
+    """阿美的第 4 步：寫出可分配 1,000 元與留給聚會的 2,000 元；多分時標示不符合要求但可以存；比較表有客戶要求。"""
+    pid = client_at_step4("plan_amei")
+    app = _plan_app(pid)
+    assert any("**可分配 1,000 元**（另有 2,000 元要留給和朋友聚會）" in m.value for m in app.markdown)
+    bar = lambda: app.get("progress")[0].proto.text  # noqa: E731
+    assert bar() == "已分配 1,000 元／阿美的可分配金額 1,000 元，剛好分完"
+    app.text_input(key="plan_s4_1_goal").set_value("1,300").run()
+    assert "多分了 1,000 元，會用到和朋友聚會的錢（不符合要求）" in bar()
+    assert any("⚠️ 不符合：每月保留 2,000 元和朋友聚會" in m.value for m in app.markdown)
+    _button(app, "存好我的方案").click().run()
+    assert not app.exception
+    table = next(d.value for d in app.dataframe if "客戶要求：每月保留 2,000 元和朋友聚會" in d.value.index)
+    assert list(table.loc["客戶要求：每月保留 2,000 元和朋友聚會"]) == ["不符合", "符合"]
+    own = _plan_app(xiaochen_at(4, own=True))
+    assert own.get("progress")[0].proto.text == "已分配 8,000 元／每月結餘 8,000 元，剛好分完"
+    assert not any("可分配" in m.value or "符合" in m.value for m in own.markdown)
 
 
 def test_coach_panel_shows_checked_numbers(monkeypatch: pytest.MonkeyPatch) -> None:

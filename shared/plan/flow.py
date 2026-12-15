@@ -15,6 +15,7 @@ from pydantic import BaseModel, ValidationError
 from shared import db, lexicon, numbers
 from shared.db import VersionConflict
 from shared.plan import calc, report, service
+from shared.plan.client import client_for, share_limits
 from shared.plan.models import (
     ALLOCATION_LABELS,
     PRIORITY_LABELS,
@@ -474,7 +475,7 @@ def delete_scenario(profile_id: str, slot: int | str) -> None:
 def scenarios(profile_id: str) -> list[dict]:
     """已存的方案（依方案槽排序），附上以目前檔案與目標月數重新計算的比較指標與中性提示。
 
-    不可行時 errors 有值、metrics 為 None；withdrawal 為 Withdrawal（舊資料沒有動用時 amount 為 0）。
+    requirements 為客戶要求的檢查（不可行或 self 模式時為空清單）。不可行時 errors 有值、metrics 為 None；withdrawal 為 Withdrawal（舊資料沒有動用時 amount 為 0）。
     """
     profile = service.require_profile(profile_id)
     rules = service.rules()
@@ -492,9 +493,11 @@ def scenarios(profile_id: str) -> list[dict]:
                                                                     withdrawal.amount > 0,
                                                                     profile.owner if profile.is_client else "")
         is_alt = s["label"] == ALT_SLOT and bool(alt)
+        checks = [] if metrics is None else calc.requirement_checks(profile, allocation, rules, withdrawal,
+                                                                    metrics["goals"])
         result.append({"id": s["id"], "slot": s["label"], "name": s.get("name") or f"方案 {s['label']}",
                        "chosen": s["chosen"], "allocation": allocation, "withdrawal": withdrawal,
-                       "metrics": metrics, "errors": errors, "hints": hints,
+                       "metrics": metrics, "errors": errors, "hints": hints, "requirements": checks,
                        "source": (alt.get("by", "rule") if is_alt else "user"),
                        "note": alt.get("note", "") if is_alt else ""})
     return result
@@ -535,21 +538,26 @@ def alt_reruns_left(profile_id: str) -> int:
 
 
 def alt_input(profile_id: str) -> dict:
-    """給方案設計員的輸入（不含金額）：指標、目標、排序、可用的用途、預備金目標與你的方案的比例。"""
+    """給方案設計員的輸入（不含金額）：指標、目標、排序、可用的用途、預備金目標與你的方案的比例。
+
+    替客戶規劃時另有 requirements（文字與 share_limits 的百分比上下限）；文字中的金額由 MCP Server 換掉。
+    """
     user = user_scenario(profile_id)
     if user is None:
         raise StepError("請先存好你的方案")
     profile = service.require_profile(profile_id)
     rules = service.rules()
-    surplus = service.summary(profile).data["surplus"]
+    base = calc.allocatable(profile, rules)
+    limits = share_limits(client_for(profile), base)
     return {
         "metrics": report.report_input(profile, rules, raw=False)["metrics"],
         "goals": [{"name": g.name, "months": g.months} for g in profile.goals],
         "ranking": [PRIORITY_LABELS[k] for k in profile.priority_ranking],
         "usable": [k for k in Allocation.model_fields if k in calc.applicable_slots(profile)],
         "emergency_target_months": target_months(load_state(profile_id)[1]),
-        "user_scenario": {"name": user["name"], "shares": calc.allocation_shares(user["allocation"], surplus)},
+        "user_scenario": {"name": user["name"], "shares": calc.allocation_shares(user["allocation"], base)},
         "min_diff_pct": round(rules.scenario_diff_min * 100),
+        **({"requirements": limits} if limits else {}),
     }
 
 
@@ -572,9 +580,10 @@ def check_alt(profile: PlanProfile, user: Allocation, proposal: dict,
     分配不合法時為 None（由呼叫端改用程式配的方案）；只有說明不合法時換成程式的說明。
     有還沒顧到的需要（預備金低於目標 target、高利負債）而方案完全沒有分給其中任何一個時，也不採用
     （提示詞規則 2「依資產與負債配置」；連線測試中模型曾把八成結餘放進投資、預備金與還債都是 0）。
+    違反客戶要求的用途上下限（slot_min、slot_max）時同樣不採用。
     """
     rules = service.rules()
-    surplus = service.summary(profile).data["surplus"]
+    base = calc.allocatable(profile, rules)
     target = rules.emergency_months_min if target is None else target
     failed: list[str] = []
     shares = proposal.get("shares") if isinstance(proposal, dict) else None
@@ -590,16 +599,21 @@ def check_alt(profile: PlanProfile, user: Allocation, proposal: dict,
     needs = unmet_needs(profile, target)
     if needs and not any(shares[k] for k in needs):
         return None, "", "", ["沒有依資產與負債配置"]
-    allocation = calc.allocation_from_shares(shares, surplus)
+    allocation = calc.allocation_from_shares(shares, base)
     if calc.validate_allocation(profile, allocation, rules):
         return None, "", "", ["換算後不可行"]
-    if not calc.scenario_distinct(allocation, user, surplus, rules):
+    if not calc.scenario_distinct(allocation, user, base, rules):
         return None, "", "", ["和你的方案沒有差異"]
+    client = client_for(profile)
+    broken = [c["id"] for c in calc.requirement_checks(profile, allocation, rules) if not c["met"]]
+    if client is not None and any(r.id in broken and r.kind in ("slot_min", "slot_max") for r in client.requirements):
+        return None, "", "", ["不符合客戶要求的上下限"]
     name = str(proposal.get("name") or "").strip()[:NAME_MAX] or "AI 的方案"
     note = str(proposal.get("note") or "").strip()
-    user_shares = calc.allocation_shares(user, surplus)
+    user_shares = calc.allocation_shares(user, base)
     allowed = list(shares.values()) + list(user_shares.values()) + [abs(shares[k] - user_shares[k]) for k in keys] \
-        + [round(rules.scenario_diff_min * 100)]
+        + [round(rules.scenario_diff_min * 100)] \
+        + [v for limit in share_limits(client, base) for k, v in limit.items() if k in ("min_pct", "max_pct")]
     if not note or len(note) > ALT_NOTE_MAX:
         failed.append("說明的長度不對")
     elif lexicon.find_advice(note):
@@ -607,7 +621,7 @@ def check_alt(profile: PlanProfile, user: Allocation, proposal: dict,
     elif not all(any(numbers.matches(m, v) for v in allowed) for m in numbers.extract_numbers(note)):
         failed.append("說明有比例以外的數字")
     if failed:
-        note = calc.shares_note(allocation, user, surplus)
+        note = calc.shares_note(allocation, user, base)
     return allocation, name, note, failed
 
 
@@ -631,7 +645,7 @@ def save_alt_scenario(profile_id: str, proposal: dict | None, failed: list[str] 
         if picked is None:
             raise StepError("你的方案已經把結餘集中在可用的用途，系統配不出明顯不同的第二個方案；可以調整你的方案再試")
         name, allocation = picked
-        note = calc.shares_note(allocation, user["allocation"], service.summary(profile).data["surplus"])
+        note = calc.shares_note(allocation, user["allocation"], calc.allocatable(profile, service.rules()))
         by = "rule"
     if name == user["name"]:
         name = (name[:NAME_MAX - 2] + "（AI）") if by == "llm" else "系統的方案"
@@ -661,13 +675,14 @@ def scenario_warnings(profile_id: str) -> list[str]:
     """兩兩比較：沒有真正取捨（每個用途的差距都小於門檻）的方案組合。"""
     profile = service.require_profile(profile_id)
     rules = service.rules()
-    surplus = service.summary(profile).data["surplus"]
+    base = calc.allocatable(profile, rules)
+    of = "每月結餘" if base == service.summary(profile).data["surplus"] else "可分配金額"
     items = scenarios(profile_id)
     warnings = []
     for a, b in combinations(items, 2):
-        if not calc.scenario_distinct(a["allocation"], b["allocation"], surplus, rules, a["withdrawal"],
+        if not calc.scenario_distinct(a["allocation"], b["allocation"], base, rules, a["withdrawal"],
                                       b["withdrawal"]):
-            warnings.append(f"{a['name']}和{b['name']}幾乎相同：每個用途（含動用存款）的差距都小於每月結餘的 "
+            warnings.append(f"{a['name']}和{b['name']}幾乎相同：每個用途（含動用存款）的差距都小於{of}的 "
                             f"{rules.scenario_diff_min * 100:g}%")
     return warnings
 
@@ -691,10 +706,10 @@ def choose_scenario(profile_id: str, scenario_id: int) -> StepState:
     if warnings:
         raise StepError(warnings[0] + "；請調整讓方案之間有真正的取捨")
     db.choose_plan_scenario(profile_id, scenario_id)
-    surplus = service.summary(service.require_profile(profile_id)).data["surplus"]
+    base = calc.allocatable(service.require_profile(profile_id), rules)
     state.research = {**state.research, "scenarios": {
         "saved": len(items), "saves": state.scenario_saves, "chosen_slot": target["slot"],
-        "pairwise": {f"{a['slot']}-{b['slot']}": calc.allocation_diff(a["allocation"], b["allocation"], surplus,
+        "pairwise": {f"{a['slot']}-{b['slot']}": calc.allocation_diff(a["allocation"], b["allocation"], base,
                                                                        a["withdrawal"], b["withdrawal"])
                      for a, b in combinations(items, 2)},
         "withdrawal": target["withdrawal"].model_dump(), "target_months": target_months(state),
@@ -760,10 +775,10 @@ def risk_note_required(profile_id: str) -> list[str]:
     return reasons
 
 
-def scenario_brief(chosen: dict | None, surplus: int, risk_note_required: bool = False) -> dict:
-    """選定方案的衍生摘要（給評分員）：名稱、各用途佔結餘的比例、存款動用與預備金、達成月份與衝擊結果，不含金額。
+def scenario_brief(chosen: dict | None, base: int, risk_note_required: bool = False) -> dict:
+    """選定方案的衍生摘要（給評分員）：名稱、各用途佔可分配金額（base）的比例、存款動用與預備金、達成月份與衝擊結果，不含金額。
 
-    risk_note_required 為 True 代表取捨應該說明怎麼承擔風險（第 18.8 節）。
+    risk_note_required 為 True 代表取捨應該說明怎麼承擔風險（第 18.8 節）；替客戶規劃時另有每項要求是否符合。
     """
     if not chosen:
         return {}
@@ -772,20 +787,21 @@ def scenario_brief(chosen: dict | None, surplus: int, risk_note_required: bool =
     shock = m.get("shock") or {}
     return {
         "name": chosen["name"],
-        "shares": {k: round(v / surplus, 4) if surplus > 0 else None for k, v in alloc.items()},
+        "shares": {k: round(v / base, 4) if base > 0 else None for k, v in alloc.items()},
         **coverage_view(chosen), "risk_note_required": risk_note_required,
         "high_interest_free_month": m.get("high_interest_free_month"),
         "goals": [{k: g[k] for k in ("name", "deadline", "reach_month", "within_deadline")} for g in m.get("goals", [])],
         "shock": {"emergency_months_after": shock.get("emergency_months_after"),
                   "has_cash_shortfall": bool(shock.get("cash_shortfall")),
                   "goal_delays": [g.get("delay_months") for g in shock.get("goals", [])]},
+        **({"requirements": chosen["requirements"]} if chosen.get("requirements") else {}),
     }
 
 
 def grader_input(profile_id: str) -> dict:
     """給評分員的選定方案摘要（不含金額）；還沒選定方案時為空的 dict。"""
-    surplus = service.summary(service.require_profile(profile_id)).data["surplus"]
-    return scenario_brief(chosen_scenario(profile_id), surplus, bool(risk_note_required(profile_id)))
+    base = calc.allocatable(service.require_profile(profile_id), service.rules())
+    return scenario_brief(chosen_scenario(profile_id), base, bool(risk_note_required(profile_id)))
 
 
 # ---------------------------------------------------------------- 步驟 5：規劃書與結構化理由
@@ -976,10 +992,10 @@ def other_scenario(profile_id: str) -> dict | None:
     return next((s for s in scenarios(profile_id) if not s["chosen"] and not s["errors"]), None)
 
 
-def _brief(scenario: dict, surplus: int) -> dict:
+def _brief(scenario: dict, base: int) -> dict:
     """取捨草擬用的方案摘要（不含金額）。"""
     m = scenario.get("metrics") or {}
-    return {"name": scenario["name"], "shares": calc.allocation_shares(scenario["allocation"], surplus),
+    return {"name": scenario["name"], "shares": calc.allocation_shares(scenario["allocation"], base),
             "high_interest_free_month": m.get("high_interest_free_month"),
             "emergency_target_month": m.get("target_month"),
             "goals": [{"name": g["name"], "reach_month": g["reach_month"], "deadline": g["deadline"]}
@@ -1026,10 +1042,10 @@ def tradeoff_input(profile_id: str) -> dict:
     chosen = chosen_scenario(profile_id)
     if chosen is None:
         raise StepError("請先在第 4 步選定一個方案")
-    surplus = service.summary(service.require_profile(profile_id)).data["surplus"]
+    base = calc.allocatable(service.require_profile(profile_id), service.rules())
     other = other_scenario(profile_id)
-    c = _brief(chosen, surplus)
-    o = _brief(other, surplus) if other else None
+    c = _brief(chosen, base)
+    o = _brief(other, base) if other else None
     return {"chosen": c, "other": o, "comparisons": _comparisons(c, o) if o else [],
             "risk_note_required": bool(risk_note_required(profile_id))}
 

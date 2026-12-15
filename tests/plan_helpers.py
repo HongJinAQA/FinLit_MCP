@@ -106,6 +106,18 @@ def ready_for_life(persona_id: str = "plan_xiaochen", profile_id: str | None = N
     return pid
 
 
+def client_at_step4(persona_id: str) -> str:
+    """建立某位客戶並走到第 4 步（還沒存方案），回傳 profile_id；需要暫存資料庫。"""
+    from shared.plan import flow, service
+
+    pid = service.create_profile("persona", persona_id).profile_id
+    flow.complete_scope(pid, True)
+    finish_data(pid)
+    flow.ensure_report(pid)
+    flow.confirm_report(pid, True)
+    return pid
+
+
 def xiaochen_at(step: int, own: bool = False) -> str:
     """建立小陳並走到第 step 步（之前的步驟都完成）；回傳 profile_id；需要暫存資料庫。
 
