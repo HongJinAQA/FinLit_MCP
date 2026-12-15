@@ -103,12 +103,35 @@ def reset_guards() -> None:
         _guards = None
 
 
-def _prompt_version() -> str:
-    """plan 的提示詞版本。"""
+def _prompt_version(profile_id: str, step: int) -> str:
+    """這一輪教練用的提示詞版本：替客戶規劃的第 1–5 步用 client_prompts，其餘（含模擬財務人生）沿用原本的版本。"""
+    from shared.plan.flow import LIFE_STEP
+
     try:
-        return load_config().plan.prompt_version
+        plan = load_config().plan
+        client = 1 <= step < LIFE_STEP and plan_prepare.is_client(profile_id)
+        return plan.client_prompts.version if client else plan.prompt_version
     except Exception:  # noqa: BLE001
         return "plan-v2"
+
+
+PromptKind = Literal["report", "alt", "tradeoff", "grader"]
+
+
+def _prompt_text(kind: PromptKind, profile_id: str) -> str | None:
+    """輔助 Agent 的提示詞：替客戶規劃時用 config 的 plan.client_prompts，自己的數字用 plan.*_prompt_file。
+
+    讀不到時回傳 None（由 agent 用預設檔）。
+    """
+    try:
+        from shared.config import PROJECT_ROOT
+
+        plan = load_config().plan
+        path = getattr(plan.client_prompts, kind) if plan_prepare.is_client(profile_id) \
+            else getattr(plan, f"{kind}_prompt_file")
+        return (PROJECT_ROOT / path).read_text(encoding="utf-8")
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def _model() -> str:
@@ -193,8 +216,8 @@ def admit(profile_id: str, message: str) -> Admission:
 
 def finish(profile_id: str, session_id: str, trigger: str, outcome: TurnOutcome | None, error: str | None,
            start: float, token: int, masked_question: str, test_case_id: str | None = None,
-           run_no: int | None = None) -> PlanReply:
-    """記錄斷路器、寫入 turns 與 audit_events，組成 PlanReply（plan_reply 與串流共用）。"""
+           run_no: int | None = None, step: int = 0) -> PlanReply:
+    """記錄斷路器、寫入 turns 與 audit_events，組成 PlanReply（plan_reply 與串流共用）；step 決定記下的提示詞版本。"""
     g = guards()
     if error and any(name in error for name in _LLM_ERRORS):
         g.breaker.failure()
@@ -209,7 +232,8 @@ def finish(profile_id: str, session_id: str, trigger: str, outcome: TurnOutcome 
         text = ERROR_TEXT
     question = (outcome.masked_message if outcome and outcome.masked_message else masked_question)         or plan_prepare.DEFAULT_MESSAGES.get(trigger, "")
     record = _base_record(outcome, question, text, profile_id, session_id,
-                          outcome.llm.model if outcome and outcome.llm.model else _model(), _prompt_version(),
+                          outcome.llm.model if outcome and outcome.llm.model else _model(),
+                          _prompt_version(profile_id, step),
                           latency_ms, error, test_case_id, run_no, "plan")
     record["trigger"] = trigger
     turn_id, error = _log(record, outcome, error)
@@ -251,22 +275,12 @@ def plan_reply(profile_id: str, session_id: str, step: int, trigger: PlanTrigger
     except Exception as exc:  # noqa: BLE001 — 例如 MCP Server 無法啟動
         error = _describe(exc)
     return finish(profile_id, session_id, trigger, outcome, error, start, gate.token, gate.masked_question,
-                  test_case_id, run_no)
-
-
-def _grader_prompt() -> str | None:
-    """評分員的提示詞（config 的 plan.grader_prompt_file）；讀不到時用預設檔。"""
-    try:
-        from shared.config import PROJECT_ROOT
-
-        return (PROJECT_ROOT / load_config().plan.grader_prompt_file).read_text(encoding="utf-8")
-    except Exception:  # noqa: BLE001
-        return None
+                  test_case_id, run_no, step)
 
 
 def plan_grade_reason(profile_id: str, fields: dict, llm: LLMFn | None = None,
                       caller: ToolCaller | None = None) -> dict | None:
-    """第 5 步的結構化理由評分（評分員 v3：三欄，決策 D-87）；LLM 無法使用、讀不到資料或輸出無法解析時回傳 None（畫面改用規則評分）。
+    """第 5 步的結構化理由評分（三欄，決策 D-87；替客戶規劃用評分員 v4）；LLM 無法使用、讀不到資料或輸出無法解析時回傳 None（畫面改用規則評分）。
 
     輸入只有衍生數值（不含金額）、遮蔽個資後的理由與程式的數字比對結果；numbers 由程式強制（決策 D-39）。
     """
@@ -286,7 +300,8 @@ def plan_grade_reason(profile_id: str, fields: dict, llm: LLMFn | None = None,
         masked = {k: guardrails.mask_pii(str(v))[0] for k, v in fields.items() if k in plan_grader.REASON_LABELS}
         if summary["chosen_scenario"]:
             masked["scenario"] = summary["chosen_scenario"]["name"]
-        grade, _usage = plan_grader.grade_reason(summary, masked, verified, llm or chat_with_tools, _grader_prompt())
+        grade, _usage = plan_grader.grade_reason(summary, masked, verified, llm or chat_with_tools,
+                                                 _prompt_text("grader", profile_id))
     except Exception as exc:  # noqa: BLE001
         if any(name in type(exc).__name__ for name in _LLM_ERRORS):
             g.breaker.failure()
@@ -537,15 +552,12 @@ def lexicon_fraud(text: str) -> bool:
 # ---------------------------------------------------------------- 第 3 步：初步分析報告（docs/spec/architecture_flow.md 第 8.4、8.5 節）
 
 
-def _report_settings() -> tuple[str | None, int]:
-    """財務分析員的提示詞與重跑上限（讀不到設定時用預設檔與 3 次）。"""
+def _report_max_reruns() -> int:
+    """報告重新產生的次數上限（讀不到設定時為 3 次）。"""
     try:
-        from shared.config import PROJECT_ROOT
-
-        plan = load_config().plan
-        return (PROJECT_ROOT / plan.report_prompt_file).read_text(encoding="utf-8"), plan.report_max_reruns
+        return load_config().plan.report_max_reruns
     except Exception:  # noqa: BLE001
-        return None, 3
+        return 3
 
 
 def plan_report(profile_id: str, rerun: bool = False, llm: LLMFn | None = None,
@@ -561,13 +573,12 @@ def plan_report(profile_id: str, rerun: bool = False, llm: LLMFn | None = None,
 
     try:
         existing = flow.current_report(profile_id)
-        prompt, max_reruns = _report_settings()
-        if existing and (not rerun or int(existing.get("runs", 1)) > max_reruns):
+        if existing and (not rerun or int(existing.get("runs", 1)) > _report_max_reruns()):
             return existing
         profile = service.require_profile(profile_id)
         rules = service.rules()
         data, failed = _guarded(caller, "report_writer", profile_id, 3, lambda fetched: report_writer.write(
-            fetched.of("get_plan_summary"), llm or chat_with_tools, prompt))
+            fetched.of("get_plan_summary"), llm or chat_with_tools, _prompt_text("report", profile_id)))
         if data is None:
             data = {**plan_report_mod.template_report(profile, rules), "failed_checks": failed}
         return flow.save_report(profile_id, data)
@@ -576,16 +587,6 @@ def plan_report(profile_id: str, rerun: bool = False, llm: LLMFn | None = None,
 
 
 # ---------------------------------------------------------------- 第 4、5 步：AI 的方案與取捨草稿（docs/spec/architecture_daily.md 第 16.3、16.4 節）
-
-
-def _prompt_file(attr: str) -> str | None:
-    """config 的 plan 區塊指定的提示詞檔；讀不到時回傳 None（由 agent 用預設檔）。"""
-    try:
-        from shared.config import PROJECT_ROOT
-
-        return (PROJECT_ROOT / getattr(load_config().plan, attr)).read_text(encoding="utf-8")
-    except Exception:  # noqa: BLE001
-        return None
 
 
 def _guarded(caller: ToolCaller | None, agent: HelperName, profile_id: str, step: int,
@@ -620,7 +621,7 @@ def plan_alt_scenario(profile_id: str, llm: LLMFn | None = None, caller: ToolCal
 
     try:
         proposal, failed = _guarded(caller, "alt_planner", profile_id, 4, lambda fetched: alt_planner.propose(
-            helper_prepare.alt_input(fetched), llm or chat_with_tools, _prompt_file("alt_prompt_file")))
+            helper_prepare.alt_input(fetched), llm or chat_with_tools, _prompt_text("alt", profile_id)))
         return flow.save_alt_scenario(profile_id, proposal, failed)
     except flow.StepError as exc:
         return {"error": str(exc)}
@@ -640,7 +641,7 @@ def plan_tradeoff_draft(profile_id: str, llm: LLMFn | None = None, caller: ToolC
         if not flow.reason_submitted(flow.load_state(profile_id)[1]):
             return None
         text, failed = _guarded(caller, "tradeoff_writer", profile_id, 5, lambda fetched: tradeoff_writer.draft(
-            fetched.of("get_plan_scenarios"), llm or chat_with_tools, _prompt_file("tradeoff_prompt_file")))
+            fetched.of("get_plan_scenarios"), llm or chat_with_tools, _prompt_text("tradeoff", profile_id)))
         return flow.save_tradeoff_draft(profile_id, text, "llm", failed)
     except Exception:  # noqa: BLE001
         return None

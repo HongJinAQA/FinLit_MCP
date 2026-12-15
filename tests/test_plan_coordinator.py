@@ -49,7 +49,7 @@ def test_wrong_number_is_rewritten_then_passes() -> None:
     assert (result.checked, result.numbers) == (2, 2)
     assert any(f.name == "每月結餘" for f in result.formulas)
     turns = db.list_plan_turns(pid)
-    assert len(turns) == 1 and turns[0].mode == "plan" and turns[0].prompt_version == "plan-v2"
+    assert len(turns) == 1 and turns[0].mode == "plan" and turns[0].prompt_version == "plan-v3"
 
 
 def test_coordinator_prefetches_by_step_and_numbers_in_fixed_order() -> None:

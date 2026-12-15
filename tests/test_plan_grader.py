@@ -74,8 +74,8 @@ def test_submit_reason_with_llm_grade() -> None:
     assert state.reason_grade["by"] == "llm" and state.research["reason"] == {"number_verified": True, "by": "llm", "tradeoff_from_ai": False}
 
 
-def test_coach_uses_v2_prompt_and_scenario_tools() -> None:
-    """教練改用 v2 提示詞；第 4 步預先呼叫 get_plan_scenarios，第 3 步沒有方案工具。"""
+def test_coach_uses_client_prompt_and_scenario_tools() -> None:
+    """客戶模式的教練用 v3 提示詞；第 4 步預先呼叫 get_plan_scenarios，第 3 步沒有方案工具。"""
     pid = xiaochen_at(5)
     llm = FakeLLM(["你覺得這兩個方案最大的差別是什麼？"])
     plan_answer.plan_reply(pid, "s1", 4, "chat", "兩個方案差在哪", [], caller=caller(), llm=llm)
@@ -84,7 +84,7 @@ def test_coach_uses_v2_prompt_and_scenario_tools() -> None:
     assert "get_plan_scenarios" in llm.calls[0]["messages"][1]["content"]
     assert "get_plan_scenarios" in {t["function"]["name"] for t in llm.calls[0]["tools"]}
     assert "get_plan_scenarios" not in plan_prepare.allowed_tools(3, ["D", "W"])
-    assert db.list_plan_turns(pid)[0].prompt_version == "plan-v2"
+    assert db.list_plan_turns(pid)[0].prompt_version == "plan-v3"
 
 
 def test_get_plan_scenarios_layers_and_forbidden() -> None:

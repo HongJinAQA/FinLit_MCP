@@ -12,10 +12,11 @@ import pytest
 from servers import finlit_profile
 from servers.plan_common import HIDDEN_AMOUNT
 from shared.plan import capability, flow, service
+from shared.plan.models import Allocation
 from shared.plan.personas import list_personas
 from system2 import plan_answer, plan_prepare
 from tests.fakes import FakeLLM
-from tests.plan_helpers import finish_data, xiaochen_at
+from tests.plan_helpers import client_at_step4, finish_data, two_scenarios, xiaochen_at
 from tests.s2_helpers import caller, setup_s2, teardown_s2
 
 CLIENTS = ["plan_xiaochen", "plan_amei", "plan_xiaoya", "plan_zhiming"]
@@ -145,3 +146,26 @@ def test_step_two_fallback_does_not_reveal_indicators() -> None:
     pid = xiaochen_at(2)
     reply, _ = _ask(pid, 2, "chat", "他的狀況怎麼樣？", ["他的每月結餘是 9,000 元，儲蓄率約 25%。"])
     assert reply.fallback and not any(ch.isdigit() for ch in reply.text)
+
+
+@pytest.mark.parametrize("count", [2, 3])
+@pytest.mark.parametrize("persona", CLIENTS)
+def test_steps_four_and_five_fit_budget_with_requirements(persona: str, count: int) -> None:
+    """四位客戶第 4、5 步的聊天（兩個方案，或舊進度的三個；原始金額與知識檢索）：答案卷含客戶要求、不超過預算、不降級；
+    開放的工具有 propose_plan_update。"""
+    pid = client_at_step4(persona)
+    chosen = two_scenarios(pid)
+    if count == 3:
+        flow.save_scenario(pid, 3, Allocation(goal=service.summary(service.require_profile(pid)).data["surplus"]), "目標優先")
+    flow.choose_scenario(pid, chosen)
+    tried = ["try_allocation"] if count == 2 else []              # 三個方案時不預先試算，避免超過答案卷的預算
+    expected = {4: ["get_plan_summary", "get_plan_scenarios", "search_docs"],
+                5: ["get_plan_summary", "get_plan_scenarios", *tried, "search_docs"]}
+    for step, tools in expected.items():
+        reply, llm = _ask(pid, step, "chat", "緊急預備金要怎麼看？", ["你會先對照客戶的哪一項要求，為什麼？"])
+        assert llm.calls and not reply.fallback, (step, reply.text)
+        assert [t.tool for t in reply.tools] == tools
+        zone = llm.calls[0]["messages"][1]["content"]
+        assert zone.count('"met"') == 2 * (count + (len(tried) if step == 5 else 0))
+        assert "debt_extra" not in zone                           # 已不使用的用途不放進答案卷
+        assert "propose_plan_update" in {t["function"]["name"] for t in llm.calls[0]["tools"]}

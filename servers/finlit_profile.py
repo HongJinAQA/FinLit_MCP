@@ -34,6 +34,8 @@ AMOUNT_MAX = 100_000_000
 # 知識問答與投資練習讀取時，存取紀錄的用途（docs/spec/architecture_profile.md 第 4.4 節）
 MODE_PURPOSES = {"qa": "知識問答：回答前對照財務摘要", "coach": "投資練習：回答前對照財務摘要"}
 SUMMARY_ROWS = (3, 6, 12)
+UNUSED_SLOTS = ("debt_extra", "insurance")      # 已從第 4 步拿掉的用途（決策 D-139）
+WITHDRAWAL_FIELDS = ("withdraw_use", "withdraw_amount", "withdrawal", "recovery_month", "recovered")
 # 客戶模式第 1、2 步的客戶資料表只有事實、沒有指標：避免教練在規劃師自己判斷之前說出系統的結論
 FACT_ONLY_STEPS = 2
 FACT_FIELDS = ("month", "income_stability", "client", "monthly_income", "annual_income", "cash", "total_assets",
@@ -45,6 +47,16 @@ DERIVED_FORMULAS = ("每月結餘", "儲蓄率", "預備金月數", "每月還�
 def _forbidden(tool: str, exc: CapabilityError) -> ToolResult:
     """憑證問題一律回傳 FORBIDDEN。"""
     return failed(tool, SOURCE, str(exc) if str(exc).startswith("FORBIDDEN") else f"FORBIDDEN: {exc}")
+
+
+def _compact(item: dict, has_withdrawal: bool) -> dict:
+    """客戶模式的方案結果加上了客戶要求，答案卷的長度有限：拿掉第 4 步已不使用的用途（值為 0）與沒有動用存款時的空欄位。"""
+    def slots(values: dict) -> dict:
+        """只留三個用途，以及舊方案裡還有金額的用途。"""
+        return {k: v for k, v in values.items() if v or k not in UNUSED_SLOTS}
+
+    result = {k: slots(v) if k in ("shares", "allocation") and isinstance(v, dict) else v for k, v in item.items()}
+    return result if has_withdrawal else {k: v for k, v in result.items() if k not in WITHDRAWAL_FIELDS}
 
 
 def _view_data(data: dict, raw: bool) -> dict:
@@ -156,6 +168,8 @@ def try_allocation(debt_extra: int = 0, emergency: int = 0, insurance: int = 0, 
         data["withdrawal"] = d["withdrawal"]
         data["rows"] = [r for r in d["rows"] if r["month"] in SUMMARY_ROWS or r["month"] == months]
         data["net_worth_end"] = d["net_worth_end"]
+    if profile.is_client:
+        data = _compact(data, withdrawal.amount > 0)
     log_access(capability, "try_allocation", "R" if raw else "D", ["allocation"], None, caller)
     return ok("try_allocation", SOURCE, data)
 
@@ -210,7 +224,7 @@ def get_plan_scenarios(cap: str = "", caller: Caller = "agent", view: ScenarioVi
         if raw:
             item.update({"allocation": alloc, "withdraw_amount": s["withdrawal"].amount, "interest_12": m.get("interest_12"),
                          "shock_amount": shock.get("amount"), "cash_shortfall": shock.get("cash_shortfall")})
-        items.append(item)
+        items.append(_compact(item, s["withdrawal"].amount > 0) if profile.is_client else item)
     data = {"scenarios": items, "warnings": flow.scenario_warnings(capability.pid),
             "scenario_min": rules.scenario_min, "scenario_max": rules.scenario_max,
             "detail_level": "raw" if raw else "derived", "rule_version": rules.version}

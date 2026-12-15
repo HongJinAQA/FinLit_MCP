@@ -69,7 +69,7 @@ class PlanContext(BaseModel):
     blind_replacements: dict[str, str] = {}
 
 
-def _is_client(profile_id: str) -> bool:
+def is_client(profile_id: str) -> bool:
     """是否替客戶規劃；檔案不存在時為 False（工具會各自回報找不到）。"""
     profile = service.load_profile(profile_id)
     return profile is not None and profile.is_client
@@ -81,7 +81,7 @@ def levels_for(profile_id: str, step: int) -> list[capability.Level]:
     if service.raw_allowed(profile_id):
         levels.append("R")
     # 第 2 步由資料蒐集員處理；客戶的資料唯讀，只有第 4、5 步可以提出修改方案；模擬財務人生不能修改檔案
-    if (4 if _is_client(profile_id) else 3) <= step < LIFE_STEP:
+    if (4 if is_client(profile_id) else 3) <= step < LIFE_STEP:
         levels.append("W")
     return levels
 
@@ -127,7 +127,9 @@ def _specs(step: int, profile_id: str, message: str, wants_search: bool, client:
         specs.append(("validate_plan_profile", {}, True))
     if step in (4, 5):
         specs.append(("get_plan_scenarios", {}, True))
-    if step == 5:
+    # 舊進度可能存了三個方案：客戶模式每個方案都附上要求，再加 try_allocation 會超過答案卷的預算，
+    # 選定方案的指標已經在 get_plan_scenarios 裡，需要逐月數字時教練仍可自己呼叫
+    if step == 5 and not (client and len(flow.scenarios(profile_id)) > 2):
         allocation = flow.chosen_allocation(profile_id)
         if allocation is not None:
             withdrawal = flow.chosen_withdrawal(profile_id)
