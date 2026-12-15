@@ -114,5 +114,5 @@ def test_grader_and_coach_see_withdrawal_without_amount() -> None:
     sent = json.dumps(llm.calls[0]["messages"][1:], ensure_ascii=False)
     assert "risk_note_required" in sent and "coverage_after" in sent
     assert "31000" not in sent and "31,000" not in sent
-    specs = {s[0]: s[1] for s in plan_prepare._specs(5, flow.load_state(pid)[1], pid, "", False)}
+    specs = {s[0]: s[1] for s in plan_prepare._specs(5, pid, "", False, True)}
     assert specs["try_allocation"]["withdraw_amount"] == 31000
