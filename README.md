@@ -71,9 +71,14 @@ University students and new graduates (roughly 18–25) handling income, rent, d
 
 ## 2. System Architecture & MCP Components 系統架構與 MCP 模組說明
 
-The diagram shows the whole system: the Streamlit host, the System 2 Coordinator pipeline, the MCP layer with its 7 servers, and the engines, data stores and external services behind them.
+The diagram shows the whole system: the Streamlit host, the System 2 Coordinator pipeline, the MCP client, the 7 MCP servers with their tools, resources and prompts, and the engines, data stores and external services behind them. High-resolution files: [PNG (3200 px)](docs/spec/s2_architecture.png) · [SVG](docs/spec/s2_architecture.svg).
 
-下圖為完整系統架構：Streamlit 介面、System 2 協調器流程、MCP 層的 7 個 Server，以及背後的確定性引擎、資料庫與外部服務。
+下圖為完整系統架構：Streamlit 介面、System 2 協調器流程、MCP Client、7 個 MCP Server 的工具／資源／提示，以及背後的確定性引擎、資料庫與外部服務。高解析度檔案：[PNG](docs/spec/s2_architecture.png)、[SVG](docs/spec/s2_architecture.svg)。
+
+[![FinLit-MCP System 2 architecture 架構圖](docs/spec/s2_architecture.png)](docs/spec/s2_architecture.png)
+
+<details>
+<summary>Simplified flow as a Mermaid diagram 簡化流程（Mermaid 文字版）</summary>
 
 ```mermaid
 flowchart TB
@@ -141,6 +146,8 @@ flowchart TB
     PC --> ENGL
     SM & L & PR & PC --> DB
 ```
+
+</details>
 
 ### Layers 分層
 
@@ -307,7 +314,7 @@ These call the LLM and use free quota; see [批次測試](#批次測試) and [KP
 ├── scripts/          # ingest, history import, KPI report, log export, demos
 ├── tests/            # unit tests (73 files), live tests, batch test runner
 ├── logs/             # verification logs, judgments, KPI tables, probe records
-└── docs/             # KPI comparison report, presentation brief
+└── docs/             # architecture diagram (PNG/SVG), KPI comparison report, presentation brief
 ```
 
 ---
