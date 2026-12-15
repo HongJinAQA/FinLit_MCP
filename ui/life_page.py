@@ -44,7 +44,7 @@ ADJUST_KEY = "life_adjust"   # 調整資產（含下單）區塊的容器；「�
 SUMMARY_KEY = "life_summary_open"
 CIRCLED = {1: "①", 2: "②", 3: "③", 4: "④", 5: "⑤", 6: "⑥"}
 MEETING_DECISIONS = {"keep": "維持原計畫", "adjust": "調整分配"}
-HIGH_INTEREST_TEXT = {"none": "沒有高利負債", "cleared": "已還清", "reduced": "比上次少", "not_reduced": "沒有減少"}
+HIGH_INTEREST_TEXT = {"none": "沒有高利負債", "cleared": "已還清", "reduced": "減少了", "not_reduced": "沒有減少"}
 MAX_MONTHLY = 10_000_000     # 每月分配一格的上限（元）
 
 
@@ -330,10 +330,12 @@ def _status(view: daily.TodayView, who: str) -> None:
 
 
 def _requirements(profile: PlanProfile, view: daily.TodayView) -> None:
-    """客戶的要求與到目前為止符合的月數（小字，一直看得到）；self 模式與規則版本 1 沒有。"""
+    """客戶的要求與已月結的月份中符合的月數（小字，一直看得到）；self 模式與規則版本 1 沒有。"""
     client = client_for(profile) if view.engine_version >= 2 else None
     if client is None or not client.requirements:
         return
+    if view.state.meeting is not None and view.state.pending is None:
+        return                             # 會議頁已經列出要求（含還沒月結的這個月），不重複顯示
     months = len(view.state.marks)
     if not months:
         rows = [f"{r.text}（第 1 個月底開始檢查）" for r in client.requirements]
@@ -391,38 +393,36 @@ def _controls(pid: str, view: daily.TodayView) -> None:
     """自動前進／暫停、下一天、快轉到下一個事件、下單、總結與速度。"""
     running = st.session_state.get("life_running", True)
     blocked = _waiting(view) or view.state.day >= view.days
-    # 分兩排、每排三個，按鈕文字才不會被截斷：上排是時間（暫停／下一天／快轉），下排是下單、總結與速度
-    c1, c4, c5 = st.columns([1, 1, 1.2])
-    c2, c6, c3 = st.columns([1, 1, 1.2])
-    if running:
-        if c1.button("⏸ 暫停並調整", key="life_pause", width="stretch", on_click=_pause):
+    # 橫向容器：寬度不夠時自動換行，手機上不會變成一長串按鈕
+    with st.container(horizontal=True, key="life_controls"):
+        if running:
+            if st.button("⏸ 暫停並調整", key="life_pause", on_click=_pause):
+                st.rerun()
+        elif st.button("▶ 自動前進", key="life_play", type="primary"):
+            st.session_state["life_running"] = True
+            st.session_state["life_last_tick"] = time.time()
+            st.session_state[SUMMARY_KEY] = False
             st.rerun()
-    elif c1.button("▶ 自動前進", key="life_play", width="stretch", type="primary"):
-        st.session_state["life_running"] = True
-        st.session_state["life_last_tick"] = time.time()
-        st.session_state[SUMMARY_KEY] = False
-        st.rerun()
-    if c2.button("📈 下單買賣", key="life_trade_open", width="stretch",
-                 disabled=view.state.day == 0 or view.state.day > view.days,
-                 help=f"暫停時間，打開買賣 {_instruments(view)}的畫面（休市日可以預約下一個交易日）；有選擇事件時也可以先下單",
-                 on_click=_open_trade):
-        st.rerun()
-    if c6.button("📋 目前總結", key="life_summary_btn", width="stretch", disabled=view.state.day == 0,
-                 help="暫停時間，看到今天為止的資產、收支、投資報酬與暫定燈號", on_click=_open_summary):
-        st.rerun()
-    with c3.popover("⚙️ 速度", width="stretch", key="life_speed_box"):
-        _speed_settings()
-    if c4.button("下一天", key="life_next", width="stretch", disabled=blocked):
-        _advance(pid, view.state.day)
-        st.rerun()
-    if c5.button("⏩ 快轉到下一個事件", key="life_ff", width="stretch", disabled=blocked):
-        idem = st.session_state.setdefault(f"life_ff_{view.state.day}", uuid.uuid4().hex)
-        try:
-            daily.fast_forward(pid, view.state.day, idem)
-        except (life.LifeError, VersionConflict) as exc:
-            st.session_state["plan_flash"] = ("warning", str(exc))
-        st.session_state["life_last_tick"] = time.time()
-        st.rerun()
+        if st.button("下一天", key="life_next", disabled=blocked):
+            _advance(pid, view.state.day)
+            st.rerun()
+        if st.button("⏩ 快轉到下一個事件", key="life_ff", disabled=blocked):
+            idem = st.session_state.setdefault(f"life_ff_{view.state.day}", uuid.uuid4().hex)
+            try:
+                daily.fast_forward(pid, view.state.day, idem)
+            except (life.LifeError, VersionConflict) as exc:
+                st.session_state["plan_flash"] = ("warning", str(exc))
+            st.session_state["life_last_tick"] = time.time()
+            st.rerun()
+        if st.button("📈 下單買賣", key="life_trade_open", disabled=view.state.day == 0 or view.state.day > view.days,
+                     help=f"暫停時間，打開買賣 {_instruments(view)}的畫面（休市日可以預約下一個交易日）；有選擇事件時也可以先下單",
+                     on_click=_open_trade):
+            st.rerun()
+        if st.button("📋 目前總結", key="life_summary_btn", disabled=view.state.day == 0,
+                     help="暫停時間，看到今天為止的資產、收支、投資報酬與暫定燈號", on_click=_open_summary):
+            st.rerun()
+        with st.popover("⚙️ 速度", key="life_speed_box"):
+            _speed_settings()
     if view.state.pending is not None:
         st.caption("⏸ 有事件需要你做選擇，時間暫停中。選擇之前也可以按「📈 下單買賣」或「暫停並調整」。")
     elif view.state.meeting is not None:
@@ -607,7 +607,7 @@ def _meeting_allocation(view: daily.TodayView, limit: int) -> tuple[Allocation, 
         valid = valid and typed is not None and typed <= MAX_MONTHLY
     picked = Allocation(**values)
     over = picked.total() - limit
-    note = f"，超過 {over:,} 元" if over > 0 else f"，還有 {-over:,} 元沒有分配（留在現金）"
+    note = f"，超過 {over:,} 元" if over > 0 else (f"，還有 {-over:,} 元沒有分配（留在現金）" if over < 0 else "，全部分配完")
     st.caption(f"合計 {picked.total():,} 元／上限 {limit:,} 元（目前每月結餘）{note}。目前的分配：{allocation_text(current)}。"
                "下一個發薪日起生效。")
     return picked, valid
