@@ -69,6 +69,7 @@ def test_stream_emits_checked_sentences_then_done() -> None:
     assert [e.type for e in events] == ["sentence", "sentence", "done"]
     assert events[0].text.endswith("。")
     reply = events[-1].reply
+    assert ("get_plan_summary", "finlit-profile", "ok") in {(t.tool, t.server, t.status) for t in reply.tools}
     assert reply.error is None and reply.audit.passed and reply.audit.retries == 0
     assert llm.count == 0 and stream.calls == 1
     assert (reply.checked, reply.numbers) == (2, 2)
@@ -104,6 +105,7 @@ def test_messages_needing_tools_skip_streaming() -> None:
     pid = xiaochen_at(3)
     stream = FakeStream(["不應該被呼叫。"])
     events = run_stream(pid, 3, "如果我每月多還 2,000 元呢？", stream, FakeLLM([GOOD]))
+    assert any(t.tool == "get_plan_summary" for t in events[-1].reply.tools)      # 不串流的回覆也列出工具
     assert stream.calls == 0 and [e.type for e in events] == ["done"]
     assert plan_stream.needs_tools("假如收入變少") and not plan_stream.needs_tools("我的狀況怎麼樣")
 
@@ -123,6 +125,7 @@ def test_stream_off_topic_does_not_call_llm() -> None:
     llm = FakeLLM([GOOD])
     events = run_stream(pid, 3, "幫我寫一首詩", stream, llm)
     assert stream.calls == 0 and llm.count == 0 and events[-1].reply.error is None
+    assert events[-1].reply.tools == []
 
 
 def test_think_filter_removes_thinking_across_chunks() -> None:
