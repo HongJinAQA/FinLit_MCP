@@ -11,12 +11,14 @@ import pytest
 
 from servers import finlit_profile
 from servers.plan_common import HIDDEN_AMOUNT
+from shared.life import daily_service as daily
 from shared.plan import calc, capability, flow, service
 from shared.plan.models import Allocation
 from shared.plan.personas import list_personas
+from shared.schemas import ToolResult
 from system2 import plan_answer
 from tests.fakes import FakeLLM
-from tests.plan_helpers import client_at_step4, rules, xiaochen_at
+from tests.plan_helpers import REASON, client_at_step4, rules, two_scenarios, xiaochen_at
 from tests.s2_helpers import setup_s2, teardown_s2
 
 
@@ -140,3 +142,67 @@ def test_rule_alt_prefers_candidates_meeting_requirements(persona: str) -> None:
         assert picked is not None and picked[1].total() == calc.allocatable(profile, rules())
         assert all(c["met"] for c in calc.requirement_checks(profile, picked[1], rules())
                    if c["id"] != "trip_deadline"), picked
+
+
+# ---------------------------------------------------------------- 教練提議調整方案（第 2.4 節）
+
+
+def _propose(pid: str, field: str, value: float, levels: list[str] | None = None) -> ToolResult:
+    """以第 4 步的憑證提出一筆變更。"""
+    cap = capability.issue(pid, levels or ["D", "R", "W"], 4)
+    return finlit_profile.propose_plan_update(field, value, "想多留一點給投資", cap=cap)
+
+
+def test_client_proposals_merge_and_apply_after_confirmation() -> None:
+    """客戶模式只提議方案 1 的分配：單獨增加不可行時說明原因，補上減少的一筆後合併成一次變更，確認才套用。"""
+    pid = client_at_step4("plan_xiaochen")
+    assert "存好" in _propose(pid, "allocation:invest", 2600).error            # 還沒有自己的方案
+    flow.save_scenario(pid, 1, flow.default_allocation(service.require_profile(pid)), "我的方案")   # 4,000／2,400／1,600
+    first = _propose(pid, "allocation:invest", 2600)
+    assert first.status == "ok" and first.data["feasible"] is False and "多 1,000 元" in first.data["problem"]
+    with pytest.raises(flow.StepError, match="多 1,000 元"):
+        flow.decide_allocation(pid, True)
+    assert len(service.pending_changes(pid)) == 1 and flow.user_scenario(pid)["allocation"].invest == 1600
+    hidden = _propose(pid, "allocation:emergency", 3500, ["D", "W"]).data      # 沒有 R 時原因不含金額
+    assert hidden["feasible"] is False and "500" not in hidden["problem"] and HIDDEN_AMOUNT in hidden["problem"]
+    second = _propose(pid, "allocation:emergency", 3000)                       # 同一個用途只留最新的
+    assert second.data["feasible"] is True and second.data["problem"] is None and len(service.pending_changes(pid)) == 2
+    assert flow.user_scenario(pid)["allocation"].emergency == 4000
+    flow.decide_allocation(pid, True)
+    user = flow.user_scenario(pid)
+    assert user["allocation"] == Allocation(emergency=3000, goal=2400, invest=2600) and user["name"] == "我的方案"
+    assert service.pending_changes(pid) == [] and flow.allocation_proposal(pid) is None
+
+
+def test_proposals_are_limited_to_the_plan_and_unlocked_state() -> None:
+    """客戶的收支、其他用途與負數一律拒絕；自己的數字不接受 allocation:；模擬開始後不能提議也不能確認。"""
+    pid = client_at_step4("plan_xiaochen")
+    flow.choose_scenario(pid, two_scenarios(pid))
+    for field, value in (("expense:餐飲", 6000), ("allocation:debt_extra", 1000), ("allocation:invest:x", 1),
+                         ("allocation:invest", -1), ("allocation:emergency", 4000)):
+        assert _propose(pid, field, value).error.startswith("BAD_ARGS"), field
+    assert service.CLIENT_READ_ONLY in _propose(pid, "income:薪資", 1).error and not service.pending_changes(pid)
+    assert finlit_profile.propose_plan_update("allocation:goal", 1, "測試", cap=capability.issue(pid, ["D"], 4)
+                                              ).error.startswith("FORBIDDEN")
+    assert _propose(pid, "allocation:goal", 1400).status == "ok" and _propose(pid, "allocation:invest", 2600).data["feasible"]
+    flow.submit_reason(pid, REASON)
+    daily.start_daily(pid)
+    assert "已經開始" in _propose(pid, "allocation:goal", 1000).error
+    with pytest.raises(flow.StepError, match="已經開始"):
+        flow.decide_allocation(pid, True)
+    flow.decide_allocation(pid, False)
+    assert not service.pending_changes(pid)
+    own = xiaochen_at(4, own=True)
+    flow.save_scenario(own, 1, flow.default_allocation(service.require_profile(own)))
+    assert _propose(own, "allocation:invest", 2600).error.startswith("BAD_ARGS") and not service.pending_changes(own)
+
+
+def test_confirming_after_choosing_returns_to_step_four() -> None:
+    """第 5 步確認調整：選定的方案內容變了，要回第 4 步重新比較並選定。"""
+    pid = client_at_step4("plan_xiaochen")
+    flow.choose_scenario(pid, two_scenarios(pid))
+    _propose(pid, "allocation:goal", 1400)
+    _propose(pid, "allocation:invest", 2600)
+    flow.decide_allocation(pid, True)
+    state = flow.load_state(pid)[1]
+    assert state.step == 4 and 4 not in state.completed and flow.chosen_scenario(pid) is None

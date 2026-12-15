@@ -1254,7 +1254,7 @@ COACH_OPEN = "plan_coach_open"
 TOOL_LABELS = {
     "get_plan_summary": "財務摘要", "validate_plan_profile": "資料完整度檢查", "get_fact_sheet": "客戶資料表",
     "try_allocation": "分配試算", "get_plan_scenarios": "方案比較", "get_plan_raw": "原始金額",
-    "propose_plan_update": "提出資料修改", "plan_cashflow": "收支試算", "plan_emergency_fund": "預備金試算",
+    "propose_plan_update": "提出修改建議", "plan_cashflow": "收支試算", "plan_emergency_fund": "預備金試算",
     "plan_debt_payoff": "還款試算", "plan_variance": "計畫與實際的差異", "get_plan_step": "目前的步驟",
     "get_life_month": "模擬的月紀錄", "get_life_day": "模擬的每日紀錄", "get_behaviors": "行為紀錄",
     "get_life_review": "年終盤點", "replay_counterfactual": "平行人生重跑", "search_docs": "知識庫搜尋",
@@ -1335,11 +1335,46 @@ def _evidence(msg: dict) -> None:
             st.markdown("**引用來源**  \n" + "\n".join(f"- 📖 {cite}" for cite in msg["citations"]))
 
 
+def _allocation_card(pid: str) -> None:
+    """督導提議調整「我的方案」的每月分配：所有提議合併成一張卡，確認後存回方案；不可行時說明原因、不套用。"""
+    proposal = flow.allocation_proposal(pid)
+    if proposal is None:
+        return
+    before, after = proposal["before"].model_dump(), proposal["after"].model_dump()
+    with st.container(border=True):
+        st.markdown(f"**{coach_name(True)}提議調整「{proposal['name']}」的每月分配**")
+        st.markdown("\n".join(f"- {ALLOCATION_LABELS[k]}：{money(before[k])} → **{money(after[k])}**"
+                              for k in after if after[k] != before[k]) or "- 和目前的方案相同")
+        st.caption("理由：" + "；".join(dict.fromkeys(c["reason"] for c in proposal["changes"])))
+        for error in proposal["errors"]:
+            st.caption(f"⚠️ 現在還不能套用：{error}")
+        c1, c2 = st.columns(2)
+        if c1.button("確認", key="plan_alloc_ok", type="primary"):
+            try:
+                flow.decide_allocation(pid, True)
+            except (flow.StepError, VersionConflict) as exc:
+                st.error(str(exc))
+            else:
+                for key in [k for k in st.session_state if str(k).startswith("plan_s4_1_")]:
+                    del st.session_state[key]              # 第 4 步的輸入框改成新的金額
+                if flow.load_state(pid)[1].chosen_scenario_id is None:
+                    _flash("success", "已更新你的方案。請在第 4 步重新比較，再選定一個方案。")
+                _reset_nav()
+                st.rerun()
+        if c2.button("不要", key="plan_alloc_no"):
+            flow.decide_allocation(pid, False)
+            st.rerun()
+
+
 def _pending_cards(pid: str) -> None:
-    """AI 提出、等待使用者確認的資料變更；客戶的資料唯讀，改版前留下的變更只能取消。"""
+    """AI 提出、等待使用者確認的變更；客戶的資料唯讀：只有方案的分配可以確認，改版前留下的資料變更只能取消。"""
     read_only = service.require_profile(pid).is_client
     coach = coach_name(read_only)
+    if read_only:
+        _allocation_card(pid)
     for change in service.pending_changes(pid):
+        if read_only and flow.is_allocation_field(change["field"]):
+            continue
         with st.container(border=True):
             st.markdown(f"**{coach}建議修改** `{change['field']}` → **{change['value']:,}**")
             st.caption(f"理由：{change['reason']}")

@@ -360,6 +360,25 @@ def test_coach_panel_shows_checked_numbers(monkeypatch: pytest.MonkeyPatch) -> N
     assert change
 
 
+def test_allocation_proposal_card_updates_the_plan() -> None:
+    """督導提議調整分配：合併成一張確認卡；不可行時按確認顯示原因、不套用；可行時存回方案，輸入框換成新的金額。"""
+    pid = xiaochen_at(4)
+    flow.save_scenario(pid, 1, flow.default_allocation(service.require_profile(pid)), "我的方案")
+    flow.propose_allocation(pid, "allocation:invest", 2600, "想多投入一點")
+    app = _plan_app(pid)
+    _button(app, "待確認 1").click().run()
+    assert any("投資：1,600 元 → **2,600 元**" in m.value for m in app.markdown)
+    _button(app, "確認").click().run()
+    assert any("多 1,000 元" in e.value for e in app.error) and flow.user_scenario(pid)["allocation"].invest == 1600
+    flow.propose_allocation(pid, "allocation:emergency", 3000, "先少存一點預備金")
+    app.run()
+    _button(app, "確認").click().run()
+    assert not app.exception and not service.pending_changes(pid)
+    assert flow.user_scenario(pid)["allocation"].model_dump()["invest"] == 2600
+    assert app.text_input(key="plan_s4_1_invest").value == "2,600"
+    assert app.text_input(key="plan_s4_1_emergency").value == "3,000"
+
+
 def test_old_client_change_can_only_be_dismissed() -> None:
     """改版前替客戶提出的變更：面板說明資料唯讀，沒有「確認」，只能取消。"""
     from shared import db

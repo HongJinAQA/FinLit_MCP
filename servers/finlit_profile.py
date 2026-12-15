@@ -16,7 +16,7 @@ from typing import Literal
 from fastmcp import FastMCP
 
 from servers.common import failed, ok, register_tools, run_stdio, tool_function
-from servers.plan_common import (CapabilityError, PlanCaller, authorize, brief_summary, derived_summary,
+from servers.plan_common import (Capability, CapabilityError, PlanCaller, authorize, brief_summary, derived_summary,
                                  formulas_view, has_raw, hide_amounts, log_access)
 from shared.plan import calc, report, service
 from shared.plan.models import Allocation, Withdrawal, WithdrawUse
@@ -290,12 +290,17 @@ def get_plan_raw(fields: list[RawField], purpose: str, cap: str = "", caller: Ca
 
 @tool_function(SOURCE)
 def propose_plan_update(field: str, value: float, reason: str, cap: str = "", caller: Caller = "agent") -> ToolResult:
-    """提出修改使用者資料的建議。不會直接修改：畫面會顯示確認卡，使用者按「確認」後才生效。
+    """提出修改建議。不會直接修改：畫面會顯示確認卡，使用者按「確認」後才生效。
+
+    替客戶規劃時：客戶的資料唯讀，只能調整規劃師自己的方案（方案 1）的每月分配，field 用 allocation:emergency（預備金）、
+    allocation:goal（目標儲蓄）或 allocation:invest（投資）。分配合計有上下限，增加一個用途時通常要再呼叫一次、減少另一個用途；
+    同時提出的調整會合併成一張確認卡。結果的 feasible 為 false 時，合併後還不可行，problem 說明原因。
+    使用者用自己的數字規劃時：field 用收支、資產、負債的欄位，不能用 allocation:。
 
     Args:
-        field: 要修改的欄位：income:名稱、expense:名稱、asset:名稱，或 debt:名稱:balance、debt:名稱:annual_rate、
-            debt:名稱:min_payment（名稱必須是使用者資料中已有的項目）
-        value: 新的值（金額為元；annual_rate 為小數，例如 0.15）
+        field: 要修改的欄位。替客戶規劃：allocation:emergency、allocation:goal、allocation:invest。自己的數字：income:名稱、
+            expense:名稱、asset:名稱、debt:名稱:balance、debt:名稱:annual_rate、debt:名稱:min_payment（名稱必須是已有的項目）
+        value: 新的值，不是增減的差額（金額為元，分配為每月金額；annual_rate 為小數，例如 0.15）
         reason: 修改理由（2 到 100 字，使用者看得到）
         cap: 能力憑證（由系統綁定）
         caller: 呼叫者（由系統綁定）
@@ -307,11 +312,31 @@ def propose_plan_update(field: str, value: float, reason: str, cap: str = "", ca
     text = reason.strip()
     if not 2 <= len(text) <= 100:
         raise ValueError("reason 必須是 2 到 100 字")
+    if service.require_profile(capability.pid).is_client:
+        return _propose_allocation(capability, field, value, text, caller)
     stored = value if field.endswith(":annual_rate") else int(round(value))
     pending_id = service.propose_change(capability.pid, field, stored, text)
     log_access(capability, "propose_plan_update", "W", [field], text, caller)
     return ok("propose_plan_update", SOURCE, {"pending_id": pending_id, "field": field, "value": stored,
                                               "status": "pending", "note": "使用者在畫面上按「確認」後才會生效"})
+
+
+def _propose_allocation(capability: Capability, field: str, value: float, reason: str, caller: Caller) -> ToolResult:
+    """客戶模式：提議調整規劃師自己方案的一個用途；鎖定、用途不對或還沒有方案時為 BAD_ARGS。"""
+    from shared.plan import flow
+
+    amount = int(round(value))
+    try:
+        result = flow.propose_allocation(capability.pid, field, amount, reason)
+    except flow.StepError as exc:
+        raise ValueError(str(exc)) from exc
+    problem = result["errors"][0] if result["errors"] else None
+    if problem is not None and not has_raw(capability):
+        problem = hide_amounts(problem)
+    log_access(capability, "propose_plan_update", "W", [field], reason, caller)
+    return ok("propose_plan_update", SOURCE, {
+        "pending_id": result["pending_id"], "field": field, "value": amount, "status": "pending",
+        "feasible": problem is None, "problem": problem, "note": "規劃師在畫面上按「確認」後才會生效"})
 
 
 @tool_function(SOURCE)

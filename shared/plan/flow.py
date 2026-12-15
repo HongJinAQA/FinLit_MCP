@@ -18,6 +18,7 @@ from shared.plan import calc, report, service
 from shared.plan.client import client_for, share_limits
 from shared.plan.models import (
     ALLOCATION_LABELS,
+    MAX_MONEY,
     PRIORITY_LABELS,
     WITHDRAW_USE_LABELS,
     Allocation,
@@ -507,6 +508,81 @@ def scenarios(profile_id: str) -> list[dict]:
                        "source": (alt.get("by", "rule") if is_alt else "user"),
                        "note": alt.get("note", "") if is_alt else ""})
     return result
+
+
+# ---------------------------------------------------------------- 步驟 4、5：教練提議調整你的方案（客戶模式，architecture_client.md 第 2.4 節）
+
+ALLOCATION_PREFIX = "allocation:"
+
+
+def is_allocation_field(field: str) -> bool:
+    """變更的欄位是否為方案的每月分配（allocation:用途）。"""
+    return field.startswith(ALLOCATION_PREFIX)
+
+
+def _allocation_slot(field: str) -> str:
+    """allocation:用途 → 用途；格式或用途不對時丟出 StepError。"""
+    slot = field.removeprefix(ALLOCATION_PREFIX)
+    if not is_allocation_field(field) or slot not in ("emergency", "goal", "invest"):
+        raise StepError("客戶的資料是唯讀的，不能修改；只能用 allocation:emergency、allocation:goal 或 allocation:invest "
+                        "調整規劃師自己的方案")
+    return slot
+
+
+def allocation_proposal(profile_id: str) -> dict | None:
+    """待確認的分配調整，合併成一次變更：before、after（Allocation）、changes（原始紀錄）與 errors（不可行的原因）。
+
+    沒有待確認的調整，或還沒存自己的方案時為 None。同一個用途有兩筆時以較新的為準。
+    """
+    changes = [c for c in service.pending_changes(profile_id) if is_allocation_field(c["field"])]
+    user = next((s for s in db.list_plan_scenarios(profile_id) if s["label"] == USER_SLOT), None)
+    if not changes or user is None:
+        return None
+    before = Allocation(**user["allocation"])
+    after = before.model_copy(update={_allocation_slot(c["field"]): int(c["value"]) for c in changes})
+    errors = calc.validate_allocation(service.require_profile(profile_id), after, service.rules(),
+                                      Withdrawal(**(user.get("withdrawal") or {})))
+    return {"name": user.get("name") or f"方案 {USER_SLOT}", "before": before, "after": after, "changes": changes,
+            "errors": errors}
+
+
+def propose_allocation(profile_id: str, field: str, value: int, reason: str) -> dict:
+    """教練提議把「我的方案」的一個用途改成每月 value 元：只建立待確認的變更，不修改方案。
+
+    回傳 {"pending_id", "errors"}；errors 為目前所有提議合併後不可行的原因（例如還沒有減少另一個用途）。
+    """
+    if not service.require_profile(profile_id).is_client:
+        raise StepError("用自己的數字時不能提議修改方案")
+    slot = _allocation_slot(field)
+    _require_unlocked(profile_id)
+    user = next((s for s in db.list_plan_scenarios(profile_id) if s["label"] == USER_SLOT), None)
+    if user is None:
+        raise StepError("規劃師還沒有存自己的方案，請他先在第 4 步存好")
+    if not 0 <= value <= MAX_MONEY:
+        raise StepError("每月金額不能是負數，也不能超過上限")
+    older = [c for c in service.pending_changes(profile_id) if c["field"] == field]
+    if int(Allocation(**user["allocation"]).model_dump()[slot]) == value and not older:
+        raise StepError("這個用途目前就是這個金額，不需要調整")
+    for change in older:                       # 同一個用途只留最新的提議
+        db.decide_pending_change(profile_id, change["id"], "rejected")
+    pending_id = db.add_pending_change(profile_id, field, value, reason)
+    proposal = allocation_proposal(profile_id)
+    return {"pending_id": pending_id, "errors": proposal["errors"] if proposal else []}
+
+
+def decide_allocation(profile_id: str, accept: bool) -> None:
+    """規劃師確認或拒絕所有待確認的分配調整（一次處理）；確認時以 save_scenario 存回自己的方案。
+
+    不可行或計畫已鎖定時丟出 StepError，方案不變、提議留在待確認清單。
+    """
+    proposal = allocation_proposal(profile_id)
+    if proposal is None:
+        raise StepError("沒有待確認的調整")
+    if accept:
+        withdrawal = next(s["withdrawal"] for s in scenarios(profile_id) if s["slot"] == USER_SLOT)
+        save_scenario(profile_id, USER_SLOT, proposal["after"], proposal["name"], withdrawal)
+    for change in proposal["changes"]:
+        db.decide_pending_change(profile_id, change["id"], "applied" if accept else "rejected")
 
 
 # ---------------------------------------------------------------- 步驟 4：AI 的第二個方案（第 16.3 節）
