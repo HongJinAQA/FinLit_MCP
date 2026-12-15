@@ -62,13 +62,18 @@ def prepare_life(caller: ToolCaller, profile_id: str, message: str, trigger: str
                  levels: list[str], next_ref: int, tool_timeout_s: float, search_timeout_s: float,
                  top_k: int = 3, counterfactual: dict | None = None) -> PlanContext:
     """模擬財務人生的 PREPARE：客戶資料表 → 本月狀況 →（年終後）年終盤點 →（平行人生）重跑比較 →（聊天）知識檢索；
-    依固定順序編號。trigger 為 counterfactual 時預先呼叫 replay_counterfactual，結果放進答案卷給 A3 比對（D-104）。"""
+    依固定順序編號。trigger 為 counterfactual 時預先呼叫 replay_counterfactual，結果放進答案卷給 A3 比對（D-104）。
+    過完一年後（平行人生以外）不預先呼叫客戶資料表（D-146）。"""
     started = life.started(profile_id)
     finished = started and life.finished(profile_id)
     ctx = PlanContext(step=LIFE_STEP, allowed_tools=allowed_tools(levels, finished))
-    specs: list[tuple] = [("get_fact_sheet", {}, True)]
+    specs: list[tuple] = []
     is_daily = started and daily.is_daily(profile_id)
     asks = trigger == "counterfactual" and finished and counterfactual is not None and counterfactual_enabled()
+    if not finished or asks:
+        # 過完一年後的聊天不預先呼叫客戶資料表：它的行為紀錄和年終盤點重複，加上知識檢索會超過答案卷的預算，
+        # 教練一律降級（D-146）；需要時教練仍可自己呼叫 get_fact_sheet（在允許清單中）
+        specs.append(("get_fact_sheet", {}, True))
     if is_daily and not finished:
         specs.append(("get_life_day", {}, True))
     elif started and not is_daily:
@@ -110,10 +115,11 @@ def prepare_life(caller: ToolCaller, profile_id: str, message: str, trigger: str
 
 
 def fallback_text(records: list) -> str | None:
-    """模擬財務人生的 FALLBACK：列出客戶資料表的主要比例；沒有資料時回傳 None（改用一般的模板）。"""
+    """模擬財務人生的 FALLBACK：列出客戶資料表的主要比例；年終後沒有客戶資料表時列出年終燈號（D-146）；
+    都沒有時回傳 None（改用一般的模板）。"""
     sheet = next((r.result.data for r in records if r.tool == "get_fact_sheet" and r.result.status == "ok"), None)
     if not sheet:
-        return None
+        return _review_fallback(records)
     parts = []
     if sheet.get("emergency_months") is not None:
         parts.append(f"預備金約 {sheet['emergency_months']:.1f} 個月")
@@ -121,6 +127,19 @@ def fallback_text(records: list) -> str | None:
         parts.append(f"儲蓄率 {sheet['savings_rate'] * 100:.1f}%")
     parts.append("還有高利負債" if sheet.get("has_high_interest_debt") else "沒有高利負債")
     return "我暫時無法產生說明，以下是系統算出的數字：" + "；".join(parts) + "。本月的選擇由你決定，可以先看看畫面上的卡片與行情。"
+
+
+LIGHT_WORDS: dict[str, str] = {"green": "綠燈", "yellow": "黃燈", "red": "紅燈"}
+
+
+def _review_fallback(records: list) -> str | None:
+    """年終盤點的 FALLBACK：只列各項指標的燈號（不含金額）；沒有年終盤點時回傳 None。"""
+    review = next((r.result.data for r in records if r.tool == "get_life_review" and r.result.status == "ok"), None)
+    items = [i for i in (review or {}).get("indicators", []) if isinstance(i, dict) and i.get("light") in LIGHT_WORDS]
+    if not items:
+        return None
+    lights = "；".join(f"{i.get('label', i.get('key', ''))}{LIGHT_WORDS[i['light']]}" for i in items)
+    return f"我暫時無法產生說明，以下是系統算出的年終燈號：{lights}。可以先看看畫面上的年終資產盤點。"
 
 
 
