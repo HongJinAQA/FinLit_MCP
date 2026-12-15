@@ -21,7 +21,7 @@ from shared.plan import flow
 from shared.plan import service as plan_service
 from shared.plan.flow import LIFE_STEP
 from tests.fakes import use_temp_config
-from tests.life_v2_helpers import finish_year
+from tests.life_v2_helpers import finish_year, service_step
 from tests.plan_helpers import ready_for_life
 
 APP = str(Path(__file__).resolve().parent.parent / "app.py")
@@ -96,11 +96,36 @@ def _choose_first(app: AppTest, index: int = 0) -> bool:
     return True
 
 
-def test_persona_plays_year_on_screen(monkeypatch: pytest.MonkeyPatch) -> None:
-    """（K5 引擎里程碑暫時用規則版本 1：畫面還沒有季度會議；會議頁完成後改回新的模擬，並在迴圈中完成 3 次會議。）
-    開始 → 反覆「快轉到下一個事件」並選第一個選項 → 過完 365 天 → 年終盤點與這一年；進行中沒有盲測詞。"""
-    monkeypatch.setattr(daily, "ENGINE_VERSION", 1)
-    pid = ready_for_life("plan_xiaochen")
+def _move_100(app: AppTest, pid: str, quarter: int) -> None:
+    """會議中選「調整分配」：目標儲蓄多 100 元，預備金減到合計不超過目前每月結餘（持續性支出可能增加過）。"""
+    app.radio(key=f"life_meeting_decision_{quarter}").set_value("adjust").run()
+    current = daily.today(pid).state.allocation
+    emergency = min(current.emergency - 100, daily.meeting_limit(pid) - current.goal - 100 - current.invest)
+    assert emergency >= 0
+    app.text_input(key=f"life_meeting_emergency_{quarter}").set_value(str(emergency)).run()
+    app.text_input(key=f"life_meeting_goal_{quarter}").set_value(str(current.goal + 100)).run()
+
+
+def _hold_meeting(app: AppTest, pid: str, adjust: bool = False) -> bool:
+    """有季度會議（而且沒有待選擇的事件）時在畫面上完成它；回傳是否有會議。"""
+    state = daily.today(pid).state
+    if state.meeting is None or state.pending is not None:
+        return False
+    n = state.meeting
+    if adjust:
+        _move_100(app, pid, n)
+    else:
+        app.radio(key=f"life_meeting_decision_{n}").set_value("keep").run()
+    app.text_area(key=f"life_meeting_reason_{n}").set_value(f"第{n}季的預備金和目標都看過了").run()
+    _button(app, "完成會議").click().run()
+    assert daily.today(pid).state.meeting is None, [e.value for e in app.error]
+    return True
+
+
+def test_persona_plays_year_on_screen() -> None:
+    """開始 → 反覆「快轉到下一個事件」、選第一個選項、完成 3 次季度會議（第 2 次調整分配）→ 過完 365 天 →
+    年終盤點與這一年；進行中沒有盲測詞。"""
+    pid = ready_for_life("plan_xiaochen", "screen-year")
     flow.go_to(pid, LIFE_STEP)
     app = _app(pid)
     assert not app.exception
@@ -115,7 +140,7 @@ def test_persona_plays_year_on_screen(monkeypatch: pytest.MonkeyPatch) -> None:
             text = _page_text(app)
             leaked = [t for t in terms if _leaks(t, text)]
             assert not leaked, (step, leaked)
-        if not _choose_first(app):
+        if not _choose_first(app) and not _hold_meeting(app, pid, adjust=daily.today(pid).state.meeting == 2):
             labels = [b.label for b in app.button]
             if "過完這一年，看年終盤點" in labels:
                 _button(app, "過完這一年，看年終盤點").click().run()
@@ -131,6 +156,10 @@ def test_persona_plays_year_on_screen(monkeypatch: pytest.MonkeyPatch) -> None:
     cards = next(m.value for m in app.markdown if "fl-stats" in m.value)     # 年終的五個燈號（指標卡，D-114）
     assert "投資行為紀錄" in text and "不亮燈" in text and "投資行為" not in cards and "流動性" in cards
     assert len(life.history(pid)) == 12
+    records = daily.today(pid).state.meetings
+    assert [(m.quarter, m.decision) for m in records] == [(1, "keep"), (2, "adjust"), (3, "keep")]
+    assert records[1].after.goal == records[1].before.goal + 100
+    assert "第 2 次（第 6 個月）：調整分配" in text and "第3季的預備金和目標都看過了" in text
     from ui.life_page import full_plan_markdown
 
     assert "投資行為紀錄" in full_plan_markdown(pid)
@@ -556,3 +585,122 @@ def test_trade_button_scrolls_even_when_day_advances() -> None:
     _button(app, "過完這一年，看年終盤點").click().run()
     assert not app.exception and life.finished(pid)
     assert any("scrollTo({top: 0})" in s for s in _scripts(app))
+
+
+def _meeting_app(persona: str = "plan_xiaochen") -> tuple[AppTest, str]:
+    """用服務走到第 1 次季度會議（當天的選擇先完成），再打開畫面。"""
+    pid = ready_for_life(persona, f"meeting-{persona}")
+    flow.go_to(pid, LIFE_STEP)
+    daily.start_daily(pid, None)
+    while (state := daily.today(pid).state).meeting is None or state.pending is not None:
+        service_step(pid)
+    return _app(pid), pid
+
+
+def test_meeting_page_shows_quarter_facts_and_checks_input() -> None:
+    """季度會議頁：本季摘要、客戶的要求與落差；沒選決定、理由太短、金額超過結餘或沒有改時顯示錯誤，會議不會完成。"""
+    app, pid = _meeting_app()
+    view = daily.today(pid)
+    quarter = daily.quarter_view(pid, raw=True)
+    text = _page_text(app)
+    assert "第 1 次季度會議" in text and "這一季平均儲蓄率" in text and "應有" in text and "維持原計畫" in str(
+        app.radio(key="life_meeting_decision_1").options)
+    assert all(r["text"] in text for r in quarter["requirements"]) and quarter["requirements"]
+    assert all(f["label"] in text for f in quarter["flags"])
+    assert app.radio(key="life_meeting_decision_1").value is None          # 不預選任何一個決定
+    assert not [t for t in app.text_input if t.key.startswith("life_meeting_")]     # 選調整才出現分配
+    assert _button(app, "下一天").disabled and _button(app, "⏩ 快轉到下一個事件").disabled
+
+    def submit(message: str) -> None:
+        _button(app, "完成會議").click().run()
+        assert not app.exception and any(message in e.value for e in app.error), [e.value for e in app.error]
+        assert daily.today(pid).state.meeting == 1
+
+    submit("請先選擇")
+    app.radio(key="life_meeting_decision_1").set_value("keep").run()
+    app.text_area(key="life_meeting_reason_1").set_value("好").run()
+    submit("4–200")
+    app.text_area(key="life_meeting_reason_1").set_value("高利負債還沒還完，先多還一點").run()
+    app.radio(key="life_meeting_decision_1").set_value("adjust").run()
+    submit("和目前不同的分配")
+    assert app.text_input(key="life_meeting_debt_extra_1").value == "0"     # 有高利負債時可以填額外還款
+    app.text_input(key="life_meeting_goal_1").set_value("999,999").run()
+    assert any("超過" in c.value for c in app.caption)
+    submit("超過目前每月結餘")
+    app.text_input(key="life_meeting_goal_1").set_value("abc").run()
+    submit("請先修正分配的金額")
+    current = view.state.allocation
+    app.text_input(key="life_meeting_goal_1").set_value(str(current.goal)).run()
+    app.text_input(key="life_meeting_emergency_1").set_value(str(min(
+        current.emergency, daily.meeting_limit(pid) - current.goal - current.invest) - 100)).run()
+    app.text_input(key="life_meeting_debt_extra_1").set_value("100").run()
+    _button(app, "完成會議").click().run()
+    state = daily.today(pid).state
+    assert not app.exception and state.meeting is None and state.allocation.debt_extra == 100
+    assert state.plan_allocation == state.allocation and not _button(app, "下一天").disabled
+    _button(app, "📋 目前總結").click().run()
+    assert "高利負債還沒還完，先多還一點" in _page_text(app) and "額外還債 100" in _page_text(app)
+
+
+def test_meeting_stops_timer_and_keeps_typed_reason(monkeypatch: pytest.MonkeyPatch) -> None:
+    """會議中不開計時器、重跑不前進；打到一半的理由在重跑、問督導與整頁重新執行後都還在。"""
+    import streamlit as st
+
+    import shared.entry as entry
+    from system2.plan_answer import PlanReply
+    from system2.plan_stream import PlanStreamEvent
+
+    asked: list[str] = []
+    def stream(pid: str, session_id: str, step: int, trigger: str, message: str, history: list) -> Iterator[PlanStreamEvent]:
+        asked.append(message)
+        yield PlanStreamEvent(type="done", reply=PlanReply(text="先看預備金。"))
+
+    monkeypatch.setattr(entry, "plan_reply_stream", stream)
+    timers: list[float | None] = []
+    original = st.fragment
+
+    def fragment(func=None, *, run_every=None):  # noqa: ANN001, ANN202
+        if getattr(func, "__name__", "") == "_day_body":
+            timers.append(run_every)
+        return original(func, run_every=run_every)
+
+    monkeypatch.setattr(st, "fragment", fragment)
+    app, pid = _meeting_app()
+    day = daily.today(pid).state.day
+    assert app.session_state["life_running"] is True
+    app.radio(key="life_meeting_decision_1").set_value("adjust").run()
+    app.text_area(key="life_meeting_reason_1").set_value("預備金比上次少").run()
+    for _ in range(3):
+        app.session_state["life_last_tick"] = 0.0
+        app.run()
+        assert app.text_area(key="life_meeting_reason_1").value == "預備金比上次少"
+    _button(app, "問督導").click().run()
+    assert not app.exception and len(asked) == 1 and "第 1 次季度會議" in asked[0] and "預備金比上次少" not in asked[0]
+    _button(app, "⏸ 暫停並調整").click().run()
+    assert app.text_area(key="life_meeting_reason_1").value == "預備金比上次少"
+    assert app.radio(key="life_meeting_decision_1").value == "adjust"
+    assert daily.today(pid).state.day == day and timers and set(timers) == {None}
+
+
+def test_choice_comes_before_meeting_on_same_day() -> None:
+    """同一天有選擇事件與季度會議：先顯示選擇並說明接著開會，選完才出現會議。"""
+    from shared import db
+
+    app, pid = _meeting_app()
+    state = daily.today(pid).state
+    option = {"id": "stay", "label": "先不處理", "cost": 0}
+    pending = {"id": "dentist", "source": "random", "title": "牙齒痛", "text": "要看牙醫嗎？",
+               "options": [option, {"id": "free", "label": "其他（自己寫）", "cost": 0}]}
+    row = db.list_life_days(pid, state.day, state.day)[0]["state"] | {"pending": pending}
+    with closing(db._connect()) as conn, conn:
+        conn.execute("UPDATE life_days SET state_json = ? WHERE profile_id = ? AND day = ?",
+                     (json.dumps(row, ensure_ascii=False), pid, state.day))
+    app.run()
+    assert not app.exception and "接著開會" in _page_text(app)
+    assert not [r for r in app.radio if r.key == "life_meeting_decision_1"]
+    row["pending"] = None
+    with closing(db._connect()) as conn, conn:
+        conn.execute("UPDATE life_days SET state_json = ? WHERE profile_id = ? AND day = ?",
+                     (json.dumps(row, ensure_ascii=False), pid, state.day))
+    app.run()
+    assert app.radio(key="life_meeting_decision_1")

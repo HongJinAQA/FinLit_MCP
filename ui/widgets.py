@@ -58,6 +58,14 @@ def money_input(label: str, value: int, key: str, min_value: int = 0, max_value:
     return parsed
 
 
+_MARKDOWN_CHARS = re.compile(r"([\\`*_{}\[\]()#+!$~|<>:-])")
+
+
+def plain_text(text: str) -> str:
+    """使用者自己寫的文字放進 Markdown 之前先跳脫，並把換行併成一行（避免變成格式、公式或連結）。"""
+    return _MARKDOWN_CHARS.sub(r"\\\1", " ".join(text.split()))
+
+
 STAT_CSS = """<style>
 .fl-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); gap: 0.6rem 1.2rem;
             margin: 0.2rem 0 0.8rem; }

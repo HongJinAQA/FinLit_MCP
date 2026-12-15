@@ -12,17 +12,17 @@ import pandas as pd
 import streamlit as st
 
 from shared.db import VersionConflict
-from shared.life import daily_env
+from shared.life import daily_env, meetings
 from shared.life import daily_service as daily
 from shared.life import review as life_review
 from shared.life import service as life
 from shared.life.behaviors import BEHAVIOR_LABELS
 from shared.life.days import FREE_OPTION, MEAL_SLOTS, PAY_FROM_LABELS, ChoiceInput, DayAction, DayLog
-from shared.life.models import OrderInput
+from shared.life.models import MeetingInput, MeetingRecord, OrderInput
 from shared.numbers import group_digits
 from shared.plan import flow
 from shared.plan.models import ALLOCATION_LABELS, WITHDRAW_USE_LABELS, Allocation, PlanProfile
-from ui.widgets import money_input, request_scroll, run_scroll_to, run_with_progress, stat_cards
+from ui.widgets import money_input, parse_money, plain_text, request_scroll, run_scroll_to, run_with_progress, stat_cards
 
 LIGHT_ICON = {"green": "🟢", "yellow": "🟡", "red": "🔴"}
 SIDE_LABELS = {"buy": "買進", "sell": "賣出"}
@@ -42,6 +42,9 @@ ADJUST_KEY = "life_adjust"   # 調整資產（含下單）區塊的容器；「�
 SUMMARY_KEY = "life_summary_open"
 CIRCLED = {1: "①", 2: "②", 3: "③", 4: "④", 5: "⑤", 6: "⑥"}
 DCA_TAB = "定期定額"
+MEETING_DECISIONS = {"keep": "維持原計畫", "adjust": "調整分配"}
+HIGH_INTEREST_TEXT = {"none": "沒有高利負債", "cleared": "已還清", "reduced": "比上次少", "not_reduced": "沒有減少"}
+MAX_MONTHLY = 10_000_000     # 每月分配一格的上限（元）
 
 
 def money(value: float | None) -> str:
@@ -195,13 +198,18 @@ def _advance(pid: str, day: int, skip_quiet: bool = False) -> None:
 
 
 def day_page(pid: str) -> None:
-    """每日頁：計時器只在「自動前進中、沒有待選擇的事件」時開啟（D-77）。"""
+    """每日頁：計時器只在「自動前進中、沒有待選擇的事件與季度會議」時開啟（D-77）。"""
     st.html(FEED_CSS)
     view = daily.today(pid)
     running = st.session_state.setdefault("life_running", True)
-    ticking = running and view.state.pending is None and not view.finished
+    ticking = running and not _waiting(view) and not view.finished
     run_every = float(_speed()) if ticking else None
     st.fragment(_day_body, run_every=run_every)(pid)
+
+
+def _waiting(view: daily.TodayView) -> bool:
+    """今天有沒有要先完成的事（選擇事件或季度會議）；完成之前時間不前進。"""
+    return view.state.pending is not None or view.state.meeting is not None
 
 
 def _day_body(pid: str) -> None:
@@ -209,7 +217,7 @@ def _day_body(pid: str) -> None:
     view = daily.today(pid)
     state = view.state
     running = st.session_state.get("life_running", True)
-    if running and state.pending is None and state.day < view.days:
+    if running and not _waiting(view) and state.day < view.days:
         last = st.session_state.get("life_last_tick")
         now = time.time()
         if last is None:
@@ -218,9 +226,9 @@ def _day_body(pid: str) -> None:
             _advance(pid, state.day, _skip_quiet())
             view = daily.today(pid)
             state = view.state
-            if state.pending is not None:
+            if _waiting(view):
                 st.rerun()               # 整頁重跑：計時器隨之停止
-    if state.day >= view.days and state.pending is None:
+    if state.day >= view.days and not _waiting(view):
         if st.button("過完這一年，看年終盤點", key="life_finish", type="primary"):
             daily.finish(pid)
             request_scroll()
@@ -232,6 +240,8 @@ def _day_body(pid: str) -> None:
         _summary(pid)
     if state.pending is not None:
         _choice(pid, view)
+    elif state.meeting is not None:
+        _meeting(pid, view)
     _today(view)
     if not running and state.day > 0:
         with st.container(key=ADJUST_KEY):
@@ -289,7 +299,7 @@ def _open_summary() -> None:
 def _controls(pid: str, view: daily.TodayView) -> None:
     """自動前進／暫停、速度、下一天、快轉到下一個事件。"""
     running = st.session_state.get("life_running", True)
-    blocked = view.state.pending is not None or view.state.day >= view.days
+    blocked = _waiting(view) or view.state.day >= view.days
     # 分兩排、每排三個，按鈕文字才不會被截斷：上排是時間（暫停／下一天／快轉），下排是下單、總結與速度
     c1, c4, c5 = st.columns([1, 1, 1.2])
     c2, c6, c3 = st.columns([1, 1, 1.2])
@@ -334,6 +344,8 @@ def _controls(pid: str, view: daily.TodayView) -> None:
         st.rerun()
     if view.state.pending is not None:
         st.caption("⏸ 有事件需要你做選擇，時間暫停中。選擇之前也可以按「📈 下單買賣」或「暫停並調整」。")
+    elif view.state.meeting is not None:
+        st.caption("⏸ 今天要開季度會議，時間暫停中。完成會議後才會繼續前進。")
     elif running:
         pace = "平淡的日子一次帶過、" if _skip_quiet() else ""
         st.caption(f"▶ 自動前進中（{pace}每 {_speed():g} 秒一步）。按「📈 下單買賣」可以買賣股票，"
@@ -374,6 +386,7 @@ def _summary(pid: str) -> None:
                 f"- 第 {m} 個月：{BEHAVIOR_LABELS.get(b, b)}" for m, b in s.behaviors))
         top = "、".join(f"{t['title']} {t['count']} 次" for t in s.top_events) or "—"
         st.markdown(f"**選擇**：做了 {s.choices} 次選擇（其中 {s.free_choices} 次自己寫），最常遇到：{top}")
+        _past_meetings(daily.today(pid).state.meetings)
         c1, c2 = st.columns(2)
         if c1.button("請教練幫我總結", key=f"life_summary_coach_{s.day}"):
             from ui.plan_page import ask_coach
@@ -413,6 +426,8 @@ def _choice(pid: str, view: daily.TodayView) -> None:
     with st.container(border=True):
         tag = f"　`{pending.category}`" if pending.category else ""
         st.markdown(f"#### 🃏 {pending.title}{tag}")
+        if view.state.meeting is not None:
+            st.caption(f"今天也是第 {view.state.meeting} 次季度會議的日子：先完成這個選擇，接著開會。")
         st.markdown(pending.text)
         labels = [o["label"] for o in pending.options]
         picked = st.radio("你的選擇", labels, index=None, key=f"life_choice_{day}")
@@ -450,6 +465,129 @@ def _choice(pid: str, view: daily.TodayView) -> None:
             shown = "自己寫的做法" if option == FREE_OPTION else picked
             ask_coach("step_feedback", f"{view.log.date_label if view.log else ''}的事件「{pending.title}」，我選了：{shown}")
             st.rerun()
+
+
+# ---------------------------------------------------------------- 季度會議（architecture_client.md 第 4.5 節）
+
+
+def _percent(value: float | None) -> str:
+    """比例顯示（整數百分比）。"""
+    return "—" if value is None else f"{value * 100:.0f}%"
+
+
+def allocation_text(allocation: Allocation) -> str:
+    """每月分配的一行文字（只列有金額的用途）。"""
+    parts = [f"{ALLOCATION_LABELS[k]} {v:,}" for k, v in allocation.model_dump().items() if v]
+    return ("、".join(parts) + " 元") if parts else "沒有分配"
+
+
+def _quarter_summary(pid: str, view: daily.TodayView, quarter: dict) -> None:
+    """本季摘要：預備金、儲蓄率、高利負債、目標進度、客戶要求、落差與自動處理的事；只陳述數據。"""
+    high = HIGH_INTEREST_TEXT[quarter["high_interest"]]
+    left = view.state.life.high_interest_left
+    since = "上次會議" if quarter["previous"] else "年初"
+    stat_cards([
+        ("預備金", months_text(quarter["emergency_months_now"]),
+         f"{since} {months_text(quarter['emergency_months_start'])}，目標 {quarter['emergency_target_months']:g} 個月"),
+        ("這一季平均儲蓄率", _percent(quarter["savings_rate_avg"])),
+        ("高利負債", money(left) if left else high, f"和{since}相比：{high}" if left else None),
+    ])
+    if quarter["goals"]:
+        st.markdown("**目標進度**  \n" + "  \n".join(
+            f"- {g['name']}：{_percent(g['progress'])}（依期限，現在應有 {_percent(g['expected'])}）" for g in quarter["goals"]))
+    if quarter["requirements"]:
+        st.markdown("**客戶的要求**  \n" + "  \n".join(
+            f"- {'符合' if r['met'] else '不符合'}：{r['text']}（{r['months']} 個月中有 {r['months_met']} 個月符合）"
+            for r in quarter["requirements"]))
+    if quarter["flags"]:
+        st.markdown("**這一季的落差**  \n" + "  \n".join(f"- {f['label']}" for f in quarter["flags"]))
+    else:
+        st.markdown("**這一季的落差**：沒有")
+    planned, limit = view.state.allocation.total(), daily.meeting_limit(pid)
+    if planned > limit:
+        st.markdown(f"目前的分配合計 {planned:,} 元，每月結餘是 {limit:,} 元。")
+    auto = quarter["auto_events"]
+    if auto["count"]:
+        st.caption(f"日常小事自動處理了 {auto['count']} 件，最常見的是{'、'.join(auto['top'])}。")
+
+
+def _meeting_allocation(view: daily.TodayView, limit: int) -> tuple[Allocation, bool]:
+    """會議中調整分配的輸入框；回傳（新的分配, 每一格是否都是合法的金額）。"""
+    current = view.state.allocation
+    keys = ["emergency", "goal", "invest"]
+    if view.state.life.high_interest_left > 0 or current.debt_extra:
+        keys.append("debt_extra")
+    keys += [k for k in ALLOCATION_LABELS if k not in keys and getattr(current, k)]   # 舊計畫裡還有金額的用途
+    values, valid = current.model_dump(), True
+    for col, key in zip(st.columns(len(keys)), keys):
+        name = f"life_meeting_{key}_{view.state.meeting}"
+        with col:
+            values[key] = money_input(ALLOCATION_LABELS[key], int(getattr(current, key)), name, max_value=MAX_MONTHLY)
+        typed = parse_money(st.session_state[name])
+        valid = valid and typed is not None and typed <= MAX_MONTHLY
+    picked = Allocation(**values)
+    over = picked.total() - limit
+    note = f"，超過 {over:,} 元" if over > 0 else f"，還有 {-over:,} 元沒有分配（留在現金）"
+    st.caption(f"合計 {picked.total():,} 元／上限 {limit:,} 元（目前每月結餘）{note}。目前的分配：{allocation_text(current)}。"
+               "下一個發薪日起生效。")
+    return picked, valid
+
+
+def _meeting(pid: str, view: daily.TodayView) -> None:
+    """季度會議：本季摘要 → 維持或調整 → 一句理由 → 送出；可以問督導。畫面不說哪一個決定比較好。"""
+    n, day = view.state.meeting, view.state.day
+    assert n is not None
+    with st.container(border=True, key="life_meeting"):
+        st.markdown(f"#### 🤝 第 {n} 次季度會議")
+        _quarter_summary(pid, view, daily.quarter_view(pid, raw=True))
+        decision = st.radio("這次會議的決定", list(MEETING_DECISIONS), index=None, horizontal=True,
+                            format_func=MEETING_DECISIONS.get, key=f"life_meeting_decision_{n}")
+        allocation, valid = None, True
+        if decision == "adjust":
+            allocation, valid = _meeting_allocation(view, daily.meeting_limit(pid))
+        reason = st.text_area(f"用一句話寫下理由（{meetings.REASON_MIN}–{meetings.REASON_MAX} 個字）",
+                              max_chars=meetings.REASON_MAX, height=80, key=f"life_meeting_reason_{n}",
+                              placeholder="根據這一季的哪些數據或客戶的要求做這個決定？")
+        c1, c2 = st.columns(2)
+        if c1.button("完成會議", key=f"life_meeting_go_{n}", type="primary", width="stretch"):
+            if decision is None:
+                st.error("請先選擇維持原計畫或調整分配")
+            elif not valid:
+                st.error("請先修正分配的金額")
+            else:
+                try:
+                    daily.meet(pid, day, view.version,
+                               MeetingInput(decision=decision, allocation=allocation, reason=reason))
+                except (life.LifeError, VersionConflict) as exc:
+                    st.error(str(exc))
+                else:
+                    st.session_state["life_last_tick"] = time.time()
+                    st.rerun()
+        if c2.button("問督導", key=f"life_meeting_ask_{n}", width="stretch"):
+            from ui.plan_page import ask_coach
+
+            ask_coach("step_feedback", f"第 {n} 次季度會議：請幫我看這一季的數據，有哪些地方是我做決定前要先想清楚的？")
+            st.rerun()
+
+
+def meeting_lines(records: list[MeetingRecord]) -> list[str]:
+    """已完成的季度會議，每次一行：決定、分配的變化、當時的落差與理由。"""
+    lines = []
+    for m in records:
+        change = f"（{allocation_text(m.before)} → {allocation_text(m.after)}）" if m.decision == "adjust" else ""
+        flags = "、".join(meetings.FLAG_LABELS[f] for f in m.flags) or "沒有"
+        lines.append(f"- 第 {m.quarter} 次（第 {m.data.month} 個月）：{MEETING_DECISIONS[m.decision]}{change}；"
+                     f"當時的落差：{flags}；理由：{plain_text(m.reason)}")
+    return lines
+
+
+def _past_meetings(records: list[MeetingRecord]) -> None:
+    """已完成的季度會議（目前總結與年終盤點）。"""
+    if records:
+        st.markdown("**季度會議**  \n" + "  \n".join(meeting_lines(records)))
+
+
+# ---------------------------------------------------------------- 今天與流水帳
 
 
 def _line(line) -> str:  # noqa: ANN001 — DayLine
@@ -762,6 +900,8 @@ def year_end_page(pid: str) -> None:
             for b in review.behaviors:
                 st.markdown(f"- 第 {b.month} 個月：{BEHAVIOR_LABELS.get(b.id, b.id)}")
     _year_summary(pid)
+    if daily.is_daily(pid):
+        _past_meetings(daily.today(pid).state.meetings)
     _what_if(pid)
     st.markdown("**年初與年底的資產負債表**")
     s, e = review.start_sheet, review.end_sheet
