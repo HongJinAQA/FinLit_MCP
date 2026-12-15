@@ -216,7 +216,7 @@ def _detail_input(detail: dict, raw: bool) -> dict:
 def review_input(review: YearEndReview, raw: bool = False) -> dict:
     """給 AI 評等的輸入（規格第 9.4 節）：不含原始金額（raw 為 True 時才保留負債金額與要求中的金額）。
 
-    規則版本 2 另有合計分數 total_points 與滿分 max_points。"""
+    規則版本 2 另有合計分數 total_points 與滿分 max_points，行為依種類合併成月份清單。"""
     items = []
     for i in review.indicators:
         value = i.value
@@ -231,6 +231,12 @@ def review_input(review: YearEndReview, raw: bool = False) -> dict:
     data = {"indicators": items, "behaviors": behaviors, "reference_grade": review.reference_grade,
             "allowed_grades": review.allowed_grades}
     if review.total_points is not None:
+        # 子項說明已經很長：行為只列月份，讓年終聊天的答案卷不超過預算（D-110）；細節由 get_behaviors 提供
+        months: dict[str, list[int]] = {}
+        for b in review.behaviors:
+            months.setdefault(b.id, []).append(b.month)
+        data["behaviors"] = [{"id": k, "label": BEHAVIOR_LABELS.get(k, k), "months": sorted(set(v))}
+                             for k, v in months.items()]
         data |= {"total_points": review.total_points, "max_points": review.max_points}
     return data
 

@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from shared import lexicon, numbers
 from shared.config import PROJECT_ROOT
+from shared.life.cards import HIDDEN_AMOUNT
 from shared.llm_client import LLMFn, LLMUsage
 from system2.agents.judge import _json_object
 from system2.context import wrap_data
@@ -134,7 +135,7 @@ def _scored(inp: dict) -> bool:
 
 def _item_rows(indicators: list[dict]) -> list[tuple[float, str, str]]:
     """每個有計分的子項：（得分比例, 面向 key, 「子項得幾分：說明」），依面向的順序。"""
-    return [(i["points"] / i["max"], d["key"], f"{i['label']}得 {i['points']:g} 分（滿分 {i['max']:g} 分）：{i['note']}。")
+    return [(i["points"] / i["max"], d["key"], f"{i['label'].replace(f' {HIDDEN_AMOUNT}', '…')}得 {i['points']:g} 分（滿分 {i['max']:g} 分）：{i['note']}。")
             for d in indicators for i in d["detail"].get("items", []) if i.get("points") is not None and i.get("max")]
 
 

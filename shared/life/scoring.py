@@ -135,11 +135,11 @@ def _emergency_part(inp: ScoreInput, s: ScoringRules) -> Part:
         return Part(key="emergency", label="緊急預備金", points=r.emergency_points, max=r.emergency_points, note="沒有必要支出")
     if now >= inp.emergency_target:
         return Part(key="emergency", label="緊急預備金", points=r.emergency_points, max=r.emergency_points,
-                    note=f"{now:g} 個月，達到{target}")
+                    note=f"{now:.1f} 個月，達到{target}")
     change = round(now - (inp.emergency_start or 0), 2)
     points = next((step.points for step in r.emergency_steps if change >= step.min_change), 0.0)
     return Part(key="emergency", label="緊急預備金", points=points, max=r.emergency_points,
-                note=f"{now:g} 個月，比開始時{'多' if change >= 0 else '少'} {abs(change):g} 個月（{target}）")
+                note=f"{now:.1f} 個月，比開始時{'多' if change >= 0 else '少'} {abs(change):.1f} 個月（{target}）")
 
 
 def _debt_part(inp: ScoreInput, s: ScoringRules) -> Part:
