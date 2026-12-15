@@ -101,7 +101,7 @@ class PendingChoice(BaseModel):
     id: str
     title: str
     text: str
-    options: list[dict]           # [{"id", "label"}]，最後一項是「其他（自己寫）」
+    options: list[dict]           # [{"id", "label", "cost"}]，最後一項是「其他（自己寫）」；cost 見 option_payment，舊存檔沒有
     amount: int = 0               # 卡片金額（已縮放）
     category: str = ""
 
@@ -694,6 +694,25 @@ def _apply_card_event(state: DayState, log: DayLog, ctx: DayContext, card: Card,
     state.acc.card = {"id": card.id, "option_id": None, "title": card.title}
 
 
+def option_payment(state: DayState, ctx: DayContext, pending: PendingChoice, option_id: str) -> int:
+    """選這個選項時，要從付款帳戶付出的金額：一次性支出＋第一次的每月扣款＋可能的機率支出；0 代表不用付錢。
+
+    只算經過 _spend 的支出，因為只有它會看 pay_from；存錢、買標的、分期與借款都固定走現金，選付款帳戶沒有作用，不計入。
+    「其他（自己寫）」的金額由使用者填，這裡是 0（畫面依支出／收入決定要不要問）。
+    """
+    if option_id == FREE_OPTION:
+        return 0
+    if pending.source == "card":
+        effect = cards.effect(ctx.deck.get(pending.id), option_id, pending.amount, state.life.insured)
+        return effect.spending + max(effect.living_delta, 0)
+    if pending.source == "goods":
+        return scaled(ctx.env.goods.get(option_id).price, ctx.env.city(ctx.person.city).factor)
+    option = _event_option(ctx, pending, option_id)
+    later = (option.monthly, option.chance_cost if option.chance else 0)     # 分開換算，和實際扣款的四捨五入一致
+    return (option_cost(ctx.env, option, ctx.person, ctx.engine.income)
+            + sum(option_scaled(ctx.env, option, base, ctx.person) for base in later))
+
+
 def _events(state: DayState, log: DayLog, ctx: DayContext) -> None:
     """固定事件 → 三節獎金 → 發票 → 月度卡片 → 日用品 → 隨機事件；最多一個選擇事件。"""
     day = log.day
@@ -735,6 +754,9 @@ def _events(state: DayState, log: DayLog, ctx: DayContext) -> None:
             state.pending = _pending_from_options("random", event.id, event.title, event_text(event, ctx, day),
                                                   event.options, ctx)
             state.last_event = event.id
+    if state.pending is not None:
+        for shown in state.pending.options:
+            shown["cost"] = option_payment(state, ctx, state.pending, shown["id"])
 
 
 def _market_moves(log: DayLog, ctx: DayContext) -> None:

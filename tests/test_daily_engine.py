@@ -209,7 +209,7 @@ def test_pending_choice_blocks_and_free_text(mk, env) -> None:
         state, log = result.state, result.log
     with pytest.raises(days.DayError, match="選擇"):
         days.open_day(state, ctx)
-    assert state.pending.options[-1] == {"id": days.FREE_OPTION, "label": days.FREE_LABEL}
+    assert state.pending.options[-1] == {"id": days.FREE_OPTION, "label": days.FREE_LABEL, "cost": 0}
     with pytest.raises(days.DayError, match="最多"):
         days.resolve_choice(state, log, days.ChoiceInput(option_id="free", free_text="x", free_amount=999999), ctx)
     with pytest.raises(days.DayError, match="寫下"):
@@ -319,6 +319,43 @@ def _with_pending(state: days.DayState, ctx: days.DayContext, event_id: str) -> 
     event = next(e for e in ctx.env.random_events if e.id == event_id)
     pending = days._pending_from_options("random", event.id, event.title, event.text, event.options, ctx)
     return state.model_copy(update={"pending": pending})
+
+
+def test_option_payment_matches_pay_account(mk, env) -> None:
+    """選項的 cost（K2）：所有卡片、日用品、固定與隨機事件的選項都和實際扣款一致——
+    cost 為 0 時，付款帳戶選現金或目標儲蓄結果完全相同；大於 0 且沒有機率支出時，剛好從目標儲蓄付出 cost。"""
+    ctx, profile = _ctx(mk, env)
+    result = days.open_day(days.start(profile, ctx, daily_env.calibrate_meals(env, ctx.person, ctx.budget.food)), ctx)
+    base = result.state
+    base.life.cash, base.life.goal = 500_000, 300_000
+    pendings = [days._pending_from_options("fixed", e.id, e.title, e.text, e.options, ctx)
+                for e in ctx.env.fixed_events if e.options]
+    pendings += [days._pending_from_options("random", e.id, e.title, e.text, e.options, ctx)
+                 for e in ctx.env.random_events]
+    pendings.append(days.PendingChoice(source="goods", id="goods", title="", text="",
+                                       options=[{"id": o.id, "label": o.label} for o in ctx.env.goods.options]))
+    pendings += [days.PendingChoice(source="card", id=c.id, title=c.title, text="", amount=3000,
+                                    options=[{"id": o.id, "label": o.label} for o in c.options])
+                 for c in ctx.deck.cards if c.kind == "decision"]
+    free = paid = 0
+    for pending in pendings:
+        state = base.model_copy(deep=True, update={"pending": pending})
+        for option_id in [o["id"] for o in pending.options if o["id"] != days.FREE_OPTION]:
+            cost = days.option_payment(state, ctx, pending, option_id)
+            ends = {pay: days.resolve_choice(state, result.log, days.ChoiceInput(option_id=option_id, pay_from=pay), ctx)[0]
+                    for pay in ("cash", "goal")}
+            paid_by_goal = ends["cash"].life.goal - ends["goal"].life.goal
+            if cost == 0:
+                assert ends["cash"] == ends["goal"], (pending.id, option_id)
+                free += 1
+                continue
+            paid += 1
+            chance = 0
+            if pending.source in ("fixed", "random"):
+                option = days._event_option(ctx, pending, option_id)
+                chance = days.option_scaled(ctx.env, option, option.chance_cost, ctx.person) if option.chance else 0
+            assert paid_by_goal in {cost, cost - chance}, (pending.id, option_id)
+    assert free > 20 and paid > 50
 
 
 def test_price_history_has_lead_in(mk: LifeMarket) -> None:

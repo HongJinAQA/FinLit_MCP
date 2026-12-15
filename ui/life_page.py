@@ -22,7 +22,7 @@ from shared.life.models import OrderInput
 from shared.numbers import group_digits
 from shared.plan import flow
 from shared.plan.models import ALLOCATION_LABELS, WITHDRAW_USE_LABELS, Allocation, PlanProfile
-from ui.widgets import money_input, run_with_progress, stat_cards
+from ui.widgets import money_input, request_scroll, run_scroll_to, run_with_progress, stat_cards
 
 LIGHT_ICON = {"green": "🟢", "yellow": "🟡", "red": "🔴"}
 SIDE_LABELS = {"buy": "買進", "sell": "賣出"}
@@ -38,6 +38,7 @@ FEED_CSS = """<style>
 </style>"""
 FEED_KINDS = ("income", "event", "invest", "debt", "market", "action")   # 捲簾只列這些（三餐與帳單太瑣碎）
 TRADE_TAB = "買賣"
+ADJUST_KEY = "life_adjust"   # 調整資產（含下單）區塊的容器；「📈 下單買賣」會捲到這裡
 SUMMARY_KEY = "life_summary_open"
 CIRCLED = {1: "①", 2: "②", 3: "③", 4: "④", 5: "⑤", 6: "⑥"}
 DCA_TAB = "定期定額"
@@ -79,6 +80,7 @@ def render(pid: str, profile: PlanProfile, state: flow.StepState) -> None:
         st.info("這是舊版「每月」模擬的進度。模擬已改成每天進行的 365 天版本，請重新開始。")
         if st.button("重新開始（每日版）", key="life_restart_legacy", type="primary"):
             life.restart(pid)
+            request_scroll()
             st.rerun()
     else:
         day_page(pid)
@@ -162,6 +164,7 @@ def start_page(pid: str, profile: PlanProfile) -> None:
         except life.LifeError as exc:
             st.error(str(exc))
         else:
+            request_scroll()
             st.session_state["life_running"] = True     # 定期定額的選擇框在每日頁頂端（決策 D-142）
             st.rerun()
 
@@ -220,6 +223,7 @@ def _day_body(pid: str) -> None:
     if state.day >= view.days and state.pending is None:
         if st.button("過完這一年，看年終盤點", key="life_finish", type="primary"):
             daily.finish(pid)
+            request_scroll()
             st.rerun()
     _status(view)
     _controls(pid, view)
@@ -230,7 +234,9 @@ def _day_body(pid: str) -> None:
         _choice(pid, view)
     _today(view)
     if not running and state.day > 0:
-        _adjust(pid, view)                 # 有選擇事件時也可以調整與下單（D-113）
+        with st.container(key=ADJUST_KEY):
+            _adjust(pid, view)             # 有選擇事件時也可以調整與下單（D-113）
+        run_scroll_to(ADJUST_KEY)
     _feed(pid)
     _market(pid, view)
 
@@ -257,6 +263,29 @@ def _status(view: daily.TodayView) -> None:
     ])
 
 
+def _pause() -> None:
+    """「暫停並調整」：停止時間。
+
+    這三個暫停的動作都用 on_click：畫面重跑一開始可能剛好到了前進一天的時間，又遇到選擇事件而整頁重跑，
+    寫在 if st.button 裡的動作就會遺失；on_click 在重跑之前執行，時間已經停住，不會再前進。
+    """
+    st.session_state["life_running"] = False
+    st.session_state.pop("life_tab", None)
+
+
+def _open_trade() -> None:
+    """「下單買賣」：停止時間、打開買賣分頁並捲到下單區。"""
+    st.session_state["life_running"] = False
+    st.session_state["life_tab"] = TRADE_TAB
+    request_scroll(ADJUST_KEY)
+
+
+def _open_summary() -> None:
+    """「目前總結」：停止時間並顯示總結。"""
+    st.session_state["life_running"] = False
+    st.session_state[SUMMARY_KEY] = True
+
+
 def _controls(pid: str, view: daily.TodayView) -> None:
     """自動前進／暫停、速度、下一天、快轉到下一個事件。"""
     running = st.session_state.get("life_running", True)
@@ -265,9 +294,7 @@ def _controls(pid: str, view: daily.TodayView) -> None:
     c1, c4, c5 = st.columns([1, 1, 1.2])
     c2, c6, c3 = st.columns([1, 1, 1.2])
     if running:
-        if c1.button("⏸ 暫停並調整", key="life_pause", width="stretch"):
-            st.session_state["life_running"] = False
-            st.session_state.pop("life_tab", None)
+        if c1.button("⏸ 暫停並調整", key="life_pause", width="stretch", on_click=_pause):
             st.rerun()
     elif c1.button("▶ 自動前進", key="life_play", width="stretch", type="primary"):
         st.session_state["life_running"] = True
@@ -276,14 +303,11 @@ def _controls(pid: str, view: daily.TodayView) -> None:
         st.rerun()
     if c2.button("📈 下單買賣", key="life_trade_open", width="stretch",
                  disabled=view.state.day == 0 or view.state.day > view.days,
-                 help="暫停時間，打開買賣 ETF 與股票的畫面（休市日可以預約下一個交易日）；有選擇事件時也可以先下單"):
-        st.session_state["life_running"] = False
-        st.session_state["life_tab"] = TRADE_TAB
+                 help="暫停時間，打開買賣 ETF 與股票的畫面（休市日可以預約下一個交易日）；有選擇事件時也可以先下單",
+                 on_click=_open_trade):
         st.rerun()
     if c6.button("📋 目前總結", key="life_summary_btn", width="stretch", disabled=view.state.day == 0,
-                 help="暫停時間，看到今天為止的資產、收支、投資報酬與暫定燈號"):
-        st.session_state["life_running"] = False
-        st.session_state[SUMMARY_KEY] = True
+                 help="暫停時間，看到今天為止的資產、收支、投資報酬與暫定燈號", on_click=_open_summary):
         st.rerun()
     options = daily._settings().day_seconds_options
     speed = c3.selectbox("每天幾秒", options, index=options.index(_speed()) if _speed() in options else 0,
@@ -369,8 +393,20 @@ def holding_row(r: daily.MarketRow) -> dict:
             "報酬率": rate_text(r.profit_rate)}
 
 
+def asks_payment(option: dict, free_kind: str) -> bool:
+    """選了這個選項要不要問付款帳戶：要付錢才問；「其他（自己寫）」選支出才問。舊存檔沒有 cost 時一律問（原本的顯示）。
+
+    不問的時候 ChoiceInput.pay_from 為 None，引擎沿用預設的付款帳戶；反正沒有支出，結果相同。
+    """
+    if "cost" not in option:
+        return True
+    if option["id"] == FREE_OPTION:
+        return free_kind == "expense"
+    return option["cost"] > 0
+
+
 def _choice(pid: str, view: daily.TodayView) -> None:
-    """今天的選擇事件：選項＋「其他（自己寫）」。"""
+    """今天的選擇事件：選項＋「其他（自己寫）」；要付錢的選項才問從哪個帳戶付。"""
     pending = view.state.pending
     assert pending is not None
     day = view.state.day
@@ -393,7 +429,7 @@ def _choice(pid: str, view: daily.TodayView) -> None:
             choice = ChoiceInput(option_id=FREE_OPTION, free_text=text, free_kind=kind, free_amount=amount)
         elif option is not None:
             choice = ChoiceInput(option_id=option)
-        if choice is not None:
+        if choice is not None and asks_payment(pending.options[labels.index(picked)], choice.free_kind):
             pays = list(PAY_FROM_LABELS)
             pay = st.radio("這次的支出從哪個帳戶付", pays, index=pays.index(view.state.pay_from), horizontal=True,
                            format_func=PAY_FROM_LABELS.get, key=f"life_pay_choice_{day}",
@@ -486,7 +522,7 @@ def _market(pid: str, view: daily.TodayView) -> None:
                            "目前報酬": signed_money(r.profit) if r.shares else "—",
                            "報酬率": rate_text(r.profit_rate) if r.shares else "—"}
                           for r in view.market])
-    # 「標的」固定在最左邊：畫面窄（右側有教練面板）時表格會橫向捲動，捲動後仍看得出每一列是哪一檔
+    # 「標的」固定在最左邊：畫面窄時表格會橫向捲動，捲動後仍看得出每一列是哪一檔
     st.dataframe(table, hide_index=True, width="stretch",
                  column_config={"標的": st.column_config.TextColumn("標的", pinned=True, width="small"),
                                 "類型": st.column_config.TextColumn("類型", width="medium"),
@@ -746,6 +782,7 @@ def year_end_page(pid: str) -> None:
                f"{money(ref['invest_profit'])}、全年利息 {money(ref['interest_paid'])}")
     if st.button("重新開始模擬", key="life_restart"):
         life.restart(pid)
+        request_scroll()
         st.rerun()
 
 

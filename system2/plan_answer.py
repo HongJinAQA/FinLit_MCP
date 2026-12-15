@@ -42,6 +42,14 @@ class FormulaView(BaseModel):
     value: float | None = None
 
 
+class ToolUse(BaseModel):
+    """這則回答用到的一個 MCP 工具（「查看依據」顯示用，不含參數與結果）。"""
+
+    tool: str
+    server: str
+    status: Literal["ok", "failed", "snapshot"]
+
+
 class PlanReply(BaseModel):
     """plan_reply() 的結果。"""
 
@@ -57,6 +65,7 @@ class PlanReply(BaseModel):
     turn_id: int | None = None
     superseded: bool = False          # 已有較新的一輪，畫面不必顯示
     pending_changes: list[dict] = []  # 本輪 AI 提出、等待使用者確認的變更
+    tools: list[ToolUse] = []         # 用到的 MCP 工具（依呼叫順序，重複的只列一次）
 
 
 class _Guards:
@@ -138,6 +147,12 @@ def formulas_for(records: list[ToolCallRecord], citations: list[Citation]) -> li
     return views
 
 
+def tools_for(records: list[ToolCallRecord]) -> list[ToolUse]:
+    """答案卷與教練呼叫過的工具，依順序列出；工具、Server 與狀態都相同的只列一次。"""
+    seen = dict.fromkeys((r.tool, r.server, r.result.status) for r in records)
+    return [ToolUse(tool=tool, server=server, status=status) for tool, server, status in seen]
+
+
 def _template_reply(profile_id: str) -> str:
     """不呼叫 LLM 的模板回覆（斷路器開啟時）：直接用 service 算出的摘要。"""
     try:
@@ -209,6 +224,7 @@ def finish(profile_id: str, session_id: str, trigger: str, outcome: TurnOutcome 
         formulas=formulas_for(outcome.records, outcome.citations) if outcome else [],
         fallback=bool(audit and audit.fallback), error=error, latency_ms=latency_ms, turn_id=turn_id,
         superseded=not g.gate.is_latest(profile_id, token), pending_changes=pending,
+        tools=tools_for(outcome.records) if outcome else [],
     )
 
 

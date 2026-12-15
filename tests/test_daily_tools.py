@@ -77,7 +77,7 @@ def test_get_life_day_pending_and_not_started() -> None:
     """今天有待選擇的事件時列出選項文字（不含效果）；還沒開始每日人生時 NOT_FOUND。"""
     pid = _at_choice()
     data = finlit_practice.get_life_day(cap=_cap(pid, ["D"])).data
-    assert data["pending"]["options"][-1] == "其他（自己寫）" and "effects" not in str(data)
+    assert data["pending"]["options"][-1] == "其他（自己寫）" and "effects" not in str(data) and "'cost'" not in str(data)
     fresh = ready_for_life("plan_amei")
     assert finlit_practice.get_life_day(cap=_cap(fresh, ["D"])).error.startswith("NOT_FOUND")
 
