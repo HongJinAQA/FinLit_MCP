@@ -1,13 +1,17 @@
 """年終資產盤點（docs/spec/architecture_life.md 第 9 節）：指標、燈號、參考等第、揭曉與參考欄。
 
-不使用權重、不算總分：每項指標各自依規則檔的門檻亮燈；參考等第只看紅燈與黃燈的個數。
+規則版本 1 不使用權重、不算總分：每項指標各自依規則檔的門檻亮燈；參考等第只看紅燈與黃燈的個數。
+規則版本 2 改用四個評分面向與合計分數，計算在 shared/life/scoring.py（architecture_client.md 第 5 節）。
 """
+
+import re
 
 from typing import Literal
 
 from pydantic import BaseModel
 
 from shared.life.behaviors import BEHAVIOR_LABELS, INVEST_BEHAVIORS
+from shared.life.cards import HIDDEN_AMOUNT
 from shared.life.market import LifeMarket
 from shared.life.models import BehaviorEvent, LifeState, MonthLog
 from shared.life.rules import LifeRules
@@ -15,6 +19,7 @@ from shared.plan import calc
 
 Light = Literal["green", "yellow", "red"]
 GRADES = ["A", "B", "C", "D"]
+_AMOUNT = re.compile(r"[+-]?\d[\d,]*\s*元")
 INDICATOR_LABELS: dict[str, str] = {
     "liquidity": "流動性", "savings": "儲蓄紀律", "debt": "負債健康", "execution": "計畫執行",
     "fraud": "詐騙辨識",
@@ -29,6 +34,15 @@ class Indicator(BaseModel):
     value: float | int | str | None
     light: Light
     detail: dict = {}
+
+
+class Score(BaseModel):
+    """一組指標與參考等第；規則版本 2 才有合計分數（版本 1 為 None）。"""
+
+    indicators: list[Indicator]
+    reference_grade: str
+    total_points: float | None = None
+    max_points: float | None = None
 
 
 class BalanceSheet(BaseModel):
@@ -66,6 +80,8 @@ class YearEndReview(BaseModel):
     period_label: str
     reveal: list[RevealRow]
     reference: dict
+    total_points: float | None = None      # 規則版本 2 的合計；版本 1 為 None
+    max_points: float | None = None
 
 
 def _higher_better(value: float | None, green_from: float, yellow_from: float) -> Light:
@@ -158,12 +174,16 @@ def balance_sheet(state: LifeState, market_value: int) -> BalanceSheet:
 
 
 def build_review(logs: list[MonthLog], start: LifeState, end: LifeState, market: LifeMarket,
-                 rules: LifeRules) -> YearEndReview:
-    """年終盤點：指標、參考等第、資產負債表、揭曉與參考欄。logs 必須是完整的 12 個月。"""
+                 rules: LifeRules, score: Score | None = None) -> YearEndReview:
+    """年終盤點：指標、參考等第、資產負債表、揭曉與參考欄。logs 必須是完整的 12 個月。
+
+    score 為規則版本 2 的四個面向；省略時用版本 1 的五項指標。"""
     if len(logs) != rules.months:
         raise ValueError(f"還沒完成 {rules.months} 個月")
-    items = indicators(logs, start, end, rules)
-    ref = reference_grade(items, rules)
+    if score is None:
+        items = indicators(logs, start, end, rules)
+        score = Score(indicators=items, reference_grade=reference_grade(items, rules))
+    ref = score.reference_grade
     last = logs[-1]
     end_sheet = balance_sheet(end, last.market_value)
     start_sheet = balance_sheet(start, 0)
@@ -177,14 +197,26 @@ def build_review(logs: list[MonthLog], start: LifeState, end: LifeState, market:
                  "invest_profit": last.market_value + sold + dividends - bought,
                  "bought": bought, "sold": sold, "dividends": dividends,
                  "interest_paid": sum(log.interest for log in logs)}
-    return YearEndReview(rule_version=rules.version, indicators=items, reference_grade=ref,
+    return YearEndReview(rule_version=rules.version, indicators=score.indicators, reference_grade=ref,
+                         total_points=score.total_points, max_points=score.max_points,
                          allowed_grades=allowed_grades(ref), behaviors=[b for log in logs for b in log.behaviors],
                          start_sheet=start_sheet, end_sheet=end_sheet, period_label=market.spec.period_label,
                          reveal=reveal, reference=reference)
 
 
+def _detail_input(detail: dict, raw: bool) -> dict:
+    """給工具的說明資料：沒有 R 權限時去掉負債金額，子項名稱中的金額（客戶的要求）換成「（金額見畫面）」。"""
+    out = {k: v for k, v in detail.items() if raw or k != "start_high_interest"}
+    if "items" in out:
+        out["items"] = [{"label": i["label"] if raw else _AMOUNT.sub(HIDDEN_AMOUNT, i["label"]),
+                         "points": i["points"], "max": i["max"], "note": i["note"]} for i in out["items"]]
+    return out
+
+
 def review_input(review: YearEndReview, raw: bool = False) -> dict:
-    """給 AI 評等的輸入（規格第 9.4 節）：不含原始金額（raw 為 True 時才保留負債金額）。"""
+    """給 AI 評等的輸入（規格第 9.4 節）：不含原始金額（raw 為 True 時才保留負債金額與要求中的金額）。
+
+    規則版本 2 另有合計分數 total_points 與滿分 max_points。"""
     items = []
     for i in review.indicators:
         value = i.value
@@ -192,16 +224,37 @@ def review_input(review: YearEndReview, raw: bool = False) -> dict:
             rate = i.detail.get("reduced_rate")
             value = "已還清或沒有高利負債" if i.value == 0 else (
                 f"比年初少 {rate * 100:.0f}%" if rate and rate > 0 else "沒有減少")
-        detail = {k: v for k, v in i.detail.items() if raw or k != "start_high_interest"}
-        items.append({"key": i.key, "label": i.label, "value": value, "light": i.light, "detail": detail})
+        items.append({"key": i.key, "label": i.label, "value": value, "light": i.light,
+                      "detail": _detail_input(i.detail, raw)})
     behaviors = [{"id": b.id, "label": BEHAVIOR_LABELS.get(b.id, b.id), "month": b.month, **b.detail}
                  for b in review.behaviors]
-    return {"indicators": items, "behaviors": behaviors, "reference_grade": review.reference_grade,
+    data = {"indicators": items, "behaviors": behaviors, "reference_grade": review.reference_grade,
             "allowed_grades": review.allowed_grades}
+    if review.total_points is not None:
+        data |= {"total_points": review.total_points, "max_points": review.max_points}
+    return data
+
+
+def _point_thresholds(rules: LifeRules) -> dict[str, str]:
+    """規則版本 2 的配分說明。"""
+    s = rules.scoring
+    assert s is not None
+    return {
+        "lights": (f"每個面向滿分 {s.dimension_points:g} 分：≥ {s.light_green_from:g} 分為綠燈，"
+                   f"≥ {s.light_yellow_from:g} 分為黃燈，其他為紅燈"),
+        "grades": "合計分數：" + "、".join(f"{g.grade} ≥ {g.min_points:g}" for g in s.grades[:-1]) + f"，其他為 {s.grades[-1].grade}",
+        "client": "每項要求依符合的月數給分，另看目標進度與客戶在意的事",
+        "risk": f"預備金達目標、高利負債減少、沒有動用循環（每個月扣 {s.risk.revolving_penalty:g} 分）、沒有受騙",
+        "revision": "季度會議的決定是否對應落差，以及會議以外偏離計畫的月數",
+        "reason": "規劃書的理由評分，以及每次會議的理由有沒有提到指標、引用的數字是否相符",
+        "months": f"模擬期間 {rules.months} 個月",
+    }
 
 
 def thresholds(rules: LifeRules) -> dict[str, str]:
     """燈號門檻的說明（給 AI 評等，讓它可以引用門檻數字）。"""
+    if rules.scoring is not None:
+        return _point_thresholds(rules)
     lights = rules.lights
     return {
         "liquidity": f"預備金 ≥ {lights['liquidity'].green_from:g} 個月為綠燈，≥ {lights['liquidity'].yellow_from:g} 個月為黃燈",

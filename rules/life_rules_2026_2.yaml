@@ -1,4 +1,4 @@
-# 規則版本 2 的規則檔（docs/spec/architecture_client.md 第 4.1、5 節）。門檻目前和版本 1 相同，四個評分面向在 K6 加入。
+# 規則版本 2 的規則檔（docs/spec/architecture_client.md 第 4.1、5 節）。其他門檻和版本 1 相同，年終改用四個評分面向（scoring，K6）。
 # 規則變動時改 version 與 effective_date；年終盤點會帶 rule_version。
 # 預備金月數門檻、高利負債利率門檻沿用 rules/plan_rules_2026.yaml。
 version: "life-rules-2026.2"
@@ -15,12 +15,51 @@ concentration_share: 0.5          # 單一個股市值 > 投資市值的 50%
 concentration_min_value: 10000    # 投資市值至少 1 萬元才檢查集中度
 deviation_rate: 0.2               # 調整後分配合計與計畫差超過 20%
 deviation_floor: 1000             # 且超過 1,000 元，才算偏離計畫
-lights:
-  liquidity: {green_from: 6, yellow_from: 3}       # 年底預備金月數
-  savings: {green_from: 0.20, yellow_from: 0.10}   # 12 個月平均儲蓄率
-  execution: {green_max: 2, yellow_max: 5}         # 偏離計畫的月數
-grades:                                            # 依燈號的參考等第（由上而下第一個符合的）
-  - {grade: "A", max_red: 0, max_yellow: 1}
-  - {grade: "B", max_red: 0, max_yellow: 99}
-  - {grade: "C", max_red: 2, max_yellow: 99}
-  - {grade: "D", max_red: 99, max_yellow: 99}
+use_deviation_rate: 0.2           # 版本 2 也比較每一種用途：某個用途和計畫差超過該用途的 20%
+use_deviation_floor: 500          # 且超過 500 元，就算偏離（合計不變、只在用途之間搬動也算）
+scoring:                          # 四個面向各 25 分、合計 100（第 5 節）；不計花費多寡與投資損益
+  dimension_points: 25
+  light_green_from: 20            # 面向 ≥ 20 分綠燈
+  light_yellow_from: 12.5         # ≥ 12.5 分黃燈，其他紅燈
+  grades:                         # 依合計（換算成滿分 100）的參考等第，由上而下第一個符合的
+    - {grade: "A", min_points: 85}
+    - {grade: "B", min_points: 70}
+    - {grade: "C", min_points: 50}
+    - {grade: "D", min_points: 0}
+  client:                         # 客戶目標與要求
+    requirement_points: 7         # 每項要求 × 符合的月數 ÷ 月數
+    goal_due_points: 2            # 目標進度：對依期限平均累積的應有進度
+    goal_plan_points: 3           # 目標進度：對自己計畫的進度
+    values_points: 6              # 選了符合客戶在意的事的題數 ÷ 有這種選項的題數
+  risk:                           # 風險控管
+    emergency_points: 10          # 年底預備金達目標月數為滿分，否則看比年初多幾個月
+    emergency_steps:
+      - {min_change: 0.8, points: 10}
+      - {min_change: 0.3, points: 7}
+      - {min_change: 0, points: 5}
+      - {min_change: -0.5, points: 2}
+    high_interest_points: 5       # 還清或沒有為滿分，否則依減少的比例
+    revolving_points: 5           # 沒有動用信用卡循環
+    revolving_penalty: 2.5        # 每個動用的月份扣幾分
+    fraud_points: 5               # 沒有被詐騙
+  revision:                       # 計畫修正
+    meeting_points: 5             # 每次季度會議的滿分
+    keep_no_gap: 5                # 沒有落差：維持
+    adjust_no_gap: 4              # 沒有落差：調整
+    adjust_helped: 5              # 有落差：調整且增加相關用途
+    adjust_other: 3               # 有落差：其他調整
+    keep_explained: 3             # 有落差：維持，理由有說明該落差
+    keep_with_gap: 2              # 有落差：維持
+    deviation_points: 10          # 會議外偏離計畫的月數
+    deviation_steps:
+      - {max_months: 1, points: 10}
+      - {max_months: 3, points: 6}
+      - {max_months: 12, points: 2}
+  reason:                         # 理由品質
+    plan_points: 13               # 第 5 步理由評分換算
+    plan_grade_max: 6             # 第 5 步理由評分的滿分
+    length_points: 1              # 每次會議理由（合計 4 分）：字數
+    min_length: 10
+    mention_points: 1.5           # 提到指標或要求
+    number_points: 1.5            # 引用的數字和當季數據相符
+    number_tolerance: 0.02        # 引用數字的相對誤差
