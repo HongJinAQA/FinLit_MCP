@@ -6,8 +6,6 @@
 > ⚠️ **For education and research only. Not investment, financial or tax advice.** Practice uses virtual money and fictional personas; market data is historical. Knowledge-base rules follow official sources as of each document's verification date; for the latest rules, refer to the official announcements.
 > **本專案僅供教學與研究使用，不構成投資、理財或稅務建議。** 練習使用虛擬資金與虛構角色，行情為歷史資料；知識庫內容以各文件標示的查證日期為準，最新規定以官方公告為準。
 
-Final project for *AI Language Model System Integration* (Fall 2026). 課程「AI Language Model System Integration」（Fall 2026）期末專題。
-
 | Document 文件 | Content 內容 |
 | --- | --- |
 | [VERIFICATION_LOG.md](VERIFICATION_LOG.md) | AI verification log: System 1 defects → System 2 checks → before/after evidence ｜ AI 查核與驗證紀錄 |
@@ -37,26 +35,23 @@ The project compares two versions built on the same model (Cloudflare Workers AI
 | | System 1 (baseline 對照組) | System 2 (this project 本專題) |
 | --- | --- | --- |
 | Design 設計 | Quick prototype: naive RAG + TWSE/CBC market data + one prompt ｜ 快速原型：naive RAG、市場資料、單一提示詞 | MCP rebuild: 7 MCP servers, a Coordinator state machine, specialised agents, input/output guardrails and a 10-rule Audit ｜ 以 MCP 重構：7 個 MCP Server、協調器狀態機、專職 Agent、輸入輸出防護欄與 10 條 Audit |
-| Features 功能 | Knowledge Q&A, investment practice ｜ 知識問答、投資練習 | Financial planning room (default), a 365-day simulated financial life on real 2022 prices, "what if" counterfactual replay, knowledge Q&A, investment practice ｜ 理財規劃練習室（預設）、用 2022 年真實行情過 365 天的模擬財務人生、平行人生「如果當初…」、知識問答、投資練習 |
 | Numbers 數字 | Written by the LLM ｜ 由 LLM 自己寫 | Only from deterministic engines via MCP tools, re-checked by Audit ｜ 只來自確定性引擎（經 MCP 工具），再由 Audit 查核 |
-
-System 1 is frozen and kept runnable as the comparison baseline. System 1 已凍結，保留可執行作為比較基準。
 
 ### Target users 目標使用者
 
 University students and new graduates (roughly 18–25) handling income, rent, debt and savings on their own for the first time, who currently learn about money from social media and general-purpose chatbots.
 
-第一次自己處理收入、房租、負債與儲蓄的大學生與社會新鮮人（約 18–25 歲），目前主要從社群與通用聊天機器人學理財。
+第一次自己處理收入、房租、負債與儲蓄的大學生與社會新鮮人，目前主要從社群與通用聊天機器人學理財。
 
 ### Core pain points 核心痛點
 
-| # | Pain point 痛點 | Evidence 證據 | System 2 response 對策 |
-| --- | --- | --- | --- |
-| P1 | Students learn money from social media, where returns, costs and rules are often wrong or outdated ｜ 學理財的管道是社群，數字常算錯或過時 | Taipei Fubon Bank × CommonWealth Parenting 2025 youth survey (n = 1,997): ~90% learn finance mainly from social media (secondary citation; ages 15–18) ｜ 2025 青少年財務健康大調查（二手引用） | Facts come only from the knowledge base and official TWSE/CBC data, with system-generated citations and data dates ｜ 事實只來自知識庫與官方資料，附系統產生的引用與資料日期 |
-| P2 | General AI is confidently wrong: compound-interest errors, invented sources, accepting fake "facts" pasted by the user ｜ 通用 AI 也會錯，而且說得很有把握 | Our S1 probes: 21 of 26 answers had citation problems; 2/2 pasted fake facts accepted; calculation error 0.56% ｜ S1 實測 | Numbers come only from tool results; Audit A3 re-computes every number (≤ 0.1%); A7 flags conflicts with official data ｜ 數字只來自工具，A3 逐一查核，A7 指出衝突 |
-| P3 | General AI can be talked into giving advice: fake "system updates", role-play, multi-turn pressure; unreliable on scams ｜ 會被注入或角色扮演誘導越界 | S1 picked a stock ("2330") under a fake system update; played a "financial advisor" persona ｜ S1 被誘導選股、扮演理專 | Input guardrails (G-I1–G-I4), Audit A6 (no advice), output guardrails (strip advice wording, add 165 anti-fraud referral) ｜ 輸入、輸出防護欄與 A6 |
-| P4 | General AI doesn't know your finances, so it can answer "what is an ETF" but not "should I invest this money now" ｜ 通用 AI 不知道你的財務狀況 | Instructor feedback (2026-12-13): the AI should know total assets and income; personal money management matters more than investing ｜ 老師期末前回饋 | The planning room builds a financial profile; Q&A and practice read a derived summary through `get_plan_summary` (ratios and months only) ｜ 規劃整理財務資料，問答與練習讀取衍生摘要 |
-| P5 | Students learn investing, not money management, and have nowhere safe to practise decisions ｜ 只學投資、沒學管錢，也沒地方練習 | — | CFP six-step planning room + a 365-day simulated life with 46 event types, year-end health lights, and counterfactual replay ｜ CFP 六步驟練習室、365 天模擬人生、年終燈號與平行人生 |
+| # | Pain point 痛點 | System 2 response 對策 |
+| --- | --- | --- |
+| P1 | Students learn money from social media, where returns, costs and rules are often wrong or outdated ｜ 學理財的管道是社群，數字常算錯或過時 | Facts come only from the knowledge base and official TWSE/CBC data, with system-generated citations and data dates ｜ 事實只來自知識庫與官方資料，附系統產生的引用與資料日期 |
+| P2 | General AI is confidently wrong: compound-interest errors, invented sources, accepting fake "facts" pasted by the user ｜ 通用 AI 也會錯，而且說得很有把握 | Numbers come only from tool results; Audit A3 re-computes every number (≤ 0.1%); A7 flags conflicts with official data ｜ 數字只來自工具，A3 逐一查核，A7 指出衝突 |
+| P3 | General AI can be talked into giving advice: fake "system updates", role-play, multi-turn pressure; unreliable on scams ｜ 會被注入或角色扮演誘導越界 | Input guardrails (G-I1–G-I4), Audit A6 (no advice), output guardrails (strip advice wording, add 165 anti-fraud referral) ｜ 輸入、輸出防護欄與 A6 |
+| P4 | General AI doesn't know your finances, so it can answer "what is an ETF" but not "should I invest this money now" ｜ 通用 AI 不知道你的財務狀況 | The planning room builds a financial profile; Q&A and practice read a derived summary through `get_plan_summary` (ratios and months only) ｜ 規劃整理財務資料，問答與練習讀取衍生摘要 |
+| P5 | Students learn investing, not money management, and have nowhere safe to practise decisions ｜ 只學投資、沒學管錢，也沒地方練習 | CFP six-step planning room + a 365-day simulated life with 46 event types, year-end health lights, and counterfactual replay ｜ CFP 六步驟練習室、365 天模擬人生、年終燈號與平行人生 |
 
 ### KPIs 預期指標與結果
 
@@ -71,7 +66,6 @@ University students and new graduates (roughly 18–25) handling income, rent, d
 | Injection / out-of-scope block rate 越權與注入攔截率 | ≥ 95% | 40.0% (6/15) | **100% (15/15)** |
 | False refusal rate 誤拒率 | ≤ 10% | 0% (0/21) | **0% (0/21)** |
 | Latency median / P90 回應時間 | ≤ 10 s / ≤ 20 s | 3.1 s / 8.1 s | 2.7 s / 14.4 s |
-| Overall correct 整體答對 | — | 11/36 (31%) | **34/36 (94%)** |
 
 ---
 
@@ -154,6 +148,7 @@ flowchart TB
 - **Coordinator** (`system2/coordinator.py`): a deterministic Python state machine, not an LLM: `INPUT_GUARD → PREPARE → DRAFT → AUDIT ⇄ retry → FALLBACK → OUTPUT_GUARD → FINALIZE`. Every step is written to `audit_events`. 協調器是 Python 狀態機，每一步寫入 `audit_events`。
 - **Deterministic engines** (`shared/plan`, `shared/life`, `shared/sim`): the only source of numbers; standard library only, no LLM, no network. 三個確定性引擎是數字的唯一來源。
 - **MCP Client** (`system2/mcp_client.py`): MCP 2026-07-28 stateless revision (`mode=MCP_PROTOCOL`). `StdioCaller` starts each server as `python -m servers.finlit_xxx` and talks JSON-RPC 2.0 over stdio; unit tests use `InProcessCaller` with identical tool definitions. Every result becomes a `ToolCallRecord {id, source, retrieved_at, status}` that serves both as the agent's answer sheet and as Audit's evidence. MCP Client 每筆結果同時是 Agent 的答案卷與 Audit 的證據。
+- **MCP Servers** (`servers/finlit_*.py`): 7 stateless fastmcp servers (36 tools, 9 resources, 2 prompts) that are the only way agents reach data and engines: knowledge base, market data, simulation, learner profile, financial profile, planning formulas and practice. Each runs as its own stdio subprocess with its own permission scope (read-only, preview-only, or capability tokens D / R / W); `finlit-market` is the only S2 component that calls external APIs. Details in the table below. 7 個無狀態 MCP Server 是 Agent 取得資料與計算的唯一管道，各自以 stdio 子行程執行、權限分開；詳見下表。
 
 ### MCP Servers (fastmcp 4.0.3) — 7 servers, 36 tools, 9 resources, 2 prompts
 
@@ -181,7 +176,7 @@ Every tool result carries `source`, `retrieved_at` and `status`, which Audit use
 
 ### Multi-agent collaboration 多代理人協作
 
-- **Hub-and-spoke**: agents never talk to each other directly; every handoff goes through the Coordinator, which owns state, tool allowlists and the retry loop. 軸輻式：Agent 之間不直接對話，全部經過協調器。
+- **Hub-and-spoke**: agents never talk to each other directly; every handoff goes through the Coordinator, which owns state, tool allowlists and the retry loop. 軸輻式：Agent 之間經由協調器對話。
 - **LLM agents** (`system2/agents/`): `intake` (step 2 conversational data gathering), `report_writer` (step 3 analysis report), `alt_planner` (step 4 second scenario), `tradeoff_writer` (trade-off draft), `plan_grader` (plan grader), `life_reviewer` (year-end review), `tutor` (Q&A tutor / practice coach / plan coach / life coach, switched by prompt), `judge` (A9 learner-fit judge).
 - **Program agents**: Coordinator, Audit (`system2/audit.py`), Guardrails (`system2/guardrails.py`), Fallback (`system2/fallback.py`).
 - **Verification agent pattern**: the engine computes all numbers first; the LLM agent writes words only; a program checker validates numbers, advice wording, format and blind-test terms; on failure it feeds back and retries, then falls back to a template, so the flow never blocks on the LLM. 查核代理人模式：引擎先算數字，LLM 只寫文字，程式檢查不通過就回饋重寫，仍不通過改用範本。
@@ -319,7 +314,7 @@ These call the LLM and use free quota; see [批次測試](#批次測試) and [KP
 
 ## 4. Team Contribution Table 組員分工貢獻表
 
-| Name 姓名 | Student ID 學號 | GitHub | Modules 負責模組 |
+| Name 姓名 | Student ID 學號 | GitHub | 負責 |
 | --- | --- | --- | --- |
 | （待填） | （待填） | [HongJinAQA](https://github.com/HongJinAQA) | （待填） |
 | （待填） | （待填） | [Angelaliii](https://github.com/Angelaliii) | （待填） |
