@@ -15,6 +15,9 @@ MONTH_NOTE = (f"使用者在第 {SHOWN_STEP} 步「模擬財務人生」的" + "
               "預備金與負債的影響，讓他自己決定。")
 DAY_NOTE = (f"使用者在第 {SHOWN_STEP} 步「模擬財務人生」的" + "第 {d} 天（{date}）。依 get_life_day 今天發生的事、"
             "待選擇的事件與他的計畫，說明各選項對現金、預備金與負債的影響，讓他自己決定。")
+MEETING_NOTE = (f"使用者在第 {SHOWN_STEP} 步「模擬財務人生」的" + "第 {d} 天，正在開第 {q} 次季度會議，要決定維持或調整計畫，"
+                "並寫下理由。依 get_quarter_review 說明哪些要求符合、哪些項目和計畫有落差，再問他打算維持還是調整、理由是什麼；"
+                "不要說應該維持或應該調整。")
 NOT_STARTED_NOTE = (f"使用者在第 {SHOWN_STEP} 步「模擬財務人生」，還沒開始模擬：說明接下來 365 天會怎麼進行"
                     "（每天自動前進、遇到選擇會暫停、可以隨時暫停調整），並請他確認計畫 v1。")
 YEAR_END_NOTE = "使用者已過完這一年，正在看年終資產盤點。依 get_life_review 的燈號與行為紀錄帶他複盤，不要更改評等。"
@@ -45,10 +48,12 @@ def counterfactual_enabled() -> bool:
         return True
 
 
-def allowed_tools(levels: list[str], finished: bool = False) -> list[str]:
-    """模擬財務人生開放給 LLM 的工具；年終後加上 get_life_review 與 replay_counterfactual（設定關閉時不加），
-    有 R 時加上 get_plan_raw。不開放 propose_plan_update。"""
+def allowed_tools(levels: list[str], finished: bool = False, meeting_due: bool = False) -> list[str]:
+    """模擬財務人生開放給 LLM 的工具；季度會議到期後加上 get_quarter_review，年終後加上 get_life_review 與
+    replay_counterfactual（設定關閉時不加），有 R 時加上 get_plan_raw。不開放 propose_plan_update。"""
     tools = list(BASE_TOOLS)
+    if meeting_due:
+        tools.append("get_quarter_review")
     if finished:
         tools.append("get_life_review")
         if counterfactual_enabled():
@@ -62,19 +67,26 @@ def prepare_life(caller: ToolCaller, profile_id: str, message: str, trigger: str
                  levels: list[str], next_ref: int, tool_timeout_s: float, search_timeout_s: float,
                  top_k: int = 3, counterfactual: dict | None = None) -> PlanContext:
     """模擬財務人生的 PREPARE：客戶資料表 → 本月狀況 →（年終後）年終盤點 →（平行人生）重跑比較 →（聊天）知識檢索；
-    依固定順序編號。trigger 為 counterfactual 時預先呼叫 replay_counterfactual，結果放進答案卷給 A3 比對（D-104）。
+    依固定順序編號。季度會議待處理時，以 get_quarter_review 取代當天的狀況（architecture_client.md 第 2.6 節）。trigger 為 counterfactual 時預先呼叫 replay_counterfactual，結果放進答案卷給 A3 比對（D-104）。
     過完一年後（平行人生以外）不預先呼叫客戶資料表（D-146）。"""
     started = life.started(profile_id)
     finished = started and life.finished(profile_id)
-    ctx = PlanContext(step=LIFE_STEP, allowed_tools=allowed_tools(levels, finished))
-    specs: list[tuple] = []
     is_daily = started and daily.is_daily(profile_id)
+    view = daily.today(profile_id) if is_daily and not finished else None
+    meeting = view.state.meeting if view is not None else None
+    ctx = PlanContext(step=LIFE_STEP, allowed_tools=allowed_tools(levels, finished, daily.meeting_due(profile_id)))
+    specs: list[tuple] = []
     asks = trigger == "counterfactual" and finished and counterfactual is not None and counterfactual_enabled()
     if not finished or asks:
         # 過完一年後的聊天不預先呼叫客戶資料表：它的行為紀錄和年終盤點重複，加上知識檢索會超過答案卷的預算，
         # 教練一律降級（D-146）；需要時教練仍可自己呼叫 get_fact_sheet（在允許清單中）
         specs.append(("get_fact_sheet", {}, True))
-    if is_daily and not finished:
+    if meeting is not None:
+        specs.append(("get_quarter_review", {}, True))
+        if view is not None and view.state.pending is not None:
+            # 會議當天還有選擇題（例如第 3 個月的卡片）：使用者也可能在問那一題
+            specs.append(("get_life_day", {}, True))
+    elif is_daily and not finished:
         specs.append(("get_life_day", {}, True))
     elif started and not is_daily:
         # 每日人生過完一年後不再預先呼叫本月狀況：月份是舊的每月模擬用的，和年終盤點一起放會超過答案卷的預算（D-111）
@@ -96,8 +108,9 @@ def prepare_life(caller: ToolCaller, profile_id: str, message: str, trigger: str
         ctx.notes.append(NOT_STARTED_NOTE)
     elif finished:
         ctx.notes.append(YEAR_END_NOTE)
-    elif is_daily:
-        view = daily.today(profile_id)
+    elif meeting is not None and view is not None:
+        ctx.notes.append(MEETING_NOTE.format(d=view.state.day, q=meeting))
+    elif view is not None:
         ctx.notes.append(DAY_NOTE.format(d=view.state.day, date=view.log.date_label if view.log else "還沒開始第 1 天"))
     else:
         ctx.notes.append(MONTH_NOTE.format(n=len(life.history(profile_id)) + 1))
