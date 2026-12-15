@@ -719,6 +719,34 @@ def risk_note_required(profile_id: str) -> list[str]:
     return reasons
 
 
+def scenario_brief(chosen: dict | None, surplus: int, risk_note_required: bool = False) -> dict:
+    """選定方案的衍生摘要（給評分員）：名稱、各用途佔結餘的比例、存款動用與預備金、達成月份與衝擊結果，不含金額。
+
+    risk_note_required 為 True 代表取捨應該說明怎麼承擔風險（第 18.8 節）。
+    """
+    if not chosen:
+        return {}
+    alloc = chosen["allocation"].model_dump()
+    m = chosen.get("metrics") or {}
+    shock = m.get("shock") or {}
+    return {
+        "name": chosen["name"],
+        "shares": {k: round(v / surplus, 4) if surplus > 0 else None for k, v in alloc.items()},
+        **coverage_view(chosen), "risk_note_required": risk_note_required,
+        "high_interest_free_month": m.get("high_interest_free_month"),
+        "goals": [{k: g[k] for k in ("name", "deadline", "reach_month", "within_deadline")} for g in m.get("goals", [])],
+        "shock": {"emergency_months_after": shock.get("emergency_months_after"),
+                  "has_cash_shortfall": bool(shock.get("cash_shortfall")),
+                  "goal_delays": [g.get("delay_months") for g in shock.get("goals", [])]},
+    }
+
+
+def grader_input(profile_id: str) -> dict:
+    """給評分員的選定方案摘要（不含金額）；還沒選定方案時為空的 dict。"""
+    surplus = service.summary(service.require_profile(profile_id)).data["surplus"]
+    return scenario_brief(chosen_scenario(profile_id), surplus, bool(risk_note_required(profile_id)))
+
+
 # ---------------------------------------------------------------- 步驟 5：規劃書與結構化理由
 
 

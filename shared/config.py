@@ -215,6 +215,7 @@ class PlanSettings(BaseModel):
     stream: bool = True
     tool_timeout_s: float = 2.0
     search_timeout_s: float = 3.0
+    helper_timeout_s: float = 5.0         # 輔助 Agent 準備資料的時間預算（docs/spec/architecture_client.md 第 2.1 節）
     rate_limit_per_min: int = 10
     breaker_threshold: int = 3
     breaker_cooldown_s: float = 30

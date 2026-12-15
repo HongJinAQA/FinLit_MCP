@@ -118,6 +118,7 @@ plan:
   stream: true                # 不需要工具的回答以逐句查核串流輸出
   tool_timeout_s: 2.0         # 預先呼叫的單一工具時間預算
   search_timeout_s: 3.0       # 知識檢索（含 Cloudflare embedding）時間預算，逾時略過
+  helper_timeout_s: 5         # 6 個輔助 Agent 經 MCP 準備資料的總時間預算，逾時改用範本（不含 Server 第一次啟動）
   rate_limit_per_min: 10      # 每個 profile 每分鐘最多教練訊息數
   breaker_threshold: 3        # LLM 連續失敗幾次後斷路
   breaker_cooldown_s: 30
