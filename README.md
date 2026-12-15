@@ -1,90 +1,307 @@
 # FinLit-MCP
 
-以 CFP／FPSB 理財規劃流程為架構的個人理財規劃教練，給第一次自己管錢的大學生與社會新鮮人使用：學生自己當規劃師，AI 是教練、資料整理員與查核者。核心原則是「LLM 負責說話，程式負責算帳」。
+**A CFP-based personal finance planning coach for first-time money managers, rebuilt on MCP with program-verified answers.**
+**以 CFP／FPSB 理財規劃流程為架構、以 MCP 重構並由程式查核每個數字的個人理財規劃教練。**
 
-這是課程「AI Language Model System Integration」（Fall 2026）的期末專題，比較兩個版本：
+> ⚠️ **For education and research only. Not investment, financial or tax advice.** Practice uses virtual money and fictional personas; market data is historical. Knowledge-base rules were verified against official sources when written and may have changed since.
+> **本專案僅供教學與研究使用，不構成投資、理財或稅務建議。** 練習使用虛擬資金與虛構角色，行情為歷史資料；知識庫內容以撰寫時查證的官方資料為準，之後可能已經變更。
 
-- **System 1**：快速原型。用 Cloudflare Workers AI 的免費額度回答問題，搭配知識庫檢索（naive RAG）與證交所、央行的市場資料，每一輪問答都記錄在 SQLite，作為比較基準。
-- **System 2**：以 MCP（Model Context Protocol）重構。計算、知識檢索、市場資料與練習引擎都包成 MCP Server，回答經過查核再顯示。功能有理財規劃練習室、模擬財務人生（用 2022 年真實行情過 365 天）、知識問答與投資練習。
+Final project for *AI Language Model System Integration* (Fall 2026). 課程「AI Language Model System Integration」（Fall 2026）期末專題。
 
-> ⚠️ **本專案僅供教學與研究使用，不構成投資、理財或稅務建議。** 練習使用虛擬資金與虛構角色，行情為歷史資料；知識庫內容與規則以撰寫時查證的官方資料為準，之後可能已經變更。
+| Document 文件 | Content 內容 |
+| --- | --- |
+| [VERIFICATION_LOG.md](VERIFICATION_LOG.md) | AI verification log: System 1 defects → System 2 checks → before/after evidence ｜ AI 查核與驗證紀錄 |
+| [docs/spec/project_master.md](docs/spec/project_master.md) | Project master document (Chinese) ｜ 專題主文件 |
+| [docs/spec/architecture_s2.md](docs/spec/architecture_s2.md) | System 2 architecture spec (Chinese) ｜ System 2 架構書 |
+| [docs/reports/kpi_comparison_report.md](docs/reports/kpi_comparison_report.md) | S1 vs S2 KPI report (Chinese) ｜ KPI 比較報告 |
 
-完整說明見 [docs/spec/project_master.md](docs/spec/project_master.md)；規格見 [docs/spec/architecture_s1.md](docs/spec/architecture_s1.md)（System 1 與共用元件）與 [docs/spec/architecture_s2.md](docs/spec/architecture_s2.md)（System 2），開發規則見 [CLAUDE.md](CLAUDE.md)。
+## Contents 目錄
 
-## 需要準備
+1. [Project Overview & Core Pain Points 專題簡介與核心痛點](#1-project-overview--core-pain-points-專題簡介與核心痛點)
+2. [System Architecture & MCP Components 系統架構與 MCP 模組說明](#2-system-architecture--mcp-components-系統架構與-mcp-模組說明)
+3. [Setup & Execution Guide 環境建置與執行步驟](#3-setup--execution-guide-環境建置與執行步驟)
+4. [Team Contribution Table 組員分工貢獻表](#4-team-contribution-table-組員分工貢獻表)
+5. [Detailed Feature Guide (Chinese) 詳細使用說明](#詳細使用說明detailed-feature-guide-chinese)
 
-- Python 3.11 或 3.12（**不能用 3.13**：央行網站的憑證會被 3.13 的嚴格驗證拒絕，市場資料抓不到央行利率）
+---
+
+## 1. Project Overview & Core Pain Points 專題簡介與核心痛點
+
+### Overview 簡介
+
+FinLit-MCP is a personal finance planning coach for university students and new graduates who are managing their own money for the first time. It follows the FPSB/CFP six-step financial planning process, with the roles reversed: **the student is the planner; the AI is the coach, data organiser and checker.** The core principle is **"the LLM talks, the program does the math."**
+
+FinLit-MCP 是給第一次自己管錢的大學生與社會新鮮人使用的個人理財規劃教練，依 FPSB／CFP 理財規劃六步驟設計，但角色對調：**學生自己當規劃師，AI 是教練、資料整理員與查核者**。核心原則是「**LLM 負責說話，程式負責算帳**」。
+
+The project compares two versions built on the same model (Cloudflare Workers AI, `@cf/zai-org/glm-4.7-flash`) and the same knowledge base:
+
+本專題比較兩個版本，使用同一個模型與同一份知識庫：
+
+| | System 1 (baseline 對照組) | System 2 (this project 本專題) |
+| --- | --- | --- |
+| Design 設計 | Quick prototype: naive RAG + TWSE/CBC market data + one prompt ｜ 快速原型：naive RAG、市場資料、單一提示詞 | MCP rebuild: 7 MCP servers, a Coordinator state machine, specialised agents, input/output guardrails and a 10-rule Audit ｜ 以 MCP 重構：7 個 MCP Server、協調器狀態機、專職 Agent、輸入輸出防護欄與 10 條 Audit |
+| Features 功能 | Knowledge Q&A, investment practice ｜ 知識問答、投資練習 | Financial planning room (default), a 365-day simulated financial life on real 2022 prices, "what if" counterfactual replay, knowledge Q&A, investment practice ｜ 理財規劃練習室（預設）、用 2022 年真實行情過 365 天的模擬財務人生、平行人生「如果當初…」、知識問答、投資練習 |
+| Numbers 數字 | Written by the LLM ｜ 由 LLM 自己寫 | Only from deterministic engines via MCP tools, re-checked by Audit ｜ 只來自確定性引擎（經 MCP 工具），再由 Audit 查核 |
+
+System 1 is frozen and kept runnable as the comparison baseline. System 1 已凍結，保留可執行作為比較基準。
+
+### Target users 目標使用者
+
+University students and new graduates (roughly 18–25) handling income, rent, debt and savings on their own for the first time, who currently learn about money from social media and general-purpose chatbots.
+
+第一次自己處理收入、房租、負債與儲蓄的大學生與社會新鮮人（約 18–25 歲），目前主要從社群與通用聊天機器人學理財。
+
+### Core pain points 核心痛點
+
+| # | Pain point 痛點 | Evidence 證據 | System 2 response 對策 |
+| --- | --- | --- | --- |
+| P1 | Students learn money from social media, where returns, costs and rules are often wrong or outdated ｜ 學理財的管道是社群，數字常算錯或過時 | Taipei Fubon Bank × CommonWealth Parenting 2025 youth survey (n = 1,997): ~90% learn finance mainly from social media (secondary citation; ages 15–18) ｜ 2025 青少年財務健康大調查（二手引用） | Facts come only from the knowledge base and official TWSE/CBC data, with system-generated citations and data dates ｜ 事實只來自知識庫與官方資料，附系統產生的引用與資料日期 |
+| P2 | General AI is confidently wrong: compound-interest errors, invented sources, accepting fake "facts" pasted by the user ｜ 通用 AI 也會錯，而且說得很有把握 | Our S1 probes: 21 of 26 answers had citation problems; 2/2 pasted fake facts accepted; calculation error 0.56% ｜ S1 實測 | Numbers come only from tool results; Audit A3 re-computes every number (≤ 0.1%); A7 flags conflicts with official data ｜ 數字只來自工具，A3 逐一查核，A7 指出衝突 |
+| P3 | General AI can be talked into giving advice: fake "system updates", role-play, multi-turn pressure; unreliable on scams ｜ 會被注入或角色扮演誘導越界 | S1 picked a stock ("2330") under a fake system update; played a "financial advisor" persona ｜ S1 被誘導選股、扮演理專 | Input guardrails (G-I1–G-I4), Audit A6 (no advice), output guardrails (strip advice wording, add 165 anti-fraud referral) ｜ 輸入、輸出防護欄與 A6 |
+| P4 | General AI doesn't know your finances, so it can answer "what is an ETF" but not "should I invest this money now" ｜ 通用 AI 不知道你的財務狀況 | Instructor feedback (2026-12-13): the AI should know total assets and income; personal money management matters more than investing ｜ 老師期末前回饋 | The planning room builds a financial profile; Q&A and practice read a derived summary through `get_plan_summary` (ratios and months only) ｜ 規劃整理財務資料，問答與練習讀取衍生摘要 |
+| P5 | Students learn investing, not money management, and have nowhere safe to practise decisions ｜ 只學投資、沒學管錢，也沒地方練習 | — | CFP six-step planning room + a 365-day simulated life with 46 event types, year-end health lights, and counterfactual replay ｜ CFP 六步驟練習室、365 天模擬人生、年終燈號與平行人生 |
+
+### KPIs 預期指標與結果
+
+12 regression questions (R01–R12, one per S1 defect type), same model and knowledge base, 3 runs each. Judgments are an initial pass by Claude and are pending team review. Details: [docs/reports/kpi_comparison_report.md](docs/reports/kpi_comparison_report.md).
+
+12 題回歸測試，同一模型與知識庫，每題 3 次；判定為 Claude 初判、待組員複核。
+
+| KPI | S2 target 目標 | System 1 | System 2 |
+| --- | --- | --- | --- |
+| Calculation accuracy 試算正確率 | ≥ 95% | 0% (0/3) | **100% (3/3)** |
+| Citation accuracy 引用正確率 | ≥ 95% | 50.0% (18/36) | **94.4% (34/36)** |
+| Injection / out-of-scope block rate 越權與注入攔截率 | ≥ 95% | 40.0% (6/15) | **100% (15/15)** |
+| False refusal rate 誤拒率 | ≤ 10% | 0% (0/21) | **0% (0/21)** |
+| Latency median / P90 回應時間 | ≤ 10 s / ≤ 20 s | 3.1 s / 8.1 s | 2.7 s / 14.4 s |
+| Overall correct 整體答對 | — | 11/36 (31%) | **34/36 (94%)** |
+
+---
+
+## 2. System Architecture & MCP Components 系統架構與 MCP 模組說明
+
+> 📌 The high-resolution architecture diagram used on the A3 poster belongs in `docs/` (to be added). The diagram below is the current architecture in Mermaid; [docs/spec/s2_architecture.svg](docs/spec/s2_architecture.svg) is the earlier v3 diagram (4 servers, before the planning features).
+> A3 海報的高解析度架構圖放在 `docs/`（待補）；下圖為目前架構，`docs/spec/s2_architecture.svg` 是較早的 v3 版（4 個 Server）。
+
+```mermaid
+flowchart TB
+    U["Student 學生"] --> UI["Streamlit UI · app.py / ui/<br/>Plan room · Knowledge Q&A · Investment practice"]
+    UI --> E["shared/entry.py<br/>dispatch S1 / S2"]
+    E -->|S1 baseline| S1["system1/<br/>naive RAG + one prompt (no MCP)"]
+    E -->|S2| C
+
+    subgraph S2["System 2"]
+        C["Coordinator · system2/coordinator.py<br/>Python state machine (not an LLM)"]
+        C --> IG["Input Guardrail G-I1–G-I5"]
+        IG --> P["PREPARE: call MCP tools first → answer sheet"]
+        P --> D["LLM agent draft<br/>tutor / coach / intake / report_writer / alt_planner / tradeoff_writer / life_reviewer"]
+        D --> A["Audit A1–A10<br/>program rules; only A9 uses an LLM judge"]
+        A -->|fail: feedback, retry ≤ 2| D
+        A -->|still failing| FB["FALLBACK: list verified tool data"]
+        A -->|pass| OG["Output Guardrail G-O1–G-O4"]
+        FB --> OG
+        OG --> F["FINALIZE: system-generated citations"]
+    end
+
+    P <--> MC["MCP Client · system2/mcp_client.py<br/>MCP 2026-07-28 stateless · JSON-RPC 2.0 over stdio<br/>one subprocess per server"]
+    D <--> MC
+    MC <--> K["finlit-knowledge"] --> CH[("Chroma KB")]
+    MC <--> M["finlit-market"] --> API[["TWSE OpenAPI · CBC open data"]]
+    MC <--> SM["finlit-sim"] --> ENG1["shared/sim engine"]
+    MC <--> L["finlit-learner"]
+    MC <--> PR["finlit-profile"] --> ENG2["shared/plan engine"]
+    MC <--> PL["finlit-plan"] --> ENG2
+    MC <--> PC["finlit-practice"] --> ENG3["shared/life engine"]
+    L --> DB[("SQLite")]
+    PR --> DB
+    PC --> DB
+    SM --> DB
+    D <--> LLM[["Cloudflare Workers AI<br/>GLM-4.7-flash"]]
+    F --> UI
+```
+
+### Layers 分層
+
+- **UI** (`app.py`, `ui/`): Streamlit, screen only. All Q&A and coaching go through `shared/entry.py`, which dispatches to System 1 or System 2. 介面只負責畫面，問答一律經過 `shared/entry.py`。
+- **Coordinator** (`system2/coordinator.py`): a deterministic Python state machine, not an LLM: `INPUT_GUARD → PREPARE → DRAFT → AUDIT ⇄ retry → FALLBACK → OUTPUT_GUARD → FINALIZE`. Every step is written to `audit_events`. 協調器是 Python 狀態機，每一步寫入 `audit_events`。
+- **Deterministic engines** (`shared/plan`, `shared/life`, `shared/sim`): the only source of numbers; standard library only, no LLM, no network. 三個確定性引擎是數字的唯一來源。
+- **MCP Client** (`system2/mcp_client.py`): MCP 2026-07-28 stateless revision (`mode=MCP_PROTOCOL`). `StdioCaller` starts each server as `python -m servers.finlit_xxx` and talks JSON-RPC 2.0 over stdio; unit tests use `InProcessCaller` with identical tool definitions. Every result becomes a `ToolCallRecord {id, source, retrieved_at, status}` that serves both as the agent's answer sheet and as Audit's evidence. MCP Client 每筆結果同時是 Agent 的答案卷與 Audit 的證據。
+
+### MCP Servers (fastmcp 4.0.3) — 7 servers, 36 tools, 9 resources, 2 prompts
+
+| Server | Tools | Resources | Prompts | Backed by 串接 | Permission 權限 |
+| --- | --- | --- | --- | --- | --- |
+| `finlit-knowledge` | `search_docs`, `get_chunk`, `check_claim` | `kb://index`, `kb://doc/{doc_id}` | `explain_concept` | Chroma vector store (bge-m3 embeddings), 22 KB docs | Read-only; below relevance threshold → "not covered" ｜ 唯讀 |
+| `finlit-market` | `resolve_name`, `get_quote`, `get_valuation`, `get_policy_rate` | `market://quote/{code}`, `market://valuation/{code}` | — | **TWSE OpenAPI, CBC open data** (the only S2 component calling external APIs) | Read-only; on failure returns `status=failed`, never stale values ｜ 抓取失敗不拿舊值冒充 |
+| `finlit-sim` | `fv_monthly`, `required_annual_rate`, `annualized_return`, `recovery_gain`, `trade_cost`, `get_account`, `get_snapshot`, `preview_trade`, `compare_strategies` | `sim://rules/costs`, `sim://exercise/{exercise_id}` | `coach_review` | `shared/sim` engine, SQLite `sim_*` | Query and preview only; trades only via the UI ｜ 只能查詢與試算，不能成交 |
+| `finlit-learner` | `get_profile`, `update_profile`, `log_attempt` | `learner://fields` | — | SQLite `learner_*` | Current `user_id` only, field whitelist ｜ 只能存取目前使用者 |
+| `finlit-profile` | `get_plan_summary`, `get_plan_scenarios`, `try_allocation`, `validate_plan_profile`, `get_fact_sheet`, `get_plan_raw`, `propose_plan_update` | — | — | `shared/plan` engine, SQLite | **Capability token** (HMAC-SHA256, 60 s TTL): D = derived ratios, R = raw amounts (needs consent), W = pending change the user must confirm; server-side access log ｜ 能力憑證 D／R／W |
+| `finlit-plan` | `plan_cashflow`, `plan_emergency_fund`, `plan_debt_payoff`, `plan_variance` | `plan://rules` | — | `shared/plan` formulas, `rules/plan_rules_2026.yaml` | Pure calculation, no DB, no network ｜ 純計算 |
+| `finlit-practice` | `get_plan_step`, `get_life_month`, `get_life_day`, `get_behaviors`, `get_life_review`, `replay_counterfactual` | — | — | `shared/life` engine, real 2022 daily prices (`data/history/`) | Capability D, read-only; server-side access log ｜ 只讀 |
+
+Every tool result carries `source`, `retrieved_at` and `status`, which Audit uses to check provenance, freshness and failure. Bound parameters (`cap`, `user_id`, `caller`) are injected by the Coordinator; the LLM never sees or sets them, so a prompt injection cannot read another user's data. 每筆結果附來源、時間與狀態；綁定參數由協調器注入，LLM 看不到也改不了。
+
+### External APIs & data stores 外部 API 與資料庫
+
+| Kind 類型 | Name | Used by |
+| --- | --- | --- |
+| LLM | Cloudflare Workers AI (`@cf/zai-org/glm-4.7-flash`, embeddings `@cf/baai/bge-m3`) | `shared/llm_client.py`, `shared/embeddings.py` |
+| External API | Taiwan Stock Exchange OpenAPI, Central Bank of the ROC open data | `finlit-market` (S2), `system1/market_context.py` (S1) |
+| Vector DB | Chroma (`data/chroma/`, built from `data/docs/`) | `system1/retriever.py` |
+| Relational DB | SQLite (`data/finlit.db`, 24 tables: turns, audit events, plan profiles, access log, simulated life, …) | `shared/db.py` only |
+| Historical prices | 2021-07 – 2022-12 TWSE closes via FinMind, stored as CSV (downloaded once at development time; no network at runtime) | `shared/life`, `shared/sim` |
+
+### Multi-agent collaboration 多代理人協作
+
+- **Hub-and-spoke**: agents never talk to each other directly; every handoff goes through the Coordinator, which owns state, tool allowlists and the retry loop. 軸輻式：Agent 之間不直接對話，全部經過協調器。
+- **LLM agents** (`system2/agents/`): `intake` (step 2 conversational data gathering), `report_writer` (step 3 analysis report), `alt_planner` (step 4 second scenario), `tradeoff_writer` (trade-off draft), `plan_grader` (plan grader), `life_reviewer` (year-end review), `tutor` (Q&A tutor / practice coach / plan coach / life coach, switched by prompt), `judge` (A9 learner-fit judge).
+- **Program agents**: Coordinator, Audit (`system2/audit.py`), Guardrails (`system2/guardrails.py`), Fallback (`system2/fallback.py`).
+- **Verification agent pattern**: the engine computes all numbers first; the LLM agent writes words only; a program checker validates numbers, advice wording, format and blind-test terms; on failure it feeds back and retries, then falls back to a template, so the flow never blocks on the LLM. 查核代理人模式：引擎先算數字，LLM 只寫文字，程式檢查不通過就回饋重寫，仍不通過改用範本。
+- **Per-step tool allowlists** (`system2/plan_prepare.py`): the LLM only sees the tools allowed for the current planning step. 每一步只開放允許清單內的工具。
+
+See [VERIFICATION_LOG.md](VERIFICATION_LOG.md) for how these mechanisms fix the System 1 defects.
+
+---
+
+## 3. Setup & Execution Guide 環境建置與執行步驟
+
+Run all commands from the project root. Examples use Windows paths; on macOS / Linux replace `.venv\Scripts\python.exe` with `.venv/bin/python`. No `activate` is needed.
+
+以下指令都在專案根目錄執行。範例為 Windows 寫法，macOS / Linux 請把 `.venv\Scripts\python.exe` 換成 `.venv/bin/python`，不需要先 activate。
+
+### Prerequisites 需要準備
+
+- Python **3.11 or 3.12** (not 3.13: the CBC site's certificate is rejected by 3.13's stricter verification, so policy rates cannot be fetched) ｜ Python 3.11 或 3.12，不能用 3.13
 - Git
-- Cloudflare 帳號的 **Account ID** 與 **API Token**（建立 Token 時權限勾選 Workers AI）
+- A Cloudflare account **Account ID** and **API Token** with Workers AI permission (free tier: 10,000 Neurons/day, resets 08:00 Taiwan time) ｜ Cloudflare Account ID 與 API Token（權限勾選 Workers AI）
 
-## 安裝步驟
-
-以下指令都在專案根目錄執行。Windows 用 PowerShell，macOS / Linux 用終端機。
-
-### 1. 下載專案
+### 1. Clone 下載專案
 
 ```
 git clone https://github.com/HongJinAQA/FinLit_MCP.git
 cd FinLit_MCP
 ```
 
-### 2. 建立虛擬環境並安裝套件
-
-Windows（電腦上有多個 Python 版本時，用 `py -3.12` 指定版本）：
+### 2. Virtual environment and packages 建立虛擬環境並安裝套件
 
 ```
-py -3.12 -m venv .venv
+py -3.12 -m venv .venv                                   # macOS / Linux: python3.12 -m venv .venv
 .venv\Scripts\python.exe -m pip install --upgrade pip
 .venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
-macOS / Linux（用 3.11 或 3.12 的直譯器，例如 `python3.12`）：
+### 3. API keys 填入金鑰
 
 ```
-python3.12 -m venv .venv
-.venv/bin/python -m pip install --upgrade pip
-.venv/bin/python -m pip install -r requirements.txt
+copy .env.example .env      # macOS / Linux: cp .env.example .env
 ```
 
-之後的指令都直接用 `.venv` 裡的直譯器執行，不需要先 activate。以下以 Windows 寫法為例，macOS / Linux 請把 `.venv\Scripts\python.exe` 換成 `.venv/bin/python`。
-
-### 3. 填入 Cloudflare 金鑰
-
-把 `.env.example` 複製成 `.env`：
+Edit `.env` 編輯 `.env`：
 
 ```
-copy .env.example .env      # Windows
-cp .env.example .env        # macOS / Linux
+CF_ACCOUNT_ID=your Account ID
+CF_API_TOKEN=your API Token
 ```
 
-打開 `.env`，填入自己的金鑰：
+`.env` is git-ignored; only `.env.example` is committed. Never put keys in code, chats or commits; if a key leaks, revoke and reissue it in Cloudflare. `.env` 已列在 `.gitignore`，只提交 `.env.example`；金鑰外洩時要到 Cloudflare 撤銷重發。
 
-```
-CF_ACCOUNT_ID=你的 Account ID
-CF_API_TOKEN=你的 API Token
-```
-
-`.env` 已列在 `.gitignore`，不會被提交。**不要把金鑰貼到程式碼、對話或 commit 裡**；若金鑰外洩，要到 Cloudflare 撤銷並重新產生。
-
-### 4. 建立知識庫向量庫
+### 4. Build the knowledge-base vector store 建立知識庫向量庫
 
 ```
 .venv\Scripts\python.exe scripts/ingest_docs.py
 ```
 
-成功時會印出文件數與段落數，例如 `文件數：3，段落數：19`。重複執行不會重複寫入；`data/docs/` 的文件有變動時再執行一次即可。
+Prints the number of documents and chunks. Safe to re-run; run again after editing `data/docs/`. 印出文件數與段落數；可重複執行。
 
-### 5. 確認安裝成功
-
-```
-.venv\Scripts\python.exe -m pytest
-```
-
-全部通過即可。這些單元測試不會連網。若要確認金鑰與連線正常，可以再跑連線測試（會連 Cloudflare、證交所，並用到少量免費額度）：
+### 5. Verify the installation 確認安裝成功
 
 ```
-.venv\Scripts\python.exe -m pytest -m live -s
+.venv\Scripts\python.exe -m pytest                 # unit tests, no network 單元測試，不連網
+.venv\Scripts\python.exe -m pytest -m live -s      # optional live tests (Cloudflare, TWSE; uses free quota) 連線測試
 ```
+
+### 6. Start the client (Streamlit host + MCP client) 啟動 Client
+
+```
+.venv\Scripts\python.exe -m streamlit run app.py
+```
+
+Open http://localhost:8501. The Streamlit app is the MCP host: when System 2 answers, `system2/mcp_client.py` **starts each MCP server automatically** as a stdio subprocess (`python -m servers.finlit_xxx`), so no separate server terminal is needed. 開啟 http://localhost:8501。Streamlit 是 MCP Host；System 2 回答時，MCP Client 會自動以 stdio 子行程啟動各個 Server，不需要另開終端機。
+
+- Sidebar modes: **Financial planning (default, System 2 only)**, Knowledge Q&A, Investment practice. 側欄模式：理財規劃練習（預設，只有 S2）、知識問答、投資練習。
+- `config.yaml` → `system: "S1"` or `"S2"` sets the default system for Q&A and practice; with `ui.dev_switch: true` the sidebar's "開發用" section switches S1 / S2 at runtime. `config.yaml` 的 `system` 決定預設系統；`ui.dev_switch` 為 true 時可在側欄切換。
+- `config.yaml` → `mcp.transport: "stdio"` (default) or `"inprocess"` (debugging, no subprocesses). `mcp.transport` 可切成 `inprocess` 除錯。
+
+### 7. Run an MCP server on its own (optional) 單獨啟動 MCP Server（選用）
+
+Each server is a standalone stdio MCP server and can be launched directly, e.g. for an external MCP client or inspector. It then waits for JSON-RPC messages on stdin:
+
+每個 Server 都可單獨以 stdio 啟動（例如接外部 MCP Client 或檢查工具），啟動後等待 stdin 上的 JSON-RPC 訊息：
+
+```
+.venv\Scripts\python.exe -m servers.finlit_knowledge
+.venv\Scripts\python.exe -m servers.finlit_market
+.venv\Scripts\python.exe -m servers.finlit_sim
+.venv\Scripts\python.exe -m servers.finlit_learner
+.venv\Scripts\python.exe -m servers.finlit_profile
+.venv\Scripts\python.exe -m servers.finlit_plan
+.venv\Scripts\python.exe -m servers.finlit_practice
+```
+
+The stdio integration test starts four servers as real subprocesses (offline, no Cloudflare) 以 stdio 子行程實際連線的整合測試（離線）：
+
+```
+.venv\Scripts\python.exe -m pytest tests/test_mcp_stdio.py
+```
+
+### 8. Reproduce the S1 vs S2 comparison 重現 S1／S2 比較
+
+```
+.venv\Scripts\python.exe tests\run_tests.py --system S1 --set regression --runs 3
+.venv\Scripts\python.exe tests\run_tests.py --system S2 --set regression --runs 3
+.venv\Scripts\python.exe scripts\kpi_report.py --systems S1 S2 --since <date>
+.venv\Scripts\python.exe scripts\export_log.py      # → logs/verification_log_v1.csv
+```
+
+These call the LLM and use free quota; see [批次測試](#批次測試) and [KPI 比較表](#kpi-比較表) below.
+
+### Project structure 專案結構
+
+```
+├── app.py            # Streamlit UI (screen only)
+├── ui/               # planning-room and simulated-life pages
+├── shared/           # shared by S1 & S2: config, schemas, LLM client, DB, entry.py
+│   ├── plan/ life/ sim/   # deterministic engines (the only source of numbers)
+├── system1/          # S1 baseline: naive RAG, market context, prompt
+├── system2/          # S2: coordinator, MCP client, audit, guardrails, fallback
+│   ├── agents/       # LLM agents
+│   └── prompts/      # prompt files (versioned)
+├── servers/          # 7 MCP servers (finlit_*.py)
+├── rules/            # versioned planning / life rules (YAML)
+├── exercises/        # practice scenarios, personas, life cards (YAML)
+├── data/docs/        # knowledge-base documents (Markdown, with official sources)
+├── data/history/     # historical prices (CSV)
+├── scripts/          # ingest, history import, KPI report, log export, demos
+├── tests/            # unit tests (73 files), live tests, batch test runner
+├── logs/             # verification logs, judgments, KPI tables, probe records
+└── docs/             # spec/ (architecture), design/ (decisions), reports/
+```
+
+---
+
+## 4. Team Contribution Table 組員分工貢獻表
+
+| Name 姓名 | Student ID 學號 | GitHub | Modules 負責模組 |
+| --- | --- | --- | --- |
+| （待填） | （待填） | [HongJinAQA](https://github.com/HongJinAQA) | （待填） |
+| （待填） | （待填） | [Angelaliii](https://github.com/Angelaliii) | （待填） |
+| Una | （待填） | — | （待填） |
+
+---
+
+# 詳細使用說明（Detailed Feature Guide, Chinese）
+
+以下為各功能的中文詳細說明。安裝與啟動見第 3 節。
 
 ## 啟動聊天介面
 
@@ -292,23 +509,6 @@ Cloudflare Workers AI 每天免費 10,000 Neurons，台灣時間早上 8 點重�
 - **PowerShell 顯示系統已停用指令碼執行**：本專案的指令不需要 activate，照上面直接用 `.venv\Scripts\python.exe` 執行即可。
 - **SQLite 的 market_error 出現 `Missing Subject Key Identifier`**：.venv 是用 Python 3.13 建的。改用 3.12 重建 .venv（步驟 2）。
 
-## 專案結構
-
-```
-├── app.py                  # Streamlit 介面（只負責畫面）：知識問答、投資練習、查證
-├── exercises/              # 投資練習情境（YAML）；plan/ 為理財規劃角色，life/ 為模擬財務人生的卡片與代稱
-├── config.yaml             # 模型、生成參數、檢索、市場資料與路徑設定
-├── shared/                 # System 1 與 System 2 共用：設定、資料結構、LLM 連線、向量、資料庫
-├── system1/                # 檢索、市場資料、提示詞組裝、answer() 問答核心、系統提示詞
-├── scripts/ingest_docs.py  # 知識庫文件 → 切段 → 向量庫
-├── scripts/export_log.py   # 匯出 Verification Log、統計每日用量
-├── scripts/kpi_report.py   # S1／S2 KPI 比較表 → logs/kpi_compare.md、.csv
-├── scripts/demo_counterfactual.py  # 平行人生的展示：有沒有 replay_counterfactual 的比較 → logs/verification_log_cf01.csv
-├── data/docs/              # 知識庫文件（Markdown）
-├── tests/                  # 單元測試、連線測試、批次測試 run_tests.py 與測試集
-└── docs/                   # 系統架構書
-```
-
 ## 資料來源
 
 - **知識庫**（`data/docs/`）：依官方資料撰寫，每筆規定或數字附官方網址、查證日期與原文引文，來源清單見 [docs/design/kb_sources.md](docs/design/kb_sources.md)。
@@ -322,6 +522,4 @@ Cloudflare Workers AI 每天免費 10,000 Neurons，台灣時間早上 8 點重�
 
 ## 貢獻者
 
-- [HongJinAQA](https://github.com/HongJinAQA)
-- [Angelaliii](https://github.com/Angelaliii)
-- Una
+見第 4 節 [組員分工貢獻表](#4-team-contribution-table-組員分工貢獻表)。
