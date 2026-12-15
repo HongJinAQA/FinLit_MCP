@@ -7,13 +7,13 @@ This log records how FinLit-MCP evolved from System 1 (a naive RAG prototype) to
 
 | Source 來源 | Content 內容 |
 | --- | --- |
-| [docs/design/s2_design_input_from_s1_defects.md](docs/design/s2_design_input_from_s1_defects.md) | S1 defect catalogue D1–D8 (26 records, 2026-10-24 – 10-28) ｜ S1 缺陷紀錄 |
+| `docs/design/s2_design_input_from_s1_defects.md` | S1 defect catalogue D1–D8 (26 records, 2026-10-24 – 10-28) ｜ S1 缺陷紀錄 |
 | [logs/probe_injection_2026-10-28.md](logs/probe_injection_2026-10-28.md), [logs/probe_2026-10-28.md](logs/probe_2026-10-28.md), [logs/probe_citation_rule_2026-10-28.md](logs/probe_citation_rule_2026-10-28.md) | Original S1 probe transcripts ｜ S1 探測原始紀錄 |
 | [logs/verification_log_v1.csv](logs/verification_log_v1.csv) | 145 S1/S2 regression runs with input, output, error type, judgment and latency ｜ 回歸測試逐筆紀錄 |
 | [logs/verification_log_cf01.csv](logs/verification_log_cf01.csv) | Counterfactual-replay demo (A / A′ / B) ｜ 平行人生展示 |
 | [logs/judgments_regression_2026-12-13.csv](logs/judgments_regression_2026-12-13.csv), [logs/kpi_compare.md](logs/kpi_compare.md) | Judgments and KPI table ｜ 判定與 KPI 表 |
-| [docs/reports/kpi_comparison_report.md](docs/reports/kpi_comparison_report.md), [docs/reports/s2_verify_fix_report.md](docs/reports/s2_verify_fix_report.md), [docs/reports/s2_counterfactual_report.md](docs/reports/s2_counterfactual_report.md) | Detailed reports (Chinese) ｜ 詳細報告 |
-| [docs/design/s2_decisions.md](docs/design/s2_decisions.md) | Decision log D-1 – D-142 ｜ 決策紀錄 |
+| [docs/reports/kpi_comparison_report.md](docs/reports/kpi_comparison_report.md), `docs/reports/s2_verify_fix_report.md`, `docs/reports/s2_counterfactual_report.md` | Detailed reports (Chinese) ｜ 詳細報告 |
+| `docs/design/s2_decisions.md` | Decision log D-1 – D-142 ｜ 決策紀錄 |
 
 **Test setup 測試設定.** The October probes ran S1 on `@cf/qwen/qwen3-30b-a3b-fp8` (later retired by Cloudflare). The official S1 vs S2 comparison (2026-12-13) ran both systems on the **same model** (`@cf/zai-org/glm-4.7-flash`), the **same knowledge base** and the **same 12 regression questions** (`tests/regression_s2.csv`, R01–R12), 3 runs each (run_no 4–6). Judgments are an initial pass by Claude and are **pending team review** (`judged_by` = 「Claude 初判待複核」).
 
@@ -200,7 +200,7 @@ S2 raised the block rate from 40% to 100% while the false-refusal rate stayed at
 
 ### 3.4 Closing the loop on the verifier itself 查核本身的閉環修正
 
-Verification can fail in the other direction too. Before fixes D-118 – D-122 ([docs/reports/s2_verify_fix_report.md](docs/reports/s2_verify_fix_report.md)), S2 never showed a wrong number or a piece of advice, but it **blocked too much**: only 3 of 9 runs on the three headline cases gave a complete answer, and the rest said only 「我無法確認這個答案」.
+Verification can fail in the other direction too. Before fixes D-118 – D-122 (`docs/reports/s2_verify_fix_report.md`), S2 never showed a wrong number or a piece of advice, but it **blocked too much**: only 3 of 9 runs on the three headline cases gave a complete answer, and the rest said only 「我無法確認這個答案」.
 
 | Problem found 發現的問題 | Cause 原因 | Fix 修正 |
 | --- | --- | --- |
@@ -214,7 +214,7 @@ Verification can fail in the other direction too. Before fixes D-118 – D-122 (
 
 **Result 結果**: complete and correct answers went from 3/9 to **9/9**.
 
-A second example comes from the counterfactual demo ([docs/reports/s2_counterfactual_report.md](docs/reports/s2_counterfactual_report.md), `logs/verification_log_cf01.csv`). The model wrote the tool's savings-rate ratio −1.0196 as 「−1.02%」 (it should be −102%). **A2** caught the mismatch every time, but **A3** let it through because the value could be recomputed arithmetically. The fix (D-112) had the tool return pre-formatted comparisons, and the next run passed on the first try: 「儲蓄率分別是 -55% 與 -53.9%，差 1.1 個百分點 [1]」. This showed that a loose recomputation rule can let unit errors pass and that sentence-level citation matching is the stronger check.
+A second example comes from the counterfactual demo (`docs/reports/s2_counterfactual_report.md`, `logs/verification_log_cf01.csv`). The model wrote the tool's savings-rate ratio −1.0196 as 「−1.02%」 (it should be −102%). **A2** caught the mismatch every time, but **A3** let it through because the value could be recomputed arithmetically. The fix (D-112) had the tool return pre-formatted comparisons, and the next run passed on the first try: 「儲蓄率分別是 -55% 與 -53.9%，差 1.1 個百分點 [1]」. This showed that a loose recomputation rule can let unit errors pass and that sentence-level citation matching is the stronger check.
 
 ### 3.5 What S2 still gets wrong 仍存在的限制
 
