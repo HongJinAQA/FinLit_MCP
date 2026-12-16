@@ -84,7 +84,7 @@ def test_coach_uses_client_prompt_and_scenario_tools() -> None:
     assert "get_plan_scenarios" in llm.calls[0]["messages"][1]["content"]
     assert "get_plan_scenarios" in {t["function"]["name"] for t in llm.calls[0]["tools"]}
     assert "get_plan_scenarios" not in plan_prepare.allowed_tools(3, ["D", "W"])
-    assert db.list_plan_turns(pid)[0].prompt_version == "plan-v3"
+    assert db.list_plan_turns(pid)[0].prompt_version == "plan-v4"
 
 
 def test_get_plan_scenarios_layers_and_forbidden() -> None:

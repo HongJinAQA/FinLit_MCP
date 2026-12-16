@@ -1,4 +1,4 @@
-"""客戶模式的提示詞（docs/spec/architecture_client.md 第 6 節）：檔案與規格原文一致、依模式選用、輸出檢查接受新的寫法。
+"""客戶模式的提示詞（docs/spec/architecture_client.md 第 6、17 節）：檔案與規格原文一致、依模式選用、輸出檢查接受新的寫法。
 
 規格檔只在本機（不在 Git），沒有時略過比對。腳本化 FakeLLM、暫存資料庫；不連網。
 """
@@ -20,8 +20,11 @@ from tests.plan_helpers import REASON, rules, two_scenarios, xiaochen_at
 from tests.s2_helpers import caller, setup_s2, teardown_s2
 
 SPEC = PROJECT_ROOT / "docs/spec/architecture_client.md"
-PLAN_FILES = ["plan_coach_v3", "plan_report_v2", "plan_alt_v3", "plan_tradeoff_v2", "plan_grader_v4"]
+PLAN_FILES = ["plan_coach_v3", "plan_report_v2", "plan_alt_v4", "plan_tradeoff_v2", "plan_grader_v4"]
+SELF_FILES = ["plan_coach_v2", "plan_report_v1", "plan_alt_self_v1", "plan_tradeoff_v1", "plan_grader_v3"]
 LIFE_FILES = ["life_coach_v3", "life_review_v3"]          # 另一個里程碑建立，檔案存在時才比對
+SPEC6_FILES = ["plan_coach_v3", "plan_report_v2", "plan_alt_v3", "plan_tradeoff_v2", "plan_grader_v4"]   # 第 6 節（v3 保留）
+SPEC17_FILES = ["plan_alt_v4", "plan_alt_self_v1"]       # 第 17 節（K9 建立，D-213）
 
 
 @pytest.fixture(autouse=True)
@@ -41,7 +44,7 @@ def _prompt(name: str) -> str:
     return (PROJECT_ROOT / f"system2/prompts/{name}.md").read_text(encoding="utf-8")
 
 
-@pytest.mark.parametrize("name", PLAN_FILES + LIFE_FILES)
+@pytest.mark.parametrize("name", SPEC6_FILES + LIFE_FILES)
 def test_prompt_files_match_the_spec(name: str) -> None:
     """提示詞檔和第 6 節的原文逐字相同（CLAUDE.md 開發規則第 12 條）。"""
     if not SPEC.exists():
@@ -53,11 +56,30 @@ def test_prompt_files_match_the_spec(name: str) -> None:
     assert found is not None and _prompt(name) == found.group(1)
 
 
+@pytest.mark.parametrize("name", SPEC17_FILES)
+def test_new_prompt_files_match_section_17(name: str) -> None:
+    """K9 的方案設計員提示詞和第 17.1、17.2 節原文逐字相同（第 18 節的比對樣式）。"""
+    if not SPEC.exists():
+        pytest.skip("本機沒有規格檔")
+    found = re.search(rf"^### 17\.\d+ system2/prompts/{name}\.md\n```text\n(.*?)^```$", SPEC.read_text(encoding="utf-8"),
+                      re.S | re.M)
+    assert found is not None and _prompt(name) == found.group(1)
+
+
+def test_alt_prompts_call_it_a_contrast() -> None:
+    """不需要規格檔：兩份新提示詞都說明對照方案不是推薦、不是候選；舊檔 v2、v3 保留。"""
+    for name in SPEC17_FILES:
+        text = _prompt(name)
+        assert "對照方案" in text and "不是推薦" in text and "候選方案" in text and text.endswith("/no_think\n")
+    assert all((PROJECT_ROOT / f"system2/prompts/plan_alt_v{n}.md").exists() for n in (1, 2, 3))
+
+
 def test_config_points_to_existing_prompt_files() -> None:
-    """config 的 client_prompts 五個檔案都存在，版本和自己的數字不同。"""
+    """config 的 client_prompts 五個檔案都存在，版本和自己的數字不同；self 的方案設計員用 plan_alt_self_v1。"""
     plan = load_config().plan
+    assert plan.alt_prompt_file == "system2/prompts/plan_alt_self_v1.md"
     files = plan.client_prompts.model_dump()
-    assert files.pop("version") == "plan-v3" != plan.prompt_version
+    assert files.pop("version") == "plan-v4" != plan.prompt_version
     assert sorted(Path(f).stem for f in files.values()) == sorted(PLAN_FILES)
     assert all((PROJECT_ROOT / f).exists() for f in files.values())
 
@@ -68,8 +90,8 @@ def _system(llm: FakeLLM) -> str:
 
 
 @pytest.mark.parametrize(("own", "names", "version"), [
-    (False, PLAN_FILES, "plan-v3"),
-    (True, ["plan_coach_v2", "plan_report_v1", "plan_alt_v2", "plan_tradeoff_v1", "plan_grader_v3"], "plan-v2"),
+    (False, PLAN_FILES, "plan-v4"),
+    (True, SELF_FILES, "plan-v2"),
 ])
 def test_prompts_follow_the_profile_mode(own: bool, names: list[str], version: str) -> None:
     """五個 Agent 在呼叫當下依模式選提示詞；turns 記下實際使用的版本，模擬財務人生沿用原本的版本。

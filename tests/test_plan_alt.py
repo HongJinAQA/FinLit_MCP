@@ -141,8 +141,10 @@ def test_plan_alt_scenario_with_llm_and_fallback() -> None:
     assert flow.alt_needed(pid)
     alt = plan_answer.plan_alt_scenario(pid, llm=FakeLLM([_proposal({"emergency": 70, "goal": 30})]))
     assert alt["runs"] == 1 and flow.alt_reruns_left(pid) == 3
-    chosen = flow.choose_scenario(pid, flow.scenarios(pid)[1]["id"])
-    assert 4 in chosen.completed
+    with pytest.raises(flow.StepError, match="對照方案只供比較"):
+        flow.choose_scenario(pid, flow.scenarios(pid)[1]["id"])          # 對照方案不能選（第 11 節）
+    chosen = flow.propose_own(pid)
+    assert 4 in chosen.completed and chosen.research["scenarios"]["chosen_slot"] == flow.USER_SLOT
 
 
 # ---------------------------------------------------------------- 取捨草稿
@@ -170,7 +172,7 @@ def test_tradeoff_input_template_and_check() -> None:
 
 
 def test_plan_tradeoff_draft_llm_and_fallback() -> None:
-    """AI 的對照：送出理由之後才產生；通過檢查就採用，有輸入以外的數字時用範本；換了選定的方案時舊的失效。"""
+    """AI 的對照：送出理由之後才產生；通過檢查就採用，有輸入以外的數字時用範本；改了你的方案再提出時舊的失效。"""
     pid = xiaochen_at(4)
     _with_user(pid)
     flow.save_alt_scenario(pid, None)
@@ -185,9 +187,10 @@ def test_plan_tradeoff_draft_llm_and_fallback() -> None:
     assert draft["by"] == "llm" and flow.current_tradeoff_draft(pid) == draft
     bad = plan_answer.plan_tradeoff_draft(pid, llm=FakeLLM([json.dumps({"tradeoff": "我會晚 77 個月"})]))
     assert bad["by"] == "rule" and bad["failed"] == ["有輸入以外的數字"]
-    flow.choose_scenario(pid, flow.scenarios(pid)[1]["id"])
-    state = flow.load_state(pid)[1]
-    assert flow.current_tradeoff_draft(pid) is None and 5 not in state.completed          # 換方案要重新送出理由
+    flow.save_scenario(pid, flow.USER_SLOT, Allocation(debt_extra=6000, emergency=2000), "我的方案")
+    flow.save_alt_scenario(pid, None)
+    state = flow.propose_own(pid)
+    assert flow.current_tradeoff_draft(pid) is None and 5 not in state.completed          # 改了方案要重新送出理由
     flow.submit_reason(pid, REASON)
     text = plan_answer.plan_tradeoff_draft(pid, llm=FakeLLM([]))["text"]
     state = flow.submit_reason(pid, {**REASON, "tradeoff": text})                         # 看過對照後照抄會留下紀錄

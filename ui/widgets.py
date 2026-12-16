@@ -6,6 +6,7 @@
 - scroll_to_top、scroll_to：換頁後捲回頂端、捲到指定的容器（決策 D-145；architecture_client.md 第 7 節第 4 點）。
   按鈕處理完通常馬上 st.rerun()，所以先用 request_scroll 記下來，下一次畫面再由 run_scroll_top／run_scroll_to 執行。
 - info_cards：初步分析報告的卡片（決策 D-138）。
+- ai_name：AI 在畫面上的稱呼，客戶模式「督導」、self「教練」（architecture_client.md 第 9.2 節）。
 """
 
 import html
@@ -15,9 +16,12 @@ import re
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from typing import TypeVar
+from typing import TYPE_CHECKING, TypeVar
 
 import streamlit as st
+
+if TYPE_CHECKING:
+    from shared.plan.models import PlanProfile
 
 T = TypeVar("T")
 
@@ -220,3 +224,8 @@ def info_cards(cards: list[dict]) -> None:
     """一組自動換列的資訊卡；每張卡為 info_card_html 的參數（title、text、value、tone、ref）。"""
     body = "".join(info_card_html(**c) for c in cards)
     st.markdown(f'{CARD_CSS}<div class="fl-cards">{body}</div>', unsafe_allow_html=True)
+
+
+def ai_name(profile: "PlanProfile") -> str:
+    """AI 在畫面上的稱呼：替客戶規劃（profile.is_client）時是「督導」，self 模式是「教練」。"""
+    return "督導" if profile.is_client else "教練"
