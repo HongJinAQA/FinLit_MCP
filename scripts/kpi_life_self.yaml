@@ -1,0 +1,12 @@
+age: 24
+incomes: [{name: 薪資, monthly: 36000}]
+expenses: [{name: 生活支出, monthly: 28000}]
+assets: [{name: 活存, value: 30000, liquid: true}]
+debts:
+  - {name: 信用卡分期, balance: 6000, annual_rate: 0, min_payment: 500, kind: other}
+  - {name: 卡循環, balance: 8000, annual_rate: 0.15, min_payment: 1000, kind: credit_card}
+goals: [{name: 機車換新, amount: 36000, months: 12}]
+values: [health, stability]
+worries: 希望控制卡債又能保留緊急支出空間
+goal_invest_monthly: 1500
+insurance: {medical: false, accident: false, life: false}
