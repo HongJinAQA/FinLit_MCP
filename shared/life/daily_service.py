@@ -422,6 +422,21 @@ def quarter_view(profile_id: str, quarter: int | None = None, raw: bool = False)
     return view
 
 
+def quarter_brief(profile_id: str, view: dict) -> dict:
+    """會議摘要員的 brief view（architecture_client.md 第 13.1 節）：在 quarter_view 的結果上加客戶名稱（self 沒有），
+    previous 每項改為 {quarter, decision, flags: [落差文字], prepaid}。不含玩家寫的理由；不會加入金額。"""
+    state, _, _ = _latest(profile_id)
+    ctx = context(profile_id)
+    data = dict(view)
+    if ctx.client is not None and ctx.profile is not None:
+        data["client"] = ctx.profile.display_name          # 程式資料，不是玩家輸入
+    data["previous"] = [{"quarter": m.quarter, "decision": m.decision,
+                         "flags": [meetings.FLAG_LABELS[f] for f in m.flags],
+                         "prepaid": int(getattr(m, "prepaid", 0) or 0) > 0}        # K10 的提前還款；沒有欄位時為 False
+                        for m in state.meetings if m.quarter < view["quarter"]]
+    return data
+
+
 def current_dca(profile_id: str) -> str | None:
     """目前的定期定額標的（真實代號；畫面顯示時要換成代稱）；沒有設定時為 None。"""
     state, _, _ = _latest(profile_id)

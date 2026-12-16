@@ -17,6 +17,7 @@ HELPER_PURPOSES: dict[str, str] = {
     "tradeoff_writer": "取捨草擬員：比較兩個方案",
     "plan_grader": "評分員：對照選定的方案",
     "life_reviewer": "年終評等：讀取年終盤點",
+    "meeting_brief": "會議摘要員：讀取本季摘要",
 }
 HIDDEN_AMOUNT = "（金額見畫面）"
 # 知識問答與投資練習只連接「用自己的數字」的檔案（docs/design/role_separation_plan.md 第 3.8 節）：
