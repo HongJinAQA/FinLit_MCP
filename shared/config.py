@@ -201,12 +201,12 @@ class LearnerSettings(BaseModel):
 
 
 class ClientPrompts(BaseModel):
-    """替客戶規劃時第 1–5 步的提示詞檔與版本（docs/spec/architecture_client.md 第 6 節）；預設值等於 config.yaml。"""
+    """替客戶規劃時第 1–5 步的提示詞檔與版本（docs/spec/architecture_client.md 第 6、11.2 節）；預設值等於 config.yaml。"""
 
-    version: str = "plan-v3"
+    version: str = "plan-v4"
     coach: str = "system2/prompts/plan_coach_v3.md"
     report: str = "system2/prompts/plan_report_v2.md"
-    alt: str = "system2/prompts/plan_alt_v3.md"
+    alt: str = "system2/prompts/plan_alt_v4.md"
     tradeoff: str = "system2/prompts/plan_tradeoff_v2.md"
     grader: str = "system2/prompts/plan_grader_v4.md"
 
