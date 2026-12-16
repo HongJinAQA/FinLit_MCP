@@ -3,6 +3,8 @@
 數字全部來自 shared/life/daily_service.py 與 service.py；365 天只用代稱與「第 m 個月第 d 天」，真實標的與期間在年終才揭曉。
 每天自動前進（st.fragment 的 run_every）；有選擇事件或按「暫停並調整」時停止計時。
 第 18 節（Y6）：指標卡一定完整顯示數字、有選擇事件時也可以下單、隨時可以看總結、持股顯示目前報酬。
+客戶模式（docs/spec/architecture_client.md 第 12 節，TodayView.client）：客戶來問、規劃師選建議；沒有下單、
+暫停並調整、付款帳戶與定期定額的選擇；行情區只有持股表；季度會議可以建議提前還高利負債。self 模式照舊。
 """
 
 import time
@@ -162,15 +164,18 @@ def _setup(profile: PlanProfile, who: str) -> daily.DailySetup:
 def start_page(pid: str, profile: PlanProfile) -> None:
     """開始前（新的模擬一律是規則版本 2）：玩法說明、生活條件與預算拆分、計畫 v1、定期定額標的，按「開始模擬」。"""
     who = life.name_for(profile)
-    client = profile.mode == "persona"
-    st.markdown(f"接下來用 **365 天** 執行{'這份規劃，你替' + who + '做決定' if client else '你的規劃'}。日子會**自動前進**；"
-                "收支是虛擬的，行情是真實的歷史收盤，以盲測進行：標的只顯示代稱（例如「ETF A」），"
-                "日期只顯示「第 m 個月第 d 天」，年底才揭曉。")
-    st.markdown("- **15–20 題重要事件**：遇到時時間會停下來等你選，每一題都可以「自己寫」做法；"
-                "三餐、聚餐這類小事會自動處理，記在流水帳。\n"
-                "- **3 次季度會議**（第 3、6、9 個月底）：看這一季的數據，決定維持或調整計畫，並寫下一句理由。\n"
-                "- 需要時可以按「⏸ 暫停並調整」或「📈 下單買賣」：買賣 ETF、存錢、還款。"
-                "在季度會議之外改每月分配，算是離開計畫。")
+    client = profile.is_client
+    if client:
+        st.markdown(client_intro(who))
+    else:
+        st.markdown("接下來用 **365 天** 執行你的規劃。日子會**自動前進**；"
+                    "收支是虛擬的，行情是真實的歷史收盤，以盲測進行：標的只顯示代稱（例如「ETF A」），"
+                    "日期只顯示「第 m 個月第 d 天」，年底才揭曉。")
+        st.markdown("- **15–20 題重要事件**：遇到時時間會停下來等你選，每一題都可以「自己寫」做法；"
+                    "三餐、聚餐這類小事會自動處理，記在流水帳。\n"
+                    "- **3 次季度會議**（第 3、6、9 個月底）：看這一季的數據，決定維持或調整計畫，並寫下一句理由。\n"
+                    "- 需要時可以按「⏸ 暫停並調整」或「📈 下單買賣」：買賣 ETF、存錢、還款。"
+                    "在季度會議之外改每月分配，算是離開計畫。")
     allocation = flow.chosen_allocation(pid)
     if allocation is None:
         st.warning("請先在第 4 步選定一個方案。")
@@ -203,7 +208,9 @@ def start_page(pid: str, profile: PlanProfile) -> None:
     target = flow.target_months(flow.load_state(pid)[1])
     st.markdown(f"**預備金目標**：{target:g} 個月（第 4 步設定）。投資時預備金低於這個月數，或還有高利負債，會記在行為紀錄。")
     invests = allocation.invest > 0 or (withdrawal is not None and withdrawal.amount > 0 and withdrawal.use == "invest")
-    if invests:
+    if client:
+        st.markdown(client_dca_text(who, allocation.invest))
+    elif invests:
         st.caption("📈 定期定額要買哪一檔，開始模擬後在畫面上方選（看得到行情再決定）。")
     if st.button("開始模擬", key="life_start", type="primary"):
         try:
@@ -214,6 +221,24 @@ def start_page(pid: str, profile: PlanProfile) -> None:
             request_scroll()
             st.session_state["life_running"] = True     # 定期定額的選擇框在每日頁頂端（決策 D-142）
             st.rerun()
+
+
+def client_intro(who: str) -> str:
+    """客戶模式開始頁的玩法說明（architecture_client.md 第 12.3 節）。"""
+    return (f"接下來用 **365 天** 追蹤這份規劃：{who}照計畫過日子，你在旁邊追蹤。日子會**自動前進**；"
+            "收支是虛擬的，行情是真實的歷史收盤，以盲測進行：標的只顯示代稱（例如「ETF A」），"
+            "日期只顯示「第 m 個月第 d 天」，年底才揭曉。\n"
+            f"- **15–20 題重要事件**：{who}遇到時會來問你的建議，你從選項中選一個，{who}會照做；"
+            f"三餐、聚餐這類小事{who}會照自己的習慣處理，記在流水帳。\n"
+            "- **3 次季度會議**（第 3、6、9 個月底）：督導先整理這一季的摘要，你和"
+            f"{who}決定維持或調整計畫，並寫下一句理由；有高利負債時，也可以建議{who}提前還一筆。\n"
+            f"- 計畫只在季度會議調整；{who}的帳戶由{who}自己操作，你不替{who}下單。")
+
+
+def client_dca_text(who: str, invest: int) -> str:
+    """客戶模式的定期定額說明：標的是客戶自己決定的 ETF A（第 12.2 節）。"""
+    return (f"{who}的定期定額：ETF A（市值型），每月 {invest:,} 元；"
+            f"標的是{who}自己決定的，你只規劃每月投入多少。")
 
 
 # ---------------------------------------------------------------- 每日
@@ -299,7 +324,7 @@ def _day_body(pid: str, profile: PlanProfile) -> None:
             _meeting(pid, view)
     with now:
         _today(view)
-    if not running and state.day > 0:
+    if not running and state.day > 0 and not view.client:    # 客戶模式沒有「暫停並調整」（第 12.3 節）
         with adjust, st.container(key=ADJUST_KEY):
             _adjust(pid, view)             # 有選擇事件時也可以調整與下單（D-113）
         run_scroll_to(ADJUST_KEY)
@@ -319,10 +344,12 @@ def _status(view: daily.TodayView, who: str) -> None:
     cost = sum(r.cost for r in held)
     profit = sum(r.profit for r in held)
     invest_sub = f"報酬 {profit_text(profit, profit / cost if cost else None)}" if held else "目前沒有持股"
+    if view.client:                        # 客戶模式不顯示損益、沒有修改付款帳戶的入口（D-197、D-202）
+        invest_sub = f"持有 {len(held)} 檔" if held else "目前沒有持股"
     stat_cards([
         ("現金", money(view.cash)),
         ("目標儲蓄", money(view.goal), f"付款帳戶：{PAY_FROM_LABELS[state.pay_from]}",
-         "在「暫停並調整」的「更多」修改"),
+         None if view.client else "在「暫停並調整」的「更多」修改"),
         ("投資市值", money(view.market_value), invest_sub),
         ("負債合計", money(view.debt_total)),
         ("預備金", months_text(view.emergency_months)),
@@ -397,7 +424,7 @@ def _controls(pid: str, view: daily.TodayView) -> None:
     # 橫向容器：寬度不夠時自動換行，手機上不會變成一長串按鈕
     with st.container(horizontal=True, key="life_controls"):
         if running:
-            if st.button("⏸ 暫停並調整", key="life_pause", on_click=_pause):
+            if st.button("⏸ 暫停" if view.client else "⏸ 暫停並調整", key="life_pause", on_click=_pause):
                 st.rerun()
         elif st.button("▶ 自動前進", key="life_play", type="primary"):
             st.session_state["life_running"] = True
@@ -415,22 +442,27 @@ def _controls(pid: str, view: daily.TodayView) -> None:
                 st.session_state["plan_flash"] = ("warning", str(exc))
             st.session_state["life_last_tick"] = time.time()
             st.rerun()
-        if st.button("📈 下單買賣", key="life_trade_open", disabled=view.state.day == 0 or view.state.day > view.days,
-                     help=f"暫停時間，打開買賣 {_instruments(view)}的畫面（休市日可以預約下一個交易日）；有選擇事件時也可以先下單",
-                     on_click=_open_trade):
+        if not view.client and st.button(     # 客戶模式沒有下單（第 12.2 節）
+                "📈 下單買賣", key="life_trade_open", disabled=view.state.day == 0 or view.state.day > view.days,
+                help=f"暫停時間，打開買賣 {_instruments(view)}的畫面（休市日可以預約下一個交易日）；有選擇事件時也可以先下單",
+                on_click=_open_trade):
             st.rerun()
         if st.button("📋 目前總結", key="life_summary_btn", disabled=view.state.day == 0,
                      help="暫停時間，看到今天為止的資產、收支、投資報酬與暫定燈號", on_click=_open_summary):
             st.rerun()
         with st.popover("⚙️ 速度", key="life_speed_box"):
             _speed_settings()
-    if view.state.pending is not None:
+    if view.state.pending is not None and view.client:
+        st.caption(f"⏸ {life.name_for(plan_service.require_profile(pid))}有事要問你，時間暫停中。")
+    elif view.state.pending is not None:
         st.caption("⏸ 有事件需要你做選擇，時間暫停中。選擇之前也可以按「📈 下單買賣」或「暫停並調整」。")
     elif view.state.meeting is not None:
         st.caption("⏸ 今天要開季度會議，時間暫停中。完成會議後才會繼續前進。")
     elif running:
         pace = "平淡的日子一次帶過、" if _skip_quiet() else ""
         st.caption(f"▶ 自動前進中（{pace}每 {_speed():g} 秒一步）。")
+    elif view.client:
+        st.caption("⏸ 已暫停。按「▶ 自動前進」或「下一天」繼續。")
     else:
         st.caption("⏸ 已暫停。調整完按「▶ 自動前進」或「下一天」繼續。")
 
@@ -449,7 +481,10 @@ def _summary(pid: str) -> None:
             ("預備金", months_text(s.emergency_months), f"目標 {s.emergency_target:g} 個月"),
             ("高利負債", "已還清" if s.high_interest_left == 0 else money(s.high_interest_left)),
         ])
-        if s.holdings:
+        if s.holdings and daily.today(pid).client:    # 客戶模式不顯示損益（D-202）
+            st.markdown(f"**投資**：市值 {money(s.market_value)}")
+            st.dataframe(pd.DataFrame([client_holding_row(r) for r in s.holdings]), hide_index=True, width="stretch")
+        elif s.holdings:
             st.markdown(f"**投資**：成本 {money(s.invest_cost)}、市值 {money(s.market_value)}，目前報酬 "
                         f"**{profit_text(s.invest_profit, s.invest_rate)}**；累積領到股利 {money(s.dividends)}")
             st.dataframe(pd.DataFrame([holding_row(r) for r in s.holdings]), hide_index=True, width="stretch")
@@ -489,6 +524,11 @@ def holding_row(r: daily.MarketRow) -> dict:
             "報酬率": rate_text(r.profit_rate)}
 
 
+def client_holding_row(r: daily.MarketRow) -> dict:
+    """客戶模式持股表的一列：代稱、股數、市值（不顯示成本與損益，D-202）。"""
+    return {"標的": r.alias, "持股（股）": f"{r.shares:,}", "市值": money(r.value)}
+
+
 def asks_payment(option: dict, free_kind: str) -> bool:
     """選了這個選項要不要問付款帳戶：要付錢才問；「其他（自己寫）」選支出才問。舊存檔沒有 cost 時一律問（原本的顯示）。
 
@@ -501,8 +541,52 @@ def asks_payment(option: dict, free_kind: str) -> bool:
     return option["cost"] > 0
 
 
+def _client_choice(pid: str, view: daily.TodayView) -> None:
+    """客戶模式的重要事件（architecture_client.md 第 12.1 節）：客戶來問，規劃師從事件的選項中選一個建議，客戶照做。
+
+    沒有「其他（自己寫）」（選項已由 daily.today 去掉）、不問付款帳戶、不另外寫理由。
+    """
+    pending = view.state.pending
+    assert pending is not None
+    day = view.state.day
+    name = life.name_for(plan_service.require_profile(pid))
+    with st.container(border=True):
+        tag = f"　`{pending.category}`" if pending.category else ""
+        st.markdown(f"#### 🃏 {name}問你：{pending.title}{tag}")
+        if view.state.meeting is not None:
+            st.caption(f"今天也是第 {view.state.meeting} 次季度會議的日子：先回答這個問題，接著開會。")
+        st.markdown(pending.text)
+        st.caption(f"{name}會照你的建議做。")
+        labels = [o["label"] for o in pending.options]
+        picked = st.radio(f"你建議{name}…", labels, index=None, key=f"life_choice_{day}")
+        choice = None if picked is None else ChoiceInput(option_id=pending.options[labels.index(picked)]["id"])
+        c1, c2 = st.columns(2)
+        if c1.button(f"給{name}這個建議", key=f"life_choose_{day}", type="primary", disabled=choice is None):
+            try:
+                daily.choose(pid, day, view.version, choice)
+            except (life.LifeError, VersionConflict) as exc:
+                st.error(str(exc))
+            else:
+                st.session_state["life_last_tick"] = time.time()
+                st.rerun()
+        if picked is not None and c2.button("請督導看看我的建議", key=f"life_ask_{day}"):
+            from ui.plan_page import ask_coach
+
+            ask_coach("step_feedback", client_advice_message(view.log.date_label if view.log else "", name,
+                                                             pending.title, picked))
+            st.rerun()
+
+
+def client_advice_message(date: str, name: str, title: str, option: str) -> str:
+    """「請督導看看我的建議」送給督導的訊息（第 12.1 節）。"""
+    return f"{date}{name}問我「{title}」，我打算建議：{option}"
+
+
 def _choice(pid: str, view: daily.TodayView) -> None:
-    """今天的選擇事件：選項＋「其他（自己寫）」；要付錢的選項才問從哪個帳戶付。"""
+    """今天的選擇事件：選項＋「其他（自己寫）」；要付錢的選項才問從哪個帳戶付。客戶模式改成客戶來問（_client_choice）。"""
+    if view.client:
+        _client_choice(pid, view)
+        return
     pending = view.state.pending
     assert pending is not None
     day = view.state.day
@@ -629,6 +713,7 @@ def _meeting(pid: str, view: daily.TodayView) -> None:
         allocation, valid = None, True
         if decision == "adjust":
             allocation, valid = _meeting_allocation(view, daily.meeting_limit(pid))
+        prepay_debt, prepay = _meeting_prepay(pid, view) if view.client else (None, 0)
         reason = st.text_area(f"用一句話寫下理由（{meetings.REASON_MIN}–{meetings.REASON_MAX} 個字）",
                               max_chars=meetings.REASON_MAX, height=80, key=f"life_meeting_reason_{n}",
                               placeholder="根據這一季的哪些數據或客戶的要求做這個決定？")
@@ -641,7 +726,8 @@ def _meeting(pid: str, view: daily.TodayView) -> None:
             else:
                 try:
                     daily.meet(pid, day, view.version,
-                               MeetingInput(decision=decision, allocation=allocation, reason=reason))
+                               MeetingInput(decision=decision, allocation=allocation, reason=reason,
+                                            prepay=prepay, prepay_debt=prepay_debt if prepay else None))
                 except (life.LifeError, VersionConflict) as exc:
                     st.error(str(exc))
                 else:
@@ -655,11 +741,33 @@ def _meeting(pid: str, view: daily.TodayView) -> None:
             st.rerun()
 
 
+def _meeting_prepay(pid: str, view: daily.TodayView) -> tuple[str | None, int]:
+    """客戶模式、還有高利負債時：建議客戶從現金提前還一筆（選填，第 12.5 節）；回傳（負債名稱, 金額）。
+
+    不阻擋客戶的 min_cash 要求（不符合只反映在評分）；金額的上限由 daily.meet 檢查。
+    """
+    if view.state.life.high_interest_left <= 0:
+        return None, 0
+    name = life.name_for(plan_service.require_profile(pid))
+    n = view.state.meeting
+    debts = [d.name for d in view.state.life.debts if d.high_interest and d.balance > 0]
+    st.markdown(f"**建議{name}從現金提前還一筆高利負債（選填）**")
+    c1, c2 = st.columns(2)
+    debt = c1.selectbox("哪一筆", debts, key=f"life_meeting_prepay_debt_{n}")
+    with c2:
+        amount = money_input("提前還款金額", 0, f"life_meeting_prepay_{n}", max_value=MAX_MONTHLY,
+                             help="填 0 代表不提前還款")
+    st.caption(f"目前現金 {money(view.cash)}；提前還款會讓現金變少，請對照{name}的要求。")
+    return debt, int(amount or 0)
+
+
 def meeting_lines(records: list[MeetingRecord]) -> list[str]:
     """已完成的季度會議，每次一行：決定、分配的變化、當時的落差與理由。"""
     lines = []
     for m in records:
         change = f"（{allocation_text(m.before)} → {allocation_text(m.after)}）" if m.decision == "adjust" else ""
+        if m.prepaid:
+            change += f"，提前還「{m.prepay_debt}」{m.prepaid:,} 元"
         flags = "、".join(meetings.FLAG_LABELS[f] for f in m.flags) or "沒有"
         lines.append(f"- 第 {m.quarter} 次（第 {m.data.month} 個月）：{MEETING_DECISIONS[m.decision]}{change}；"
                      f"當時的落差：{flags}；理由：{plain_text(m.reason)}")
@@ -733,7 +841,19 @@ def _price_chart(pid: str, code: str, height: int = 240) -> None:
 
 
 def _market(pid: str, view: daily.TodayView) -> None:
-    """行情與持股（收合）：選一檔看收盤走勢，下面是每檔的今日收盤、漲跌、近 30 個交易日與持股。"""
+    """行情與持股（收合）：選一檔看收盤走勢，下面是每檔的今日收盤、漲跌、近 30 個交易日與持股。
+
+    客戶模式只顯示持股表（代稱、股數、市值），沒有走勢圖與損益（D-202）。
+    """
+    if view.client:
+        with st.expander("📊 持股", key="life_market"):
+            held = [r for r in view.market if r.shares]
+            if held:
+                st.dataframe(pd.DataFrame([client_holding_row(r) for r in held]), hide_index=True, width="stretch")
+            else:
+                st.caption("目前沒有持股。")
+            st.caption("帳戶由客戶自己操作；定期定額在發薪日自動買進。")
+        return
     with st.expander("📊 行情與持股", key="life_market"):
         st.caption("真實的歷史收盤；休市日顯示最近一個交易日的收盤。")
         rows = {r.alias: r for r in view.market}
@@ -787,6 +907,8 @@ def _dca_picker(pid: str, view: daily.TodayView, key: str) -> None:
 def _dca_card(pid: str, view: daily.TodayView, who: str) -> None:
     """計畫裡有投資金額、還沒選定期定額的標的時，在頂端提示並讓使用者選（從開始頁移到模擬中，決策 D-142）。"""
     state = view.state
+    if view.client:          # 客戶的標的寫在客戶資料，規劃師不選（第 12.2 節）
+        return
     if state.allocation.invest + state.dca_extra <= 0 or daily.current_dca(pid) is not None or view.finished:
         return
     with st.container(border=True):
