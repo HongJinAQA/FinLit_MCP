@@ -83,6 +83,26 @@ def two_scenarios(pid: str) -> int:
     return first["id"]
 
 
+def legacy_choose(pid: str, scenario_id: int) -> None:
+    """模擬 K9 之前的進度：直接選定任一方案槽（包含現在不能選的對照方案槽 2），研究紀錄照當時的寫法。
+
+    K9 起 flow.choose_scenario 只接受方案槽 1（architecture_client.md 第 11.2 節）；舊進度仍要能讀取（D-207）。
+    """
+    from shared import db
+    from shared.plan import flow
+
+    version, state = flow.load_state(pid)
+    slot = next(s["label"] for s in db.list_plan_scenarios(pid) if s["id"] == scenario_id)
+    db.choose_plan_scenario(pid, scenario_id)
+    state.research = {**state.research, "scenarios": {**state.research.get("scenarios", {}), "chosen_slot": slot}}
+    if state.chosen_scenario_id != scenario_id:
+        state.completed = [s for s in state.completed if s != 5]
+        state.research.pop("reason", None)
+    state.chosen_scenario_id = scenario_id
+    flow._complete(state, 4)
+    flow._save(pid, version, state)
+
+
 REASON = {"goal": "出國旅遊，12 個月內存到 60,000 元",
           "scenario_why": "預備金只能撐 1.8 個月，所以先降低卡債的利息，同時慢慢補預備金",
           "tradeoff": "出國要延後，萬一有突發支出預備金還是不太夠"}

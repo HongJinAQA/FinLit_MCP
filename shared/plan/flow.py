@@ -30,7 +30,8 @@ from shared.plan.report import CASHFLOW_KEYWORDS, ITEM_KEYWORDS
 STEP_TITLES: dict[int, str] = {
     1: "界定範圍", 2: "蒐集資料", 3: "初步分析報告", 4: "方案試算與比較", 5: "我的規劃書", 6: "模擬財務人生",
 }
-CLIENT_STEP_TITLES: dict[int, str] = {2: "了解客戶"}      # 客戶模式的標題（內部編號不變）
+# 客戶模式的標題（內部編號不變）；第 5 步是交給客戶的「規劃建議書」（docs/spec/architecture_client.md 第 11 節）
+CLIENT_STEP_TITLES: dict[int, str] = {2: "了解客戶", 5: "規劃建議書"}
 LIFE_STEP = 6
 LAST_STEP = 6
 # 不在畫面上顯示的步驟：K4 起六個步驟都顯示（docs/spec/architecture_client.md 第 3 節第 3 點，取代決策 D-140）
@@ -40,7 +41,7 @@ DISPLAY_NO: dict[int, int] = {n: i for i, n in enumerate(VISIBLE_STEPS, 1)}
 
 
 def step_title(step: int, client: bool) -> str:
-    """步驟的標題；client 為 True（替客戶規劃）時第 2 步是「了解客戶」。"""
+    """步驟的標題；client 為 True（替客戶規劃）時第 2 步是「了解客戶」、第 5 步是「規劃建議書」。"""
     return CLIENT_STEP_TITLES.get(step, STEP_TITLES[step]) if client else STEP_TITLES[step]
 
 
@@ -66,7 +67,9 @@ TOPIC_LABEL = "現金流與負債管理（含緊急預備金）"
 SLOTS = ("1", "2", "3")
 NAME_MAX = 12
 USER_SLOT = "1"         # 使用者自己設計的方案（第 16.3 節）
-ALT_SLOT = "2"          # AI（或程式）提出的第二個方案
+ALT_SLOT = "2"          # 方案設計員（AI 或程式）的「對照方案」：只供比較，不能選定（architecture_client.md 第 11 節）
+CONTRAST_TEXT = "對照方案只供比較，不能選定；請提出你自己設計的方案"
+ScenarioRole = Literal["own", "contrast"]
 ALT_NOTE_MAX = 150
 TRADEOFF_MAX = 200
 # 結構化理由的三欄：(最少字數, 最多字數)；Y5 刪掉「引用的數字」（決策 D-87）
@@ -502,6 +505,7 @@ def scenarios(profile_id: str) -> list[dict]:
     """已存的方案（依方案槽排序），附上以目前檔案與目標月數重新計算的比較指標與中性提示。
 
     requirements 為客戶要求的檢查（不可行或 self 模式時為空清單）。不可行時 errors 有值、metrics 為 None；withdrawal 為 Withdrawal（舊資料沒有動用時 amount 為 0）。
+    role 為 "own"（方案槽 1，玩家自己設計的）或 "contrast"（方案槽 2 的對照方案；舊資料的方案槽 3 也算對照）。
     """
     profile = service.require_profile(profile_id)
     rules = service.rules()
@@ -525,8 +529,14 @@ def scenarios(profile_id: str) -> list[dict]:
                        "chosen": s["chosen"], "allocation": allocation, "withdrawal": withdrawal,
                        "metrics": metrics, "errors": errors, "hints": hints, "requirements": checks,
                        "source": (alt.get("by", "rule") if is_alt else "user"),
-                       "note": alt.get("note", "") if is_alt else ""})
+                       "note": alt.get("note", "") if is_alt else "",
+                       "role": scenario_role(s["label"])})
     return result
+
+
+def scenario_role(slot: str) -> ScenarioRole:
+    """方案槽的角色：方案槽 1 是玩家自己的方案（own），其他都是對照方案（contrast）。"""
+    return "own" if slot == USER_SLOT else "contrast"
 
 
 # ---------------------------------------------------------------- 步驟 4、5：教練提議調整你的方案（客戶模式，architecture_client.md 第 2.4 節）
@@ -789,8 +799,11 @@ def scenario_warnings(profile_id: str) -> list[str]:
 
 
 def choose_scenario(profile_id: str, scenario_id: int) -> StepState:
-    """步驟 4：選定一個方案並前進到第 5 步；已存方案至少 scenario_min 個、兩兩都有差異且都可行才可以選定。
+    """步驟 4：選定玩家自己的方案（方案槽 1）並前進到第 5 步；已存方案至少 scenario_min 個（即對照方案已產生）、
+    兩兩都有差異且都可行才可以選定。
 
+    對照方案（方案槽 2、舊資料的 3）只供比較，選它時丟出 StepError（architecture_client.md 第 11 節，D-207）；
+    所以 research 的 chosen_slot 一律為 "1"。已經選定方案槽 2 的舊進度不受影響，直到重新提出時才換成方案槽 1。
     換成另一個方案時，第 5 步改回未完成：理由是針對原本的方案寫的，要重新確認後再送出。
     """
     _require_unlocked(profile_id)
@@ -801,6 +814,8 @@ def choose_scenario(profile_id: str, scenario_id: int) -> StepState:
     target = next((s for s in items if s["id"] == scenario_id), None)
     if target is None:
         raise StepError("找不到這個方案，請重新儲存")
+    if target["slot"] != USER_SLOT:
+        raise StepError(CONTRAST_TEXT)
     if len(items) < rules.scenario_min:
         raise StepError(f"至少要存 {rules.scenario_min} 個方案，比較之後再選定")
     bad = [s["name"] for s in items if s["errors"]]
@@ -824,6 +839,17 @@ def choose_scenario(profile_id: str, scenario_id: int) -> StepState:
     state.chosen_scenario_id = scenario_id
     _complete(state, 4)
     return _save(profile_id, version, state)
+
+
+def propose_own(profile_id: str) -> StepState:
+    """步驟 4 的決定：客戶模式「向客戶提出這個方案」、self「決定採用這個方案」，一律是方案槽 1（畫面只呼叫這個函式）。
+
+    沒有方案槽 1 時丟出 StepError；其他檢查同 choose_scenario。
+    """
+    own = next((s for s in db.list_plan_scenarios(profile_id) if s["label"] == USER_SLOT), None)
+    if own is None:
+        raise StepError("請先存好你自己的方案")
+    return choose_scenario(profile_id, own["id"])
 
 
 def chosen_scenario(profile_id: str) -> dict | None:

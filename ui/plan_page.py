@@ -33,7 +33,7 @@ from shared.plan.models import (
 )
 from shared.plan.personas import Persona, list_personas
 from shared.schemas import Turn
-from ui.widgets import info_cards, money_input, plain_text, request_scroll, run_scroll_top, run_with_progress
+from ui.widgets import ai_name, info_cards, money_input, plain_text, request_scroll, run_scroll_top, run_with_progress
 
 DISCLOSURE = ("理財規劃練習室是教育用的練習工具，不是投資顧問服務，也不推薦任何金融商品、保險商品或個股。"
               "畫面上的數字由系統的計算服務產生；AI {coach}負責解釋與追問，回答中的數字都經過查核。")
@@ -285,7 +285,7 @@ STEP_HINTS: dict[int, str] = {
     1: "讀完這次的服務範圍，勾選「我已閱讀並了解以上說明」，再按「確認範圍，下一步」。",
     2: "核對收入、支出、資產、負債與目標，補齊後按「確認寫入」；完整度到 100% 就可以進入下一步。",
     3: "看每張卡片的燈號與說明，弄清楚目前的財務狀況，再按「下一步：方案試算與比較」。",
-    4: "把每月結餘分配到三個用途並存好，和 AI 的方案比較後選定一個。",
+    4: "把每月結餘分配到三個用途並存好，和教練的對照方案比較取捨，再決定採用你的方案。",
     5: "寫下目標、選這個方案的原因與接受的取捨，按「送出理由」看回饋，再開始模擬。",
     6: "確認生活條件與計畫內容，再按「開始模擬」。",
 }
@@ -293,8 +293,8 @@ STEP_HINTS: dict[int, str] = {
 CLIENT_STEP_HINTS: dict[int, str] = {
     2: "看懂{name}的資料，在「你的判斷」選出最大的風險與處理順序，再按「完成判斷，下一步」。",
     3: "對照你的判斷與系統指標，弄清楚{name}目前的財務狀況，再按「下一步：方案試算與比較」。",
-    4: "把{name}可分配的每月結餘分到三個用途並存好，看看符不符合要求，和 AI 的方案比較後選定一個。",
-    5: "寫下{name}的目標、選這個方案的原因與接受的取捨，按「送出理由」看回饋，再開始模擬。",
+    4: "把{name}可分配的每月結餘分到三個用途並存好，看看符不符合要求，和督導的對照方案比較取捨，再向{name}提出你的方案。",
+    5: "寫下{name}的目標、提出這個方案的原因與接受的取捨，按「送出理由」看回饋，再開始模擬。",
 }
 # 模擬財務人生開始後、年終的說明
 LIFE_HINTS: dict[str, str] = {
@@ -1001,7 +1001,7 @@ ALT_SOURCE = {"llm": "AI 依{whose}資產與負債提出", "rule": "AI 暫時無
 
 
 def _user_editor(pid: str, profile: PlanProfile, state: flow.StepState, summary: dict, locked: bool) -> float:
-    """「你的方案」（方案槽 1）：預備金目標與三個用途的金額放在一起（決策 D-139、D-141），存檔後自動請 AI 提出第二個方案。
+    """「你的方案」（方案槽 1）：預備金目標與三個用途的金額放在一起（決策 D-139、D-141），存檔後自動請 AI 提出對照方案。
 
     回傳預備金目標月數。
     """
@@ -1011,7 +1011,7 @@ def _user_editor(pid: str, profile: PlanProfile, state: flow.StepState, summary:
     st.subheader("你的方案")
     if existing is None:
         st.caption("起始金額依你的排序試算（沒有排序時平均分配），不是推薦，你可以自由調整。"
-                   f"存好之後，AI 會依{_whose(profile)}資產與負債提出第二個方案給你比較。")
+                   f"存好之後，{ai_name(profile)}會依{_whose(profile)}資產與負債提出一個對照方案給你比較取捨。")
     rules = service.rules()
     name = st.text_input("方案名稱", value=existing["name"] if existing else USER_NAME, max_chars=flow.NAME_MAX,
                          key="plan_s4_name_1")
@@ -1059,8 +1059,40 @@ def _user_editor(pid: str, profile: PlanProfile, state: flow.StepState, summary:
     return target
 
 
+def contrast_note(profile: PlanProfile) -> str:
+    """對照方案的說明：只供比較取捨，不是推薦，也不是候選方案（architecture_client.md 第 11.2 節）。"""
+    if profile.is_client:
+        return f"對照方案只供比較取捨，不是推薦，也不是候選方案；{profile.owner}會採用你提出的方案。"
+    return "對照方案只供比較取捨，不是推薦；最後由你決定採用自己的方案。"
+
+
+def propose_label(profile: PlanProfile) -> str:
+    """第 4 步的決定按鈕：客戶模式「向{客戶}提出這個方案」，self「決定採用這個方案」。"""
+    return f"向{profile.owner}提出這個方案" if profile.is_client else "決定採用這個方案"
+
+
+def adopted_text(profile: PlanProfile) -> str:
+    """按下決定按鈕後的提示：客戶一律採用（不符合要求也採用，只反映在評分）。"""
+    return f"{profile.owner}採用了你的方案。" if profile.is_client else "你決定採用這個方案。"
+
+
+def propose_disabled(items: list[dict], locked: bool) -> bool:
+    """決定按鈕是否停用：已鎖定、還沒有對照方案，或你的方案已經採用且沒有再改過。"""
+    own = next((s for s in items if s["role"] == "own"), None)
+    has_contrast = any(s["role"] == "contrast" for s in items)
+    return locked or own is None or not has_contrast or bool(own["chosen"])
+
+
+def compare_label(scenario: dict) -> str:
+    """比較表的欄名：「你的方案：…」或「對照方案：…」。"""
+    return f"{'你的方案' if scenario['role'] == 'own' else '對照方案'}：{scenario['name']}"
+
+
 def _alt_section(pid: str, profile: PlanProfile, locked: bool) -> None:
-    """「AI 的方案」（方案槽 2）：你的方案存好或改過後自動產生；可以請 AI 重新提出。"""
+    """督導／教練的「對照方案」（方案槽 2）：你的方案存好或改過後自動產生；可以請 AI 重新提出。
+
+    對照方案只供比較取捨，不是推薦、也不是候選方案，畫面上沒有選它的按鈕（architecture_client.md 第 11.2 節）。
+    """
     from shared import entry
 
     if flow.user_scenario(pid) is None:
@@ -1068,21 +1100,22 @@ def _alt_section(pid: str, profile: PlanProfile, locked: bool) -> None:
     if flow.alt_needed(pid):
         result = run_with_progress(lambda: entry.plan_alt_scenario(pid), ALT_STAGES, expected=8)
         if result is None or result.get("error"):
-            st.warning((result or {}).get("error") or "暫時無法產生第二個方案，請重新整理後再試。")
+            st.warning((result or {}).get("error") or "暫時無法產生對照方案，請重新整理後再試。")
             return
         st.rerun()
     alt = flow.load_state(pid)[1].alt_scenario or {}
     scenario = next((s for s in flow.scenarios(pid) if s["slot"] == flow.ALT_SLOT), None)
     if scenario is None:
         return
-    st.subheader(f"AI 的方案：{scenario['name']}")
-    st.caption(ALT_SOURCE.get(alt.get("by", "rule"), ALT_SOURCE["rule"]).format(whose=_whose(profile)) + "；只是另一種分法，不是推薦。")
+    st.subheader(f"{ai_name(profile)}的對照方案：{scenario['name']}")
+    st.markdown(contrast_note(profile))
+    st.caption(ALT_SOURCE.get(alt.get("by", "rule"), ALT_SOURCE["rule"]).format(whose=_whose(profile)) + "。")
     st.markdown("、".join(f"{ALLOCATION_LABELS[k]} {v:,} 元" for k, v in scenario["allocation"].model_dump().items()
                          if v))
     if alt.get("note"):
         st.info(group_digits(alt["note"]))
     left = flow.alt_reruns_left(pid)
-    if st.button(f"請 AI 重新提出（還可以 {left} 次）", key="plan_s4_alt_rerun", disabled=locked or left <= 0):
+    if st.button(f"請 AI 重新提出對照方案（還可以 {left} 次）", key="plan_s4_alt_rerun", disabled=locked or left <= 0):
         result = run_with_progress(lambda: entry.plan_alt_scenario(pid), ALT_STAGES, expected=8)
         if result and result.get("error"):
             st.warning(result["error"])
@@ -1090,14 +1123,15 @@ def _alt_section(pid: str, profile: PlanProfile, locked: bool) -> None:
             st.rerun()
 
 
-ALT_STAGES = ["讀取指標、目標與你的方案…", "AI 正在設計第二個分配方案…", "程式檢查比例、可行性與說明…",
+ALT_STAGES = ["讀取指標、目標與你的方案…", "AI 正在設計對照方案…", "程式檢查比例、可行性與說明…",
               "計算兩個方案的比較指標…"]
 
 
 def step4(pid: str, profile: PlanProfile, state: flow.StepState) -> None:
-    """步驟 4：你設計一個方案、AI 提出第二個，用同一組指標比較，選定一個（第 16.3 節；不評好壞）。
+    """步驟 4：你設計一個方案、督導／教練提出對照方案，用同一組指標比較取捨，最後只決定你自己的方案（第 11 節；不評好壞）。
 
-    選定後前往第 5 步寫規劃書；取捨由規劃師自己先寫，這一頁不顯示 AI 整理的取捨。
+    客戶模式按「向{客戶}提出這個方案」、self 按「決定採用這個方案」（flow.propose_own），之後前往第 5 步寫規劃書；
+    取捨由規劃師自己先寫，這一頁不顯示 AI 整理的取捨。
     """
     back_button(pid, 4)
     st.header("④ 方案試算與比較")
@@ -1110,7 +1144,8 @@ def step4(pid: str, profile: PlanProfile, state: flow.StepState) -> None:
         st.error(f"{profile.owner}的每月結餘是 {money(surplus)}，沒有可以分配的錢。" if profile.is_client
                  else f"每月結餘是 {money(surplus)}，要先回到第 2 步調整收支。")
         return
-    st.markdown(f"{surplus_line(profile)}AI 會依{_whose(profile)}資產與負債提出第二個方案，兩個比較後選一個。")
+    st.markdown(f"{surplus_line(profile)}{ai_name(profile)}會依{_whose(profile)}資產與負債提出一個對照方案，讓你看出取捨；"
+                f"最後{'提出' if profile.is_client else '採用'}的是你自己的方案。")
     if profile.priority_ranking:
         st.caption("你的排序：" + " → ".join(PRIORITY_LABELS[k] for k in profile.priority_ranking))
     slot_cards(profile)
@@ -1122,10 +1157,11 @@ def step4(pid: str, profile: PlanProfile, state: flow.StepState) -> None:
         return
     rules = service.rules()
     st.subheader("方案比較")
-    st.caption("同一組指標，全部由系統計算；不排名、不標好壞，選哪一個由你決定。")
-    st.dataframe(_compare_table(items, shown_slots(profile, items), _whose(profile)), use_container_width=True,
+    st.caption("同一組指標，全部由系統計算；不排名、不標好壞。對照方案只用來看出取捨。")
+    labeled = [{**s, "name": compare_label(s)} for s in items]
+    st.dataframe(_compare_table(labeled, shown_slots(profile, items), _whose(profile)), use_container_width=True,
                  height="content")        # 全部展開，不用在表格裡捲動
-    requirements = requirement_table(items)
+    requirements = requirement_table(labeled)
     if requirements:
         st.markdown(requirements)
     for s in items:
@@ -1134,23 +1170,24 @@ def step4(pid: str, profile: PlanProfile, state: flow.StepState) -> None:
     for w in flow.scenario_warnings(pid):
         st.warning(w)
     if len(items) < rules.scenario_min:
-        st.info("等 AI 提出第二個方案後，就可以比較並選定。")
+        st.info("等對照方案產生後，就可以比較取捨，再" + (f"向{profile.owner}提出你的方案。" if profile.is_client
+                                                        else "決定採用你的方案。"))
         return
-    cols = st.columns(len(items))
-    for col, s in zip(cols, items):
-        with col:
-            st.markdown(f"**{s['name']}**" + ("（已選定）" if s["chosen"] else ""))
-            if st.button(f"選定{s['name']}", key=f"plan_s4_choose_{s['slot']}", disabled=locked or s["chosen"]):
-                try:
-                    flow.choose_scenario(pid, s["id"])
-                except flow.StepError as exc:
-                    st.error(str(exc))
-                else:
-                    _reset_nav()               # 前往第 5 步；不自動請教練說話，讓玩家先寫自己的理由
-                    st.rerun()
+    own = next((s for s in items if s["role"] == "own"), None)
+    if own is not None and own["chosen"]:
+        st.success(adopted_text(profile))
+    if st.button(propose_label(profile), key="plan_s4_propose", type="primary", disabled=propose_disabled(items, locked)):
+        try:
+            flow.propose_own(pid)
+        except flow.StepError as exc:
+            st.error(str(exc))
+        else:
+            _flash("success", adopted_text(profile))
+            _reset_nav()               # 前往第 5 步；不自動請教練說話，讓玩家先寫自己的理由
+            st.rerun()
     if 4 not in state.completed:
         return
-    if st.button(f"下一步：{flow.STEP_TITLES[5]}", key="plan_s4_next", type="primary"):
+    if st.button(f"下一步：{flow.step_title(5, profile.is_client)}", key="plan_s4_next", type="primary"):
         _go_next(pid, 5)
 
 
@@ -1251,15 +1288,18 @@ def reason_result(pid: str, state: flow.StepState) -> None:
 
 
 def step5(pid: str, profile: PlanProfile, state: flow.StepState) -> None:
-    """步驟 5：我的規劃書。先寫三欄理由並送出，之後才顯示評分與 AI 的對照（docs/spec/architecture_client.md 第 3 節第 4 點）。"""
+    """步驟 5：客戶模式「規劃建議書」、self「我的規劃書」（flow.step_title）。
+
+    先寫三欄理由並送出，之後才顯示評分與 AI 的對照（docs/spec/architecture_client.md 第 3 節第 4 點、第 11.2 節）。
+    """
     back_button(pid, 5)
-    st.header("⑤ 我的規劃書")
+    st.header(f"⑤ {flow.step_title(5, profile.is_client)}")
     locked = flow.life_locked(pid)
     if locked:
         st.info(f"模擬財務人生已經開始，計畫已鎖定；要修改請先在第 {flow.display_no(flow.LIFE_STEP)} 步重新開始模擬。")
     chosen = flow.chosen_scenario(pid)
     if chosen is None:
-        st.warning("請先在第 4 步選定一個方案。")
+        st.warning(f"請先在第 4 步{'向' + profile.owner + '提出' if profile.is_client else '決定採用'}你的方案。")
         return
     plan_summary_cards(profile, chosen)
     text = flow.plan_markdown(flow.plan_document(pid), state.reason_struct)
@@ -1464,7 +1504,7 @@ def _allocation_card(pid: str) -> None:
                 for key in [k for k in st.session_state if str(k).startswith("plan_s4_1_")]:
                     del st.session_state[key]              # 第 4 步的輸入框改成新的金額
                 if flow.load_state(pid)[1].chosen_scenario_id is None:
-                    _flash("success", "已更新你的方案。請在第 4 步重新比較，再選定一個方案。")
+                    _flash("success", "已更新你的方案。請在第 4 步重新比較取捨，再提出你的方案。")
                 _reset_nav()
                 st.rerun()
         if c2.button("不要", key="plan_alloc_no"):

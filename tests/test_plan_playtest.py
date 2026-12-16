@@ -108,7 +108,7 @@ def test_choosing_a_scenario_only_completes_step_four(own: bool) -> None:
     assert "reason" not in state.research and not flow.reason_submitted(state)
     with pytest.raises(life.LifeError):
         daily.start_daily(pid)
-    with pytest.raises(flow.StepError, match="第 5 步「我的規劃書」"):
+    with pytest.raises(flow.StepError, match="第 5 步「我的規劃書」" if own else "第 5 步「規劃建議書」"):
         flow.go_to(pid, flow.LIFE_STEP)
     state = flow.submit_reason(pid, REASON)
     assert flow.reason_submitted(state) and state.step == flow.LIFE_STEP
@@ -117,18 +117,19 @@ def test_choosing_a_scenario_only_completes_step_four(own: bool) -> None:
 
 
 def test_changing_the_plan_reopens_the_plan_document() -> None:
-    """換成另一個方案：第 5 步改回未完成、寫過的理由保留；選定的方案內容改了：第 4 步也要重新選定。"""
-    from tests.plan_helpers import REASON, two_scenarios
+    """舊進度選了方案槽 2、寫過理由：重新提出自己的方案時第 5 步改回未完成、理由保留；選定的方案內容改了：第 4 步也要重新提出。"""
+    from tests.plan_helpers import REASON, legacy_choose, two_scenarios
 
     pid = xiaochen_at(4)
     first = two_scenarios(pid)
-    flow.choose_scenario(pid, first)
+    legacy_choose(pid, flow.scenarios(pid)[1]["id"])
     flow.submit_reason(pid, REASON)
-    assert 5 in flow.choose_scenario(pid, first).completed                # 選同一個不影響
-    state = flow.choose_scenario(pid, flow.scenarios(pid)[1]["id"])
+    state = flow.propose_own(pid)
     assert state.completed == [1, 2, 3, 4] and state.reason_struct["tradeoff"] == REASON["tradeoff"]
+    assert state.chosen_scenario_id == first and state.research["scenarios"]["chosen_slot"] == "1"
     flow.submit_reason(pid, REASON)
-    flow.save_scenario(pid, 2, calc.Allocation(emergency=7000, invest=1000))
+    assert 5 in flow.propose_own(pid).completed                           # 再提出同一個不影響
+    flow.save_scenario(pid, 1, calc.Allocation(emergency=7000, invest=1000))
     state = flow.load_state(pid)[1]
     assert state.completed == [1, 2, 3] and state.step == 4 and state.chosen_scenario_id is None
 
