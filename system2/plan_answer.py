@@ -572,6 +572,8 @@ def plan_report(profile_id: str, rerun: bool = False, llm: LLMFn | None = None,
                 caller: ToolCaller | None = None) -> dict | None:
     """第 3 步的初步分析報告：已有未過期的報告且不是重跑時直接回傳；重跑每個檔案版本最多 report_max_reruns 次。
 
+    客戶模式不呼叫 LLM：用 exercises/plan/reports/ 的固定報告，沒有時用範本報告（決策 D-169）。
+
     AI 只寫白話說明，數字由程式算；不通過檢查、讀不到資料、斷路器打開或 LLM 出錯時用範本報告（source 為 template）。
     輸入經 MCP 讀取，依 raw_amounts 同意項目分層（決策 D-46）。永遠不丟例外；連範本都無法產生時回傳 None。
     """
@@ -584,6 +586,9 @@ def plan_report(profile_id: str, rerun: bool = False, llm: LLMFn | None = None,
         if existing and (not rerun or int(existing.get("runs", 1)) > _report_max_reruns()):
             return existing
         profile = service.require_profile(profile_id)
+        if profile.is_client:
+            # 客戶模式不即時產生（決策 D-169）：用固定報告，沒有或不符合目前的指標時用範本
+            return existing or flow.ensure_report(profile_id)
         rules = service.rules()
         data, failed = _guarded(caller, "report_writer", profile_id, 3, lambda fetched: report_writer.write(
             fetched.of("get_plan_summary"), llm or chat_with_tools, _prompt_text("report", profile_id)))

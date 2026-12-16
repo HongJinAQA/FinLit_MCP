@@ -115,24 +115,40 @@ def test_client_pages_never_call_client_data_yours() -> None:
 
 
 def test_step_three_shows_judgment_beside_system_lights() -> None:
-    """第 3 步：你的判斷（最大風險與順序）和系統的紅、黃燈指標並列，不寫對錯；自己的數字沒有這一塊。"""
+    """第 3 步：你的判斷（複選的項目與順序）和系統的紅、黃燈指標並列，分成三組，不寫對錯；自己的數字沒有這一塊。
+
+    客戶的報告是固定的一份（決策 D-169），沒有「重新產生報告」；燈號用 Material Symbols 的徽章（決策 D-170）。
+    """
     pid = xiaochen_at(2)
-    flow.save_judgment(pid, ["investing", "goal_saving"], "goals")
+    flow.save_judgment(pid, ["investing", "goal_saving"], ["emergency_months", "goals"])
     flow.complete_data(pid)
-    text = "\n".join(m.value for m in _plan_app(pid).markdown)
-    assert "✏️ 你的判斷" in text and "**最大的風險**：目標所需（系統指標：沒有燈號）" in text
+    app = _plan_app(pid)
+    assert not app.exception
+    text = "\n".join(m.value for m in app.markdown)
+    assert ":material/edit_note: 你的判斷" in text
+    assert "- 預備金可撐月數　:red-badge[:material/error: 紅燈]" in text
+    assert "- 目標所需　:gray-badge[:material/info: 沒有燈號]" in text
     assert "開始投資 → 為目標儲蓄" in text
-    red = next(line for line in text.splitlines() if line.startswith("**🔴 紅燈**"))
-    assert "預備金可撐月數" in red and "高利負債" in red
+    lines = text.splitlines()
+    both = next(line for line in lines if "**兩邊都有**" in line)
+    only_system = next(line for line in lines if "**只有系統列為紅黃燈**" in line)
+    only_mine = next(line for line in lines if "**只有你選**" in line)
+    assert both.endswith("預備金可撐月數") and "負債比" in only_system and "高利負債" in only_system
+    assert only_mine.endswith("目標所需")
     assert not any(word in text for word in ("答對", "答錯", "正確答案", "判斷正確"))
-    assert "📊 系統指標" not in "\n".join(m.value for m in _plan_app(xiaochen_at(3, own=True)).markdown)
+    assert not any(e in text for e in ("🔴", "🟡", "🟢", "📋", "✏️"))
+    assert "負債是資產的好幾倍" in text                                        # 固定報告的文字（範本沒有這句）
+    assert not [b for b in app.button if b.key == "plan_s3_rerun"]
+    own = _plan_app(xiaochen_at(3, own=True))
+    assert "系統指標" not in "\n".join(m.value for m in own.markdown)
+    assert [b for b in own.button if b.key == "plan_s3_rerun"]
 
 
 def test_step_buttons_advance_and_set_nav(monkeypatch: pytest.MonkeyPatch) -> None:
     """照按鈕從第 1 步走到第 4 步；每完成一步，側欄選單的值由程式明確設定為新步驟，並捲回頂端。
 
     瀏覽器會記住選單的舊選項；只刪掉 session_state 的值時，下一次互動會被送回舊步驟（第 2 步按完跳回第 1 步）。
-    第 2 步（客戶）要選出最大的風險才能完成；五件事的排序可以只排一部分，選過的項目不會出現在其他選單（決策 D-137）。
+    第 2 步（客戶）要選出至少一個有問題的項目才能完成（複選，決策 D-168）；五件事的排序可以只排一部分，選過的項目不會出現在其他選單（決策 D-137）。
     第 3 步沒有確認勾選框，按「下一步」就完成（決策 D-138）；每頁上方有返回按鈕（決策 D-145）。
     """
     import shared.entry as entry
@@ -158,13 +174,14 @@ def test_step_buttons_advance_and_set_nav(monkeypatch: pytest.MonkeyPatch) -> No
     assert service.require_profile(pid).priority_ranking == ["high_interest_debt"]   # 選了就存
     assert len(app.selectbox(key="plan_rank_1").options) == 5                          # 空白＋其餘四項
     assert not any("還清高利負債" in o for o in app.selectbox(key="plan_rank_1").options)
-    app.radio(key="plan_s2_risk").set_value("emergency_months").run()
-    assert not app.exception and flow.load_state(pid)[1].risk_pick == "emergency_months"
+    app.pills(key="plan_s2_risk").set_value(["savings_rate", "emergency_months"]).run()
+    assert not app.exception and flow.load_state(pid)[1].risk_picks == ["savings_rate", "emergency_months"]
     _button(app, "完成判斷，下一步").click().run()
     assert not app.exception
     assert app.sidebar.radio(key=plan_page.NAV_KEY).value == "3. 初步分析報告"
     assert any("初步分析報告" in h.value for h in app.header)
-    assert any("預備金可撐 0.5 個月" in m.value and "fl-card" in m.value for m in app.markdown)   # 第一個角色是阿美
+    assert any("預備金可撐 0.5 個月" in m.value for m in app.markdown)   # 第一個角色是阿美（固定報告）
+    assert "0.5 個月" in [m.value for m in app.metric]
     assert not [c for c in app.checkbox if c.key == "plan_s3_ok"]
     _button(app, "下一步：方案試算與比較").click().run()
     assert not app.exception
@@ -183,7 +200,7 @@ def test_client_step_two_is_read_only_with_judgment() -> None:
     assert not app.exception
     assert any("了解客戶" in h.value for h in app.header) and not any("蒐集" in h.value for h in app.header)
     subheads = [h.value for h in app.subheader]
-    assert "🔒 小陳的資料" in subheads and "✏️ 你的判斷" in subheads
+    assert ":material/lock: 小陳的資料" in subheads and ":material/edit_note: 你的判斷" in subheads
     text = "\n".join(m.value for m in app.markdown)
     assert "36,000 元" in text and "出國旅遊：12 個月內存到 60,000 元" in text and "每月至少投入 1,000 元" in text
     assert "8,000 元" in text                                   # 餐飲；不顯示結餘率、燈號等指標
@@ -191,13 +208,13 @@ def test_client_step_two_is_read_only_with_judgment() -> None:
     assert not app.text_area and not app.number_input and not app.chat_input and not app.dataframe
     assert not [b for b in app.button if b.label == "確認寫入"]
     assert [s.key for s in app.selectbox] == [f"plan_rank_{i}" for i in range(5)]
-    app.radio(key="plan_s2_risk").set_value("goals").run()
+    app.pills(key="plan_s2_risk").set_value(["goals", "debt_to_asset"]).run()
     app.selectbox(key="plan_rank_0").set_value("goal_saving").run()
     again = _plan_app(pid)
-    assert again.radio(key="plan_s2_risk").value == "goals"
+    assert again.pills(key="plan_s2_risk").value == ["debt_to_asset", "goals"]
     assert again.selectbox(key="plan_rank_0").value == "goal_saving"
     profile = service.require_profile(pid)
-    assert profile.worries == "目標所需" and profile.priority_ranking == ["goal_saving"]
+    assert profile.worries == "負債比、目標所需" and profile.priority_ranking == ["goal_saving"]
 
 
 def test_steps_render_for_persona_without_llm() -> None:

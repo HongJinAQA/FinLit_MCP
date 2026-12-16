@@ -107,8 +107,9 @@ def test_invented_numbers_and_missing_keys_are_blocked() -> None:
 
 
 def test_plan_report_saves_and_reuses_until_profile_changes() -> None:
-    """入口：產生一次後重新整理不重跑；檔案改變後過期重新產生；重跑有上限。"""
-    pid = xiaochen_at(3)
+    """入口（自己的數字；客戶用固定報告，見 tests/test_plan_fixed_report.py）：產生一次後重新整理不重跑；
+    檔案改變後過期重新產生；重跑有上限。"""
+    pid = xiaochen_at(3, own=True)
     llm = FakeLLM([_ai()] * 10)
     first = plan_answer.plan_report(pid, llm=llm)
     assert first["source"] == "llm" and first["runs"] == 1 and llm.count == 1
@@ -122,8 +123,8 @@ def test_plan_report_saves_and_reuses_until_profile_changes() -> None:
 
 
 def test_plan_report_uses_template_when_llm_fails() -> None:
-    """LLM 出錯或斷路器打開時用範本報告，不丟例外。"""
-    pid = xiaochen_at(3)
+    """LLM 出錯或斷路器打開時用範本報告，不丟例外（自己的數字）。"""
+    pid = xiaochen_at(3, own=True)
     data = plan_answer.plan_report(pid, llm=FakeLLM([LLMError("boom")]))
     assert data["source"] == "template" and data["failed_checks"] == ["LLMError"]
     plan_answer.guards().breaker.threshold = 1

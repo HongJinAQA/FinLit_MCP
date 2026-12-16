@@ -2,9 +2,14 @@
 
 - 數字全部由 shared/plan/calc 計算；這裡只組出給 AI 的輸入、程式填寫的範本報告，以及研究用的擔心對照。
 - 範本報告只描述現況，不給建議（R2）：不寫「應該」「建議」「優先處理」。
+- 客戶模式的固定報告（決策 D-169）：exercises/plan/reports/<persona_id>.json，附產生時的指標，和目前不同時不採用。
 - 不呼叫 LLM、不碰資料庫。
 """
 
+import json
+from pathlib import Path
+
+from shared.config import PROJECT_ROOT
 from shared.plan import calc
 from shared.plan.models import PRIORITY_LABELS, PlanProfile
 from shared.plan.rules import PlanRules
@@ -120,12 +125,12 @@ def ranking_note(profile: PlanProfile) -> str:
     """把使用者的擔心與排序並列描述（不判斷對錯）。"""
     parts = []
     if profile.worries.strip():
-        lead = f"你判斷{profile.owner}最大的風險是" if profile.is_client else "你最擔心的是"
+        lead = f"你判斷{profile.owner}有問題的項目是" if profile.is_client else "你最擔心的是"
         parts.append(f"{lead}「{profile.worries.strip()}」")
     if profile.priority_ranking:
         parts.append(f"你排的第一件事是「{PRIORITY_LABELS[profile.priority_ranking[0]]}」")
     if not parts:
-        return "你還沒有選出最大的風險與優先順序。" if profile.is_client else "你還沒有寫下擔心的事與優先順序。"
+        return "你還沒有選出有問題的項目與優先順序。" if profile.is_client else "你還沒有寫下擔心的事與優先順序。"
     return "；".join(parts) + "。上面的指標可以對照著看。"
 
 
@@ -140,16 +145,66 @@ def template_report(profile: PlanProfile, rules: PlanRules) -> dict:
             "closing": CLIENT_CLOSING.format(name=profile.owner) if profile.is_client else CLOSING, "failed_checks": []}
 
 
-def worry_match(profile: PlanProfile, rules: PlanRules, risk: str | None = None) -> dict:
+def worry_match(profile: PlanProfile, rules: PlanRules, risks: list[str] | None = None) -> dict:
     """研究紀錄「自覺問題 vs. 實際問題」（第 13 節）：擔心文字比對到的指標、紅黃燈指標與兩者的交集。
 
-    risk 有值（規劃師在第 2 步選的最大風險）時直接用它，不比對文字。
+    risks 有值（規劃師在第 2 步選的有問題的項目，決策 D-168）時直接用它，不比對文字。
     """
     text = profile.worries.strip()
     metrics = calc.report_metrics(profile, rules)
-    worry_items = [risk] if risk else [key for key, words in WORRY_KEYWORDS.items() if any(w in text for w in words)]
+    worry_items = list(risks) if risks else [key for key, words in WORRY_KEYWORDS.items() if any(w in text for w in words)]
     actual = [m["key"] for m in metrics if m["light"] in ("red", "yellow")]
     pri = calc.priority_check(profile, rules).data["items"]
     return {"text": text, "worry_items": worry_items, "actual_items": actual,
             "overlap": [k for k in worry_items if k in actual],
             "priority_order_items": [k for k in rules.priority_order if pri[k]["status"] == "urgent"]}
+
+
+# ---------------------------------------------------------------- 客戶模式的固定報告（決策 D-169）
+
+FIXED_DIR = "exercises/plan/reports"
+FIXED_FIELDS = ("key", "display", "light")      # 固定報告附上的指標欄位；讀取時逐項比對
+
+
+def fixed_report_path(persona_id: str) -> Path:
+    """一位客戶的固定報告檔路徑。"""
+    return PROJECT_ROOT / FIXED_DIR / f"{persona_id}.json"
+
+
+def metrics_snapshot(profile: PlanProfile, rules: PlanRules) -> list[dict]:
+    """固定報告要附上的指標（key、display、light）：用來確認報告和目前的數字一致。"""
+    return [{k: m[k] for k in FIXED_FIELDS} for m in calc.report_metrics(profile, rules)]
+
+
+def client_report_input(profile: PlanProfile, rules: PlanRules) -> dict:
+    """產生固定報告用的輸入：含金額（客戶是虛構的），排序與判斷給空值，報告才不會依賴玩家的選擇。"""
+    return {**report_input(profile, rules, raw=True), "ranking": [], "worries": ""}
+
+
+def build_fixed_report(profile: PlanProfile, rules: PlanRules, data: dict) -> dict:
+    """把 AI（或範本）的報告整理成固定報告檔的內容：附上客戶、規則版本與產生時的指標。"""
+    return {"persona_id": profile.persona_id, "rule_version": rules.version,
+            "generated_by": data.get("source", "template"), "overview": data["overview"], "items": data["items"],
+            "metrics": metrics_snapshot(profile, rules)}
+
+
+def fixed_report(profile: PlanProfile, rules: PlanRules) -> dict | None:
+    """客戶的固定報告；不是客戶、沒有檔案、讀不到或指標和目前不同時回傳 None。
+
+    回傳的格式和其他報告相同（source 為 fixed）；ranking_note 與 closing 由程式依目前的檔案填寫。
+    """
+    if not profile.is_client or not profile.persona_id:
+        return None
+    try:
+        saved = json.loads(fixed_report_path(profile.persona_id).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(saved, dict) or saved.get("metrics") != metrics_snapshot(profile, rules):
+        return None
+    texts = {i.get("key"): i.get("text") for i in saved.get("items", []) if isinstance(i, dict)}
+    if any(not texts.get(k) for k in calc.REPORT_KEYS) or not saved.get("overview"):
+        return None
+    return {"source": "fixed", "generated_by": saved.get("generated_by", ""), "overview": saved["overview"],
+            "items": [{"key": k, "text": texts[k]} for k in calc.REPORT_KEYS],
+            "ranking_note": ranking_note(profile), "closing": CLIENT_CLOSING.format(name=profile.owner),
+            "failed_checks": []}

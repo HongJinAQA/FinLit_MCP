@@ -550,33 +550,33 @@ def client_sheet(profile: PlanProfile) -> None:
 
 
 def _save_risk(pid: str) -> None:
-    """選了最大風險就存檔（排序一併存）。"""
+    """有問題的項目改了就存檔（排序一併存；複選，決策 D-168）。"""
     try:
-        flow.save_judgment(pid, ranking_from_values(_ranking_values()), st.session_state.get(RISK_KEY))
+        flow.save_judgment(pid, ranking_from_values(_ranking_values()), list(st.session_state.get(RISK_KEY) or []))
     except (flow.StepError, VersionConflict, ValueError) as exc:
         _flash("error", f"沒有存到：{exc}")
 
 
 def step2_client(pid: str, profile: PlanProfile, state: flow.StepState) -> None:
-    """步驟 2（客戶模式）：左邊是唯讀的客戶資料，右邊是規劃師的判斷（最大風險與排序），選了就存檔。"""
+    """步驟 2（客戶模式）：左邊是唯讀的客戶資料，右邊是規劃師的判斷（有問題的項目與排序），選了就存檔。"""
     back_button(pid, 2)
     st.header("② 了解客戶")
     data, judgment = st.columns([3, 2], gap="large")
     with data, st.container(border=True, key="plan_client_sheet"):
-        st.subheader(f"🔒 {profile.owner}的資料")
+        st.subheader(f":material/lock: {profile.owner}的資料")
         st.caption("客戶提供的內容，只能看、不能改。")
         client_sheet(profile)
     with judgment, st.container(border=True, key="plan_judgment"):
-        st.subheader("✏️ 你的判斷")
+        st.subheader(":material/edit_note: 你的判斷")
         st.caption("這一步只有這裡要填，選了就自動儲存；沒有標準答案。")
         if RISK_KEY not in st.session_state:
-            st.session_state[RISK_KEY] = state.risk_pick
-        st.radio(f"**1. 你認為{profile.owner}最大的風險是什麼？**", list(calc.REPORT_KEYS), key=RISK_KEY,
-                 format_func=risk_label, on_change=_save_risk, args=(pid,))
+            st.session_state[RISK_KEY] = list(state.risk_picks)
+        st.pills(f"**1. 你認為{profile.owner}有哪些地方有問題？（可以複選）**", list(calc.REPORT_KEYS),
+                 selection_mode="multi", key=RISK_KEY, format_func=risk_label, on_change=_save_risk, args=(pid,))
         ranking_section(pid, profile)
-        ready = state.risk_pick is not None
+        ready = bool(state.risk_picks)
         if st.button("完成判斷，下一步", key="plan_s2_go", type="primary", disabled=not ready,
-                     help=None if ready else "先選出最大的風險"):
+                     help=None if ready else "先選出至少一個有問題的項目"):
             _finish_step2(pid)
 
 
@@ -621,21 +621,57 @@ def step2(pid: str, profile: PlanProfile, state: flow.StepState) -> None:
         _finish_step2(pid)
 
 
-LIGHT_TEXT = {"green": "綠燈", "yellow": "黃燈", "red": "紅燈"}
+# 第 3 步的圖示（Streamlit 內建的 Material Symbols，決策 D-170）
+METRIC_ICONS: dict[str, str] = {
+    "savings_rate": ":material/savings:", "emergency_months": ":material/umbrella:",
+    "debt_service": ":material/payments:", "debt_to_asset": ":material/account_balance:",
+    "high_interest_debt": ":material/trending_up:", "protection_gap": ":material/health_and_safety:",
+    "goals": ":material/flag:",
+}
+# 燈號 → (徽章顏色, 圖示, 文字)；None 是沒有燈號的指標（目標所需）
+LIGHT_BADGES: dict[str | None, tuple[str, str, str]] = {
+    "red": ("red", ":material/error:", "紅燈"), "yellow": ("orange", ":material/warning:", "黃燈"),
+    "green": ("green", ":material/check_circle:", "綠燈"), None: ("gray", ":material/info:", "沒有燈號"),
+}
+REPORT_CSS = """<style>
+[class*="st-key-plan_metric_red_"] { border-left: 5px solid #e5484d !important; }
+[class*="st-key-plan_metric_yellow_"] { border-left: 5px solid #f5a524 !important; }
+[class*="st-key-plan_metric_green_"] { border-left: 5px solid #30a46c !important; }
+[class*="st-key-plan_metric_none_"], .st-key-plan_report_overview { border-left: 5px solid #3e8ed0 !important; }
+[class*="st-key-plan_metric_"] [data-testid="stMetricValue"] { font-size: 1.6rem; }
+</style>"""
 
 
-def report_cards(profile: PlanProfile, rep: dict) -> list[dict]:
-    """初步分析報告的卡片（試玩回饋，決策 D-138）：每項指標一張，燈號決定左邊的顏色，數值、AI 的說明與參考範圍放在一起。"""
+def light_badge(light: str | None, suffix: str = "") -> str:
+    """燈號的徽章（Markdown 語法）；suffix 接在燈號文字後面（例如「2 項」）。"""
+    color, icon, text = LIGHT_BADGES[light]
+    return f":{color}-badge[{icon} {text}{' ' + suffix if suffix else ''}]"
+
+
+def metric_card(m: dict, text: str) -> None:
+    """一項指標的卡片：圖示與名稱、燈號徽章、數值、AI（或程式）的說明與參考範圍；左邊框的顏色跟著燈號。"""
+    with st.container(border=True, height="stretch", key=f"plan_metric_{m['light'] or 'none'}_{m['key']}"):
+        st.markdown(f"{METRIC_ICONS[m['key']]} **{m['label']}**　{light_badge(m['light'])}")
+        st.metric(m["label"], group_digits(m["display"]), label_visibility="collapsed")
+        if text:
+            st.markdown(plain_text(group_digits(text)))
+        st.caption(plain_text(f"參考：{m['reference']}"))
+
+
+def report_view(profile: PlanProfile, rep: dict) -> None:
+    """初步分析報告（試玩回饋，決策 D-138、D-170）：總覽與燈號統計，再來每項指標一張卡片，兩張一列。"""
     metrics = calc.report_metrics(profile, service.rules())
     texts = {i["key"]: i["text"] for i in rep["items"]}
-    cards = []
-    for m in metrics:
-        light = m["light"]
-        title = f"{LIGHT_ICON[light]} {m['label']}" if light else m["label"]
-        ref = f"參考：{m['reference']}" + (f"（{LIGHT_TEXT[light]}）" if light else "")
-        cards.append({"title": title, "value": group_digits(m["display"]), "tone": light or "blue",
-                      "text": group_digits(texts.get(m["key"], "")), "ref": ref})
-    return cards
+    st.markdown(REPORT_CSS, unsafe_allow_html=True)
+    with st.container(border=True, key="plan_report_overview"):
+        st.markdown(":material/summarize: **總覽**")
+        st.markdown(plain_text(group_digits(rep["overview"])))
+        counts = [light_badge(light, f"{sum(m['light'] == light for m in metrics)} 項") for light in ("red", "yellow", "green")]
+        st.markdown("　".join(counts))
+    for i in range(0, len(metrics), 2):
+        for col, m in zip(st.columns(2), metrics[i:i + 2]):
+            with col:
+                metric_card(m, texts.get(m["key"], ""))
 
 
 def _dashboard(profile: PlanProfile) -> None:
@@ -645,57 +681,66 @@ def _dashboard(profile: PlanProfile) -> None:
     chart = pd.DataFrame({"金額": [s["income_total"], s["living_expenses"], s["min_payments"], max(s["surplus"], 0)]},
                          index=["收入", "生活支出", "最低還款", "結餘"])
     st.bar_chart(chart, horizontal=True, height=200)
-    with st.expander("ⓘ 全部的計算式"):
+    with st.expander("全部的計算式", icon=":material/calculate:"):
         for f in result.formulas:
             st.markdown(f"- **{f.name}** = {f.formula} = {f.substituted} = **{calc.formula_result(f)}**")
         st.caption(f"規則版本 {result.rule_version}")
 
 
 def load_report(pid: str, rerun: bool = False) -> dict:
-    """取得報告：已有未過期的報告直接用；否則交給 entry.plan_report（AI 產生、程式檢查），拿不到時用範本報告。"""
+    """取得報告：已有未過期的報告（客戶模式為固定報告）直接用；否則交給 entry.plan_report（AI 產生、程式檢查），
+    拿不到時用範本報告。客戶模式沒有固定報告時直接用範本，不呼叫 AI。
+    """
     from shared import entry
 
     existing = flow.current_report(pid)
     if existing is not None and not rerun:
         return existing
+    if service.require_profile(pid).is_client:
+        return flow.ensure_report(pid)          # 客戶模式不即時產生（決策 D-169）
     return run_with_progress(lambda: entry.plan_report(pid, rerun),
                              [f"整理{service.require_profile(pid).owner}的資料與七項指標…", "AI 正在撰寫初步分析報告…", "程式逐一檢查報告中的數字…",
                               "排版中…"], expected=12) or flow.ensure_report(pid)
 
 
-def _light_name(metric: dict) -> str:
-    """指標的燈號文字；沒有燈號的指標（目標所需）顯示「沒有燈號」。"""
-    light = metric["light"]
-    return f"{LIGHT_ICON[light]} {LIGHT_TEXT[light]}" if light else "沒有燈號"
-
-
 def judgment_compare(profile: PlanProfile, state: flow.StepState) -> None:
-    """「你的判斷／系統指標」並列（docs/spec/architecture_client.md 第 1.5 節）：只並列，不判斷對錯。"""
+    """「你的判斷／系統指標」並列（docs/spec/architecture_client.md 第 1.5 節，決策 D-168）：只並列，不判斷對錯。
+
+    右邊分成兩邊都有、只有系統列出（紅黃燈但沒選）、只有你選（系統是綠燈或沒有燈號）三組。
+    """
     metrics = calc.report_metrics(profile, service.rules())
-    picked = next((m for m in metrics if m["key"] == state.risk_pick), None)
+    by_key = {m["key"]: m for m in metrics}
+    picks = [k for k in state.risk_picks if k in by_key]
+    flagged = [m["key"] for m in metrics if m["light"] in ("red", "yellow")]
     mine, system = st.columns(2)
     with mine, st.container(border=True, height="stretch", key="plan_compare_mine"):
-        st.markdown("#### ✏️ 你的判斷")
-        if picked is not None:
-            st.markdown(f"**最大的風險**：{picked['label']}（系統指標：{_light_name(picked)}）")
+        st.markdown("#### :material/edit_note: 你的判斷")
+        if picks:
+            st.markdown("**你認為有問題的項目**")
+            for k in picks:
+                st.markdown(f"- {by_key[k]['label']}　{light_badge(by_key[k]['light'])}")
         elif profile.worries.strip():
             st.markdown(f"**你寫的擔心**：{profile.worries.strip()}")      # 改版前的資料
         else:
-            st.markdown("**最大的風險**：還沒選，可以回第 2 步補選")
+            st.markdown("**有問題的項目**：還沒選，可以回第 2 步補選")
         order = " → ".join(PRIORITY_LABELS[k] for k in profile.priority_ranking)
         st.markdown(f"**處理順序**：{order or '沒有排'}")
     with system, st.container(border=True, height="stretch", key="plan_compare_system"):
-        st.markdown("#### 📊 系統指標")
-        for light in ("red", "yellow"):
-            names = "、".join(m["label"] for m in metrics if m["light"] == light)
-            st.markdown(f"**{LIGHT_ICON[light]} {LIGHT_TEXT[light]}**：{names or '沒有'}")
+        st.markdown("#### :material/monitoring: 系統指標")
+
+        def names(keys: list[str]) -> str:
+            return "、".join(by_key[k]["label"] for k in keys) or "沒有"
+
+        st.markdown(f":material/join_inner: **兩邊都有**：{names([k for k in flagged if k in picks])}")
+        st.markdown(f":material/visibility: **只有系統列為紅黃燈**：{names([k for k in flagged if k not in picks])}")
+        st.markdown(f":material/person: **只有你選**：{names([k for k in picks if k not in flagged])}")
         st.caption("燈號由程式依固定門檻計算；兩邊不同不代表誰對誰錯。")
 
 
 def step3(pid: str, profile: PlanProfile, state: flow.StepState) -> None:
     """步驟 3：初步分析報告（只描述現況），每項指標一張卡片；看完直接進下一步（決策 D-138）。
 
-    客戶模式在報告上方並列規劃師的判斷與系統指標，不再重複「擔心與排序」那張卡片。
+    客戶模式在報告上方並列規劃師的判斷與系統指標，報告是每位客戶固定的一份（決策 D-169），沒有「重新產生」。
     """
     back_button(pid, 3)
     st.header("③ 初步分析報告")
@@ -703,13 +748,15 @@ def step3(pid: str, profile: PlanProfile, state: flow.StepState) -> None:
         judgment_compare(profile, state)
     rep = load_report(pid)
     if rep.get("source") == "template":
-        st.caption("（AI 暫時無法使用，以下為系統依數字產生的報告）")
-    info_cards([{"title": "📋 總覽", "text": group_digits(rep["overview"]), "tone": "blue"}])
-    info_cards(report_cards(profile, rep))
+        st.caption("（以下為系統依數字產生的報告）" if profile.is_client
+                   else "（AI 暫時無法使用，以下為系統依數字產生的報告）")
+    report_view(profile, rep)
     if not profile.is_client:
-        info_cards([{"title": "💭 你的擔心與排序", "text": group_digits(rep["ranking_note"]), "tone": "blue"}])
+        with st.container(border=True, key="plan_report_ranking"):
+            st.markdown(":material/psychology: **你的擔心與排序**")
+            st.markdown(plain_text(group_digits(rep["ranking_note"])))
     _dashboard(profile)
-    if st.button("重新產生報告", key="plan_s3_rerun"):
+    if not profile.is_client and st.button("重新產生報告", key="plan_s3_rerun", icon=":material/refresh:"):
         load_report(pid, rerun=True)
         st.rerun()
     st.divider()

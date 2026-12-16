@@ -72,7 +72,10 @@ def _system(llm: FakeLLM) -> str:
     (True, ["plan_coach_v2", "plan_report_v1", "plan_alt_v2", "plan_tradeoff_v1", "plan_grader_v3"], "plan-v2"),
 ])
 def test_prompts_follow_the_profile_mode(own: bool, names: list[str], version: str) -> None:
-    """五個 Agent 在呼叫當下依模式選提示詞；turns 記下實際使用的版本，模擬財務人生沿用原本的版本。"""
+    """五個 Agent 在呼叫當下依模式選提示詞；turns 記下實際使用的版本，模擬財務人生沿用原本的版本。
+
+    客戶模式的第 3 步用固定報告、不呼叫 LLM（決策 D-169）；plan_report_v2 只給 scripts/build_client_reports.py 使用。
+    """
     pid = xiaochen_at(4, own=own)
     flow.choose_scenario(pid, two_scenarios(pid))
     flow.submit_reason(pid, REASON)
@@ -82,7 +85,11 @@ def test_prompts_follow_the_profile_mode(own: bool, names: list[str], version: s
     plan_answer.plan_alt_scenario(pid, llm=llms[1], caller=caller())
     plan_answer.plan_tradeoff_draft(pid, llm=llms[2], caller=caller())
     plan_answer.plan_grade_reason(pid, REASON, llm=llms[3], caller=caller())
-    assert [_system(llm) for llm in llms] == [rep, alt, tradeoff, grader]
+    if own:
+        assert _system(llms[0]) == rep
+    else:
+        assert llms[0].calls == [] and rep == _prompt("plan_report_v2")
+    assert [_system(llm) for llm in llms[1:]] == [alt, tradeoff, grader]
     talk = FakeLLM(["你想先看哪一個數字？"])
     plan_answer.plan_reply(pid, "s", 5, "step_opening", "", [], caller=caller(), llm=talk)
     assert _system(talk) == coach and db.list_plan_turns(pid)[0].prompt_version == version

@@ -10,7 +10,7 @@
 from itertools import combinations
 from typing import Any, Literal
 
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, ValidationError, model_validator
 
 from shared import db, lexicon, numbers
 from shared.db import VersionConflict
@@ -96,7 +96,7 @@ class StepState(BaseModel):
     completed: list[int] = []
     topic: str | None = None
     intake_draft: dict = {}
-    risk_pick: str | None = None        # 第 2 步規劃師判斷的最大風險（calc.REPORT_KEYS 之一；只有客戶模式）
+    risk_picks: list[str] = []          # 第 2 步規劃師判斷有問題的項目（calc.REPORT_KEYS；只有客戶模式；決策 D-168）
     report: dict | None = None
     report_confirmed: bool = False
     chosen_scenario_id: int | None = None
@@ -108,6 +108,17 @@ class StepState(BaseModel):
     tradeoff_draft: dict | None = None  # AI 的取捨對照：scenario_id、text、by、after_reason（送出理由之後才產生）
     research: dict = {}
     finished: bool = False
+
+    @model_validator(mode="before")
+    @classmethod
+    def _legacy_risk_pick(cls, raw: Any) -> Any:
+        """D-168 以前的狀態只有單選的 risk_pick：轉成一項的 risk_picks。"""
+        if isinstance(raw, dict) and "risk_pick" in raw:
+            raw = dict(raw)
+            old = raw.pop("risk_pick")
+            if old and not raw.get("risk_picks"):
+                raw["risk_picks"] = [old]
+        return raw
 
     @property
     def max_step(self) -> int:
@@ -258,12 +269,12 @@ def complete_scope(profile_id: str, accepted_disclosure: bool) -> StepState:
 
 
 def complete_data(profile_id: str) -> StepState:
-    """步驟 2：檔案完整度必須為 100%（含目標與擔心的事）；客戶模式還要選出最大的風險。"""
+    """步驟 2：檔案完整度必須為 100%（含目標與擔心的事）；客戶模式還要選出至少一個有問題的項目。"""
     version, state = load_state(profile_id)
     _require(profile_id, state, 2)
     profile = service.require_profile(profile_id)
-    if profile.is_client and state.risk_pick is None:
-        raise StepError("請先選出你判斷的最大風險")
+    if profile.is_client and not state.risk_picks:
+        raise StepError("請先選出你認為有問題的項目")
     result = service.validate(profile).data
     if result["completeness"] < 1:
         raise StepError("資料還不完整：" + "、".join(result["missing"]))
@@ -271,30 +282,35 @@ def complete_data(profile_id: str) -> StepState:
     return _save(profile_id, version, state)
 
 
-def save_judgment(profile_id: str, ranking: list[str], risk: str | None) -> StepState:
-    """第 2 步「你的判斷」（客戶模式）：一次存五件事的排序與最大的風險（docs/spec/architecture_client.md 第 1.4 節）。
+def save_judgment(profile_id: str, ranking: list[str], risks: list[str] | None) -> StepState:
+    """第 2 步「你的判斷」（客戶模式）：一次存五件事的排序與有問題的項目（docs/spec/architecture_client.md 第 1.4 節）。
 
-    risk 為 calc.REPORT_KEYS 之一，worries 一併設為它的中文名稱；None 代表還沒選，只存排序。
-    排序可以只排一部分（決策 D-137）。內容沒有變時不寫入檔案，報告不會過期。
+    risks 為 calc.REPORT_KEYS 中的項目（複選，決策 D-168），依 REPORT_KEYS 的順序保存；worries 一併設為各項的
+    中文名稱。None 代表不改這些項目，只存排序；空清單代表全部取消。排序可以只排一部分（決策 D-137）。
+    內容沒有變時不寫入檔案，報告不會過期。
     """
     version, state = load_state(profile_id)
     _require(profile_id, state, 2)
     profile = service.require_profile(profile_id)
     if not profile.is_client:
         raise StepError("用自己的數字時，請在資料確認表寫下擔心的事")
-    if risk is not None and risk not in calc.REPORT_KEYS:
-        raise StepError("請從清單中選出最大的風險")
+    picks: list[str] | None = None
+    if risks is not None:
+        if any(r not in calc.REPORT_KEYS for r in risks):
+            raise StepError("請從清單中選出有問題的項目")
+        picks = [k for k in calc.REPORT_KEYS if k in risks]
     update: dict[str, Any] = {"priority_ranking": list(ranking)}
-    if risk is not None:
-        update["worries"] = calc.REPORT_LABELS[risk]
+    if picks is not None:
+        update["worries"] = "、".join(calc.REPORT_LABELS[k] for k in picks)
     if any(getattr(profile, key) != value for key, value in update.items()):
         try:
             service.save_profile(profile.model_copy(update=update))
         except ValidationError as exc:
             raise StepError("五件事的排序不能重複") from exc
-    if risk is None or risk == state.risk_pick:
+    if picks is None or picks == state.risk_picks:
         return state
-    state.risk_pick = risk
+    version, state = load_state(profile_id)
+    state.risk_picks = picks
     return _save(profile_id, version, state)
 
 
@@ -315,9 +331,12 @@ def report_fresh(rep: dict | None, profile: PlanProfile) -> bool:
 
 
 def current_report(profile_id: str) -> dict | None:
-    """目前有效的報告；沒有或已過期時回傳 None。"""
-    _, state = load_state(profile_id)
+    """目前有效的報告；沒有或已過期時回傳 None。客戶模式有符合目前指標的固定報告時直接用它（決策 D-169）。"""
     profile = service.require_profile(profile_id)
+    fixed = report.fixed_report(profile, service.rules())
+    if fixed is not None:
+        return fixed
+    _, state = load_state(profile_id)
     return state.report if report_fresh(state.report, profile) else None
 
 
@@ -359,7 +378,7 @@ def confirm_report(profile_id: str, accepted: bool, ranking: list[str] | None = 
             # 只改了排序：報告的指標不變，更新版本與排序的那一段，不必重新產生
             state.report = {**state.report, "profile_version": profile.version,
                             "ranking_note": report.ranking_note(profile)}
-    research["worry"] = report.worry_match(profile, service.rules(), state.risk_pick if profile.is_client else None)
+    research["worry"] = report.worry_match(profile, service.rules(), state.risk_picks if profile.is_client else None)
     state.research = research
     state.report_confirmed = True
     _complete(state, 3)

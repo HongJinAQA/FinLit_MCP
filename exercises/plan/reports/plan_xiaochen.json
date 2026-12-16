@@ -1,0 +1,73 @@
+{
+  "persona_id": "plan_xiaochen",
+  "rule_version": "plan-rules-2026.2",
+  "generated_by": "llm+reviewed",
+  "overview": "小陳每月結餘 8,000 元，結餘率 22.2%，落在綠燈；預備金可撐 1.8 個月、負債比 680.0%、高利負債三項是紅燈，保障缺口是黃燈。",
+  "items": [
+    {
+      "key": "savings_rate",
+      "text": "每月結餘 8,000 元，結餘率 22.2%，達到 20% 以上，落在綠燈。"
+    },
+    {
+      "key": "emergency_months",
+      "text": "預備金可撐 1.8 個月，低於一般常見的 3 到 6 個月，落在紅燈。"
+    },
+    {
+      "key": "debt_service",
+      "text": "每月最低還款佔收入 12.5%，低於 20%，落在綠燈。"
+    },
+    {
+      "key": "debt_to_asset",
+      "text": "負債比是 680.0%，負債是資產的好幾倍，落在紅燈。"
+    },
+    {
+      "key": "high_interest_debt",
+      "text": "有年利率 10% 以上的高利負債，每月利息約 500 元，落在紅燈。"
+    },
+    {
+      "key": "protection_gap",
+      "text": "目前沒有醫療險、意外險，保障缺口落在黃燈。"
+    },
+    {
+      "key": "goals",
+      "text": "目標每月需要 5,000 元，佔每月結餘 62.5%。"
+    }
+  ],
+  "metrics": [
+    {
+      "key": "savings_rate",
+      "display": "22.2%",
+      "light": "green"
+    },
+    {
+      "key": "emergency_months",
+      "display": "1.8 個月",
+      "light": "red"
+    },
+    {
+      "key": "debt_service",
+      "display": "12.5%",
+      "light": "green"
+    },
+    {
+      "key": "debt_to_asset",
+      "display": "680.0%",
+      "light": "red"
+    },
+    {
+      "key": "high_interest_debt",
+      "display": "每月利息約 500 元",
+      "light": "red"
+    },
+    {
+      "key": "protection_gap",
+      "display": "缺：醫療險、意外險",
+      "light": "yellow"
+    },
+    {
+      "key": "goals",
+      "display": "每月需要 5,000 元，佔結餘 62.5%",
+      "light": null
+    }
+  ]
+}

@@ -37,14 +37,14 @@ def xiaochen_full(profile_id: str = "p-test") -> PlanProfile:
 
 
 def finish_data(pid: str, ranking: list[str] | None = None, worries: str = "卡債利息太高，預備金也不夠",
-                risk: str = "high_interest_debt") -> None:
-    """完成第 2 步；需要暫存資料庫。客戶：存規劃師的排序與最大風險（risk）；自己的數字：存排序與擔心的事（worries）。"""
+                risks: tuple[str, ...] = ("high_interest_debt",)) -> None:
+    """完成第 2 步；需要暫存資料庫。客戶：存規劃師的排序與有問題的項目（risks）；自己的數字：存排序與擔心的事（worries）。"""
     from shared.plan import flow, service
 
     profile = service.require_profile(pid)
     order = list(ranking or RANKING)
     if profile.is_client:
-        flow.save_judgment(pid, order, risk)
+        flow.save_judgment(pid, order, list(risks))
     else:
         service.save_profile(profile.model_copy(update={"priority_ranking": order, "worries": worries}))
     flow.complete_data(pid)
