@@ -356,8 +356,13 @@ def _life_review(profile_id: str, rerun: bool, llm: LLMFn | None, caller: ToolCa
         from shared.config import PROJECT_ROOT
 
         settings = load_config().life
-        # 版本 2（含 self 模式）的年終盤點是四個評分面向，用 life_review_v3；舊存檔用 v2
-        prompt_file = settings.v2.review_prompt_file if year_end.total_points is not None else settings.review_prompt_file
+        # 版本 2 的年終盤點是四個評分面向：客戶模式用 life_review_v3、self 用 life_review_self_v1；舊存檔用 v2
+        if year_end.total_points is None:
+            prompt_file = settings.review_prompt_file
+        elif life.profile_of(profile_id).mode == "persona":
+            prompt_file = settings.v2.review_prompt_file
+        else:
+            prompt_file = settings.v2.review_self_prompt_file
         prompt = (PROJECT_ROOT / prompt_file).read_text(encoding="utf-8")
     except Exception:  # noqa: BLE001 — 讀不到設定時用預設提示詞
         prompt = None
@@ -376,7 +381,11 @@ def _life_review(profile_id: str, rerun: bool, llm: LLMFn | None, caller: ToolCa
                 g.breaker.failure()
             failed = [type(exc).__name__]
     if result is None:
-        result = life_reviewer.template(life_review_mod.review_input(year_end))
+        inp = life_review_mod.review_input(year_end)
+        profile = life.profile_of(profile_id)
+        if year_end.total_points is not None and profile.mode == "persona":
+            inp["client"] = profile.display_name      # 範本依有沒有 client 選客戶或 self 的句庫（D-205）
+        result = life_reviewer.template(inp)
         result.failed_checks = failed
     data = result.model_dump() | {"runs": runs + 1, "reference_grade": year_end.reference_grade}
     life.save_ai_review(profile_id, data)

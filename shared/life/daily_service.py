@@ -209,7 +209,8 @@ def start_daily(profile_id: str, dca_code: str | None = None, setup: DailySetup 
     client = client_for(profile)
     if ENGINE_VERSION >= 2:
         # 客戶的要求和檔案一樣存快照：之後修改角色檔不會影響進行中的模擬與重跑
-        stored |= {"engine_version": ENGINE_VERSION, "client": client.model_dump() if client else None}
+        stored |= {"engine_version": ENGINE_VERSION, "client": client.model_dump() if client else None,
+                   "values": list(profile.values) if client is None else []}   # self 的「我在意的事」快照（D-203）
     ctx = _context_for(profile_id, stored)
     day0 = days.start(profile, ctx, preview.habits)
     db.create_life_run(profile_id, stored, day0.life.model_dump())
@@ -226,7 +227,7 @@ def _context_for(profile_id: str, stored: dict) -> DayContext:
     settings = _settings()
     client = stored.get("client")
     return DayContext(engine=life._context(profile, version), env=env, person=person, version=version, profile=profile,
-                      client=ClientInfo(**client) if client else None,
+                      client=ClientInfo(**client) if client else None, values=stored.get("values", []),
                       budget=daily_env.split_budget(profile, env, person), plan=LifePlan(**stored),
                       profile_id=profile_id, deck=life._deck(version, life.name_for(profile)),
                       salary=profile.incomes[0].monthly if profile.incomes else 0,

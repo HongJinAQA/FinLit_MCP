@@ -254,6 +254,7 @@ class LifeV2Settings(BaseModel):
     market_file: str = "exercises/life/market_2026_2.yaml"
     rules_file: str = "rules/life_rules_2026_2.yaml"
     review_prompt_file: str = "system2/prompts/life_review_v3.md"
+    review_self_prompt_file: str = "system2/prompts/life_review_self_v1.md"   # self 模式（architecture_client.md 第 14.4 節）
 
 
 class LifeSettings(BaseModel):

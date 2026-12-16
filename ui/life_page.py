@@ -167,7 +167,8 @@ def start_page(pid: str, profile: PlanProfile) -> None:
                 "收支是虛擬的，行情是真實的歷史收盤，以盲測進行：標的只顯示代稱（例如「ETF A」），"
                 "日期只顯示「第 m 個月第 d 天」，年底才揭曉。")
     st.markdown("- **15–20 題重要事件**：遇到時時間會停下來等你選，每一題都可以「自己寫」做法；"
-                "三餐、聚餐這類小事會自動處理，記在流水帳。\n"
+                + ("三餐、聚餐這類小事會自動處理，記在流水帳。\n" if client
+                   else "三餐、聚餐這類小事會照你在第 2 步勾的「我在意的事」自動處理，記在流水帳。\n")
                 + ("- **3 次季度會議**（第 3、6、9 個月底）：看這一季的數據，決定維持或調整計畫，並寫下一句理由。\n" if client else
                    "- **3 次季度自我檢視**（第 3、6、9 個月底）：停下來看這一季的數據，決定維持或調整，並寫下一句理由。\n") +
                 "- 需要時可以按「⏸ 暫停並調整」或「📈 下單買賣」：買賣 ETF、存錢、還款。"
@@ -1091,6 +1092,25 @@ def year_end_page(pid: str) -> None:
         life.restart(pid)
         request_scroll()
         st.rerun()
+    try_yourself(pid)
+
+
+def try_yourself(pid: str) -> None:
+    """客戶模式年終頁最下方的「換你自己試試看」（architecture_client.md 第 14.5 節）；self 模式沒有這個區塊。
+
+    按鈕建立新的 self 檔案並切換網址的 pid；客戶的檔案保留，可以從匯入或原網址回去。
+    """
+    profile = plan_service.require_profile(pid)
+    if not profile.is_client:
+        return
+    with st.container(border=True, key="life_try_yourself"):
+        st.markdown("#### 換你自己試試看")
+        st.markdown(f"你剛替{profile.display_name}走完一輪。用同樣的六個步驟整理你自己的收支與目標："
+                    "第 2 步由資料蒐集員陪你填，第 6 步的日常小事會照你在意的事處理。")
+        if st.button("用我自己的數字開始", key="life_try_yourself_go", type="primary"):
+            from ui.plan_page import _start
+
+            _start("self")
 
 
 CF_KEY = "life_cf"

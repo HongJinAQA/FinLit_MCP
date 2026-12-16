@@ -176,4 +176,5 @@ life:
     cards_file: "exercises/life/cards_2026_2.yaml"
     market_file: "exercises/life/market_2026_2.yaml"   # 只有 ETF A、B、D；盲測詞仍用 market_file
     rules_file: "rules/life_rules_2026_2.yaml"         # 含四個評分面向的配分（scoring）
-    review_prompt_file: "system2/prompts/life_review_v3.md"   # 版本 2 的年終評等（含 self 模式）；版本 1 用上面的 v2
+    review_prompt_file: "system2/prompts/life_review_v3.md"   # 版本 2 客戶模式的年終評等；版本 1 用上面的 v2
+    review_self_prompt_file: "system2/prompts/life_review_self_v1.md"   # 版本 2 self 模式的年終評等（K12）

@@ -214,7 +214,9 @@ def test_meeting_reason_points() -> None:
 
 
 def test_missing_parts_are_dropped_and_rescaled() -> None:
-    """舊規劃沒有理由評分：三次會議放大到 25 分；self 模式沒有要求與在意的事：目標進度放大到 25 分。"""
+    """舊規劃沒有理由評分：三次會議放大到 25 分；self 模式沒有要求、也沒有勾在意的事：目標進度放大到 25 分。
+
+    self 模式不列「客戶要求」子項（K12，畫面不出現「客戶」）。"""
     inp = _input(grade=None)
     dim = _dim(inp, "reason")
     plan, *rest = dim.detail["items"]
@@ -226,7 +228,8 @@ def test_missing_parts_are_dropped_and_rescaled() -> None:
 
     own = _input(SELF)
     items = {i["key"]: i for i in _dim(own, "client").detail["items"]}
-    assert items["requirements"]["points"] is None and items["values"]["points"] is None and items["goal"]["max"] == 25
+    assert "requirements" not in items and items["values"]["points"] is None and items["goal"]["max"] == 25
+    assert items["values"]["label"] == "我在意的事" and items["values"]["note"] == "第 2 步沒有勾選"
     assert scoring.score(own, S).max_points == 100
     own.profile.goals = []                                        # 連目標都沒有：整個面向不列入，等第依比例換算
     result = scoring.score(own, S)
@@ -269,3 +272,33 @@ def test_cheapest_or_most_expensive_is_never_the_best_strategy(persona: str) -> 
     assert mean["balanced"] > mean["cheapest_keep"] > mean["expensive"], mean
     wins = sum(a > b for a, b in zip(totals["balanced"], totals["cheapest_keep"], strict=True))
     assert wins > len(SEEDS) / 2, (wins, mean)
+
+
+# ---------------------------------------------------------------- self 模式的標籤與子項（K12）
+
+
+def test_self_labels_and_values_part_with_picked_values() -> None:
+    """self：面向「我的目標與在意的事」；有勾在意的事時 values 子項有分數、標籤「我在意的事」；
+    會議子項為「第 n 次自我檢視的決定／理由」；全部標籤與說明都沒有「客戶」。客戶模式照舊。"""
+    own = _input(SELF)
+    own.profile.values = ["family", "health", "stability"]
+    result = scoring.score(own, S)
+    client = _dim(own, "client")
+    assert client.label == "我的目標與在意的事"
+    items = {i["key"]: i for i in client.detail["items"]}
+    assert set(items) == {"goal", "values"} and items["values"]["label"] == "我在意的事"
+    assert items["values"]["points"] is not None and items["goal"]["max"] + items["values"]["max"] == pytest.approx(25, abs=0.1)
+    assert "題選了我在意的事" in items["values"]["note"]
+    labels = [i["label"] for d in result.indicators for i in d.detail["items"]]
+    assert {"第 1 次自我檢視的決定", "第 3 次自我檢視的理由"} <= set(labels)
+    texts = [d.label for d in result.indicators] + labels + [i["note"] for d in result.indicators for i in d.detail["items"]]
+    assert not [t for t in texts if "客戶" in t]
+    early = own.model_copy(deep=True)
+    early.months, early.meetings, early.logs = early.months[:1], [], early.logs[:31]
+    pending = [i["label"] for d in scoring.score(early, S).indicators for i in d.detail["items"]]
+    assert "季度自我檢視的決定" in pending
+
+    chen = _input()
+    assert _dim(chen, "client").label == "客戶目標與要求"
+    assert _item(chen, "client", "values")["label"] == "客戶在意的事"
+    assert _item(chen, "revision", "meeting:1")["label"] == "第 1 次會議的決定"

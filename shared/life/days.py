@@ -83,6 +83,7 @@ class DayContext(BaseModel):
     event_rate: float = Field(default=0.25, ge=0, le=1)
     version: int = 1                     # 規則版本；1 為舊存檔
     client: ClientInfo | None = None     # 客戶資料；self 模式為 None
+    values: list[str] = []               # self 的「我在意的事」（開始時的快照，D-203）；客戶模式以 client.values 為準
     profile: PlanProfile | None = None   # 開始時的檔案快照（季度會議算目標與要求用）
     season_cache: tuple[tuple, season.YearPlan] | None = Field(default=None, exclude=True, repr=False)
 
@@ -792,7 +793,9 @@ def _auto(state: DayState, log: DayLog, ctx: DayContext, event: RandomEvent | Fi
     """自動事件（第 4.3 節）：引擎挑選項、記流水帳、不暫停；不算選擇。"""
     goal = max(state.life.goal, 0) if state.pay_from == "goal" else 0
     option = season.auto_option(ctx, event, state.life.cash + goal)
-    text = f"{event.title}：{client_name(ctx)}{option.label}"
+    # self 模式：「照你的習慣：…」（D-204）；只改文字，不影響帳面與重跑
+    text = (f"{event.title}：{client_name(ctx)}{option.label}" if ctx.client is not None
+            else f"照你的習慣：{event.title}，{option.label}")
     cost = option_cost(ctx.env, option, ctx.person, ctx.engine.income)
     if cost:
         _spend(state, log, cost, text, "event", "event")

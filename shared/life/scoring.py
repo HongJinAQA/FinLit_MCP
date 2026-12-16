@@ -22,6 +22,10 @@ from shared.plan.models import PlanProfile
 DIMENSIONS: dict[str, str] = {
     "client": "客戶目標與要求", "risk": "風險控管", "revision": "計畫修正", "reason": "理由品質",
 }
+# self 模式的面向名稱（第 14.3 節，D-205）：key 不變，規則檔、工具與提示詞都用 key
+SELF_DIMENSIONS: dict[str, str] = {
+    "client": "我的目標與在意的事", "risk": "風險控管", "revision": "計畫修正", "reason": "理由品質",
+}
 GRADE_PARTS = ("goal", "numbers", "tradeoff")     # 第 5 步理由評分的三項，各 0–2 分
 # 會議理由有沒有說明某個落差（維持原計畫時）
 FLAG_WORDS: dict[FlagKey, tuple[str, ...]] = {
@@ -84,7 +88,9 @@ def score_input(ctx: DayContext, start: LifeState, state: DayState, logs: list[D
 
 
 def _requirement_parts(inp: ScoreInput, s: ScoringRules) -> list[Part]:
-    """每項要求：符合的月數 ÷ 月數。"""
+    """每項要求：符合的月數 ÷ 月數。self 模式沒有要求，不列這個子項（不計分，畫面也不出現「客戶要求」）。"""
+    if inp.client is None:
+        return []
     top = s.client.requirement_points
     checks = life_checks(inp.client, inp.profile, inp.months)
     if not checks:
@@ -112,15 +118,17 @@ def _goal_part(inp: ScoreInput, s: ScoringRules) -> Part:
 
 
 def _values_part(inp: ScoreInput, s: ScoringRules) -> Part:
-    """在意的事：有符合選項的題目中，選了符合客戶在意的事的比例。"""
+    """在意的事：有符合選項的題目中，選了符合在意的事的比例；客戶看 client.values，self 看第 2 步勾的 profile.values。"""
     top = s.client.values_points
-    wanted = set(inp.client.values) if inp.client else set()
+    wanted = set(inp.client.values) if inp.client else set(inp.profile.values)
+    label = "客戶在意的事" if inp.client else "我在意的事"
     events = [log.event for log in inp.logs if log.event is not None and wanted & set(log.event.offered_tags)]
     if not events:
-        return Part(key="values", label="客戶在意的事", points=None, max=top, note="沒有相關的題目")
+        return Part(key="values", label=label, points=None, max=top,
+                    note="沒有相關的題目" if wanted else "第 2 步沒有勾選")
     chosen = sum(1 for e in events if wanted & set(e.tags))
-    return Part(key="values", label="客戶在意的事", max=top, points=top * chosen / len(events),
-                note=f"{len(events)} 題中有 {chosen} 題選了客戶在意的事")
+    return Part(key="values", label=label, max=top, points=top * chosen / len(events),
+                note=f"{len(events)} 題中有 {chosen} 題選了{label}")
 
 
 # ---------------------------------------------------------------- 風險控管
@@ -181,7 +189,12 @@ def _explains(record: MeetingRecord) -> bool:
     return any(word in record.reason for flag in record.flags for word in FLAG_WORDS[flag])
 
 
-def _meeting_part(record: MeetingRecord, s: ScoringRules) -> Part:
+def _meeting_name(inp: ScoreInput) -> str:
+    """季度會議在評分中的稱呼：客戶模式「會議」，self 模式「自我檢視」（D-205）。"""
+    return "會議" if inp.client is not None else "自我檢視"
+
+
+def _meeting_part(record: MeetingRecord, s: ScoringRules, name: str = "會議") -> Part:
     """一次季度會議：依有沒有落差、維持或調整給分；只看決定和落差是否對應，不看調整之後的結果。"""
     r = s.revision
     if not record.flags:
@@ -191,8 +204,8 @@ def _meeting_part(record: MeetingRecord, s: ScoringRules) -> Part:
                         else (r.adjust_other, "有落差，調整沒有增加相關用途"))
     else:
         points, note = ((r.keep_explained, "有落差，維持並說明原因") if _explains(record) else (r.keep_with_gap, "有落差，維持"))
-    return Part(key=f"meeting:{record.quarter}", label=f"第 {record.quarter} 次會議的決定", points=points, max=r.meeting_points,
-                note=note)
+    return Part(key=f"meeting:{record.quarter}", label=f"第 {record.quarter} 次{name}的決定", points=points,
+                max=r.meeting_points, note=note)
 
 
 def _deviation_part(inp: ScoreInput, s: ScoringRules) -> Part:
@@ -248,7 +261,8 @@ def _meeting_reason_part(record: MeetingRecord, inp: ScoreInput, s: ScoringRules
               (any(w in record.reason for w in words), r.mention_points, "提到指標或要求"),
               (numbers_match(record, r.number_tolerance), r.number_points, "數字和當季數據相符"))
     missing = [text for ok, _, text in checks if not ok]
-    return Part(key=f"meeting_reason:{record.quarter}", label=f"第 {record.quarter} 次會議的理由", max=r.meeting_points,
+    return Part(key=f"meeting_reason:{record.quarter}", label=f"第 {record.quarter} 次{_meeting_name(inp)}的理由",
+                max=r.meeting_points,
                 points=sum(points for ok, points, _ in checks if ok),
                 note="沒有做到：" + "、".join(missing) if missing else "三項都有做到")
 
@@ -268,7 +282,7 @@ def _light(points: float, s: ScoringRules) -> Light:
     return "yellow" if points >= s.light_yellow_from else "red"
 
 
-def _dimension(key: str, parts: list[Part], s: ScoringRules) -> Indicator | None:
+def _dimension(key: str, parts: list[Part], s: ScoringRules, names: dict[str, str] = DIMENSIONS) -> Indicator | None:
     """把適用的子項等比例放大到面向的滿分；全部不適用時為 None。"""
     top = sum(p.max for p in parts if p.points is not None)
     if top <= 0:
@@ -277,7 +291,7 @@ def _dimension(key: str, parts: list[Part], s: ScoringRules) -> Indicator | None
     value = round(sum(p.points for p in parts if p.points is not None) * scale, 1)
     items = [{"key": p.key, "label": p.label, "points": None if p.points is None else round(p.points * scale, 1),
               "max": None if p.points is None else round(p.max * scale, 1), "note": p.note} for p in parts]
-    return Indicator(key=key, label=DIMENSIONS[key], value=value, light=_light(value, s), detail={"items": items})
+    return Indicator(key=key, label=names[key], value=value, light=_light(value, s), detail={"items": items})
 
 
 def grade_for(total: float, top: float, s: ScoringRules) -> str:
@@ -288,16 +302,18 @@ def grade_for(total: float, top: float, s: ScoringRules) -> str:
 
 def score(inp: ScoreInput, s: ScoringRules) -> Score:
     """四個面向、合計與參考等第；整個面向都不適用時（例如第一次會議前的理由品質）不列入，滿分跟著減少。"""
-    held = inp.meetings
+    held, name = inp.meetings, _meeting_name(inp)
+    names = DIMENSIONS if inp.client is not None else SELF_DIMENSIONS
     parts = {
         "client": [*_requirement_parts(inp, s), _goal_part(inp, s), _values_part(inp, s)],
         "risk": [_emergency_part(inp, s), _debt_part(inp, s), _revolving_part(inp, s), _fraud_part(inp, s)],
-        "revision": [*([_meeting_part(m, s) for m in held] or [_pending("季度會議的決定", "meetings", s.revision.meeting_points)]),
+        "revision": [*([_meeting_part(m, s, name) for m in held]
+                       or [_pending(f"季度{name}的決定", "meetings", s.revision.meeting_points)]),
                      _deviation_part(inp, s)],
         "reason": [_plan_reason_part(inp, s), *([_meeting_reason_part(m, inp, s) for m in held]
-                                                or [_pending("季度會議的理由", "meeting_reasons", s.reason.meeting_points)])],
+                                                or [_pending(f"季度{name}的理由", "meeting_reasons", s.reason.meeting_points)])],
     }
-    items = [d for key, rows in parts.items() if (d := _dimension(key, rows, s)) is not None]
+    items = [d for key, rows in parts.items() if (d := _dimension(key, rows, s, names)) is not None]
     total = round(sum(float(d.value or 0) for d in items), 1)
     top = s.dimension_points * len(items)
     return Score(indicators=items, total_points=total, max_points=top, reference_grade=grade_for(total, top, s))
@@ -309,4 +325,4 @@ def average_savings(months: list[MonthLog]) -> float | None:
     return calc.ratio(sum(rates) / len(rates)) if rates else None
 
 
-__all__ = ["DIMENSIONS", "ScoreInput", "average_savings", "grade_for", "numbers_match", "score", "score_input"]
+__all__ = ["DIMENSIONS", "SELF_DIMENSIONS", "ScoreInput", "average_savings", "grade_for", "numbers_match", "score", "score_input"]

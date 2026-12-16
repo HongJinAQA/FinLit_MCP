@@ -159,9 +159,9 @@ def get_life_review(cap: str = "", caller: Caller = "agent", view: ReviewView = 
     if view == "reviewer":
         data["thresholds"] = life_review.thresholds(life.rules_for(capability.pid))
         data = data if raw else hide_amounts(data)
-        if data.get("total_points") is not None:      # 規則版本 2：評審要知道客戶是誰（self 模式為本人）
-            profile = life.profile_of(capability.pid)
-            data["client"] = profile.display_name if profile.mode == "persona" else "本人"
+        profile = life.profile_of(capability.pid)
+        if data.get("total_points") is not None and profile.mode == "persona":
+            data["client"] = profile.display_name    # 規則版本 2 的客戶模式：評審要知道客戶是誰；self 不加（D-205）
     log_access(capability, "get_life_review", "R" if raw else "D", ["life_review"], None, caller)
     return ok("get_life_review", SOURCE, data)
 
