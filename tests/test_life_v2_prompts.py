@@ -174,14 +174,14 @@ def test_year_end_review_uses_v3_for_self_and_names_the_client() -> None:
     finish_year(pid, -2)
     review = life.year_end(pid)
     parts = {i["key"]: i for i in review.indicators[0].detail["items"]}
-    assert parts["requirements"]["points"] is None and parts["values"]["points"] is None and parts["goal"]["max"] == 25
+    assert "requirements" not in parts and parts["values"]["points"] is None and parts["goal"]["max"] == 25
     inp = finlit_practice.get_life_review(cap=_cap(pid, ["D"]), view="reviewer").data
     llm = FakeLLM([json.dumps(_good(inp), ensure_ascii=False)])
     result = plan_answer.life_review(pid, llm=llm, caller=caller())
     assert result["source"] == "llm" and result["grade"] == review.reference_grade, result["failed_checks"]
     system, user = (m["content"] for m in llm.calls[0]["messages"][:2])
     assert system == (PROJECT_ROOT / "system2/prompts/life_review_v3.md").read_text(encoding="utf-8")
-    assert "<client>" in user and "本人" in user and "客戶目標與要求" in user and not AMOUNT.search(user)
+    assert "<client>" in user and "本人" in user and "我的目標與在意的事" in user and not AMOUNT.search(user)
 
 
 def _scored_input(points: dict[str, float]) -> dict:
