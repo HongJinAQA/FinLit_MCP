@@ -181,7 +181,8 @@ def test_year_end_review_uses_v3_for_self_and_names_the_client() -> None:
     assert result["source"] == "llm" and result["grade"] == review.reference_grade, result["failed_checks"]
     system, user = (m["content"] for m in llm.calls[0]["messages"][:2])
     assert system == (PROJECT_ROOT / "system2/prompts/life_review_v3.md").read_text(encoding="utf-8")
-    assert "<client>" in user and "本人" in user and "我的目標與在意的事" in user and not AMOUNT.search(user)
+    assert "<client>" not in user and "本人" not in user and "我的目標與在意的事" in user and not AMOUNT.search(user)
+    assert "client" not in inp
 
 
 def _scored_input(points: dict[str, float]) -> dict:

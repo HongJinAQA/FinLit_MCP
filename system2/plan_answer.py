@@ -376,7 +376,11 @@ def _life_review(profile_id: str, rerun: bool, llm: LLMFn | None, caller: ToolCa
                 g.breaker.failure()
             failed = [type(exc).__name__]
     if result is None:
-        result = life_reviewer.template(life_review_mod.review_input(year_end))
+        inp = life_review_mod.review_input(year_end)
+        profile = life.profile_of(profile_id)
+        if year_end.total_points is not None and profile.mode == "persona":
+            inp["client"] = profile.display_name      # 範本依有沒有 client 選客戶或 self 的句庫（D-205）
+        result = life_reviewer.template(inp)
         result.failed_checks = failed
     data = result.model_dump() | {"runs": runs + 1, "reference_grade": year_end.reference_grade}
     life.save_ai_review(profile_id, data)

@@ -3,6 +3,7 @@
 純引擎的部分不用資料庫；經過服務的部分用暫存資料庫，不連線、不呼叫 LLM。
 """
 
+import json
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -160,3 +161,95 @@ def test_start_daily_snapshots_values_and_old_saves_default_to_empty() -> None:
     assert len(rows) > 300
     for row, state, log in zip(rows, route.states, route.logs):
         assert DayState(**row["state"]) == state and DayLog(**row["log"]) == log, row["day"]
+
+
+# ---------------------------------------------------------------- 年終評等的範本（K12）
+
+
+def _scored(points: dict[str, float], client: str | None) -> dict:
+    """四個面向的評審輸入；client 為 None 時是 self 模式（沒有 client 欄位）。"""
+    own = client is None
+    names = {"client": "我的目標與在意的事" if own else "客戶目標與要求", "risk": "風險控管", "revision": "計畫修正",
+             "reason": "理由品質"}
+    sub = {"client": "我在意的事" if own else "客戶在意的事", "risk": "緊急預備金",
+           "revision": f"第 2 次{'自我檢視' if own else '會議'}的決定", "reason": "規劃書的理由"}
+    items = [{"key": k, "label": names[k], "value": v, "light": "green" if v >= 20 else "yellow" if v >= 12.5 else "red",
+              "detail": {"items": [{"label": sub[k], "points": v, "max": 25, "note": "有落差，維持"}]}}
+             for k, v in points.items()]
+    inp = {"indicators": items, "behaviors": [], "reference_grade": "C", "allowed_grades": ["B", "C", "D"],
+           "total_points": sum(points.values()), "max_points": 100}
+    return inp if own else inp | {"client": client}
+
+
+@pytest.mark.parametrize("points", [{"client": 5, "risk": 25, "revision": 15, "reason": 9.5},
+                                    {"client": 25, "risk": 25, "revision": 25, "reason": 25},
+                                    {"client": 24, "risk": 6, "revision": 21, "reason": 13}])
+def test_self_template_never_says_client_and_passes_checks(points: dict) -> None:
+    """self 的範本：用 SELF_ 句庫與「下一輪替自己規劃時」，全部文字沒有「客戶」，通過自己的檢查；客戶模式照舊。"""
+    from system2.agents import life_reviewer
+
+    own = life_reviewer.template(_scored(points, None))
+    assert life_reviewer.check(own, _scored(points, None), []) == []
+    assert not [t for t in life_reviewer._texts(own) if "客戶" in t]
+    assert own.next_round.startswith("下一輪替自己規劃時，可以把重點放在「")
+    chen = life_reviewer.template(_scored(points, "小陳"))
+    assert chen.next_round.startswith("下一輪服務客戶時")
+
+
+def test_self_template_uses_self_sentences() -> None:
+    """面向分數低時的建議句：self「選擇前可以對照自己在意的事。」、客戶「選擇前可以對照客戶的要求與在意的事。」"""
+    from system2.agents import life_reviewer
+
+    points = {"client": 3, "risk": 4, "revision": 5, "reason": 6}
+    texts = [i.text for i in life_reviewer.template(_scored(points, None)).suggestions]
+    low = {"client": 0, "risk": 0, "revision": 0, "reason": 0}
+    texts += [i.text for i in life_reviewer.template(_scored(low, None)).suggestions]
+    assert "選擇前可以對照自己在意的事。" in life_reviewer.SELF_SCORED_SUGGESTION.values()
+    assert not [t for t in texts if "客戶" in t]
+
+
+@pytest.mark.usefixtures("s2")
+def test_self_life_review_has_no_client_and_client_mode_keeps_name() -> None:
+    """get_life_review（reviewer view）：self 不再加 client；客戶模式照舊加客戶名稱。範本備援也依模式選句庫。"""
+    from servers import finlit_practice
+    from shared.life import service as life
+    from shared.plan.flow import LIFE_STEP
+    from tests.life_v2_helpers import finish_year
+
+    me = _self_ready(["family"])
+    daily.start_daily(me, "0050")
+    finish_year(me, -2)
+    cap = capability.issue(me, ["D"], LIFE_STEP, 60)
+    data = finlit_practice.get_life_review(cap=cap, view="reviewer").data
+    assert "client" not in data and data["indicators"][0]["label"] == "我的目標與在意的事"
+    assert not [t for t in (str(i) for i in data["indicators"]) if "客戶" in t]
+    year = life.year_end(me)
+    values = next(i for i in year.indicators[0].detail["items"] if i["key"] == "values")
+    assert values["label"] == "我在意的事" and values["points"] is not None
+
+    chen = ready_for_life("plan_xiaochen", "k12-review")
+    daily.start_daily(chen, "0050")
+    finish_year(chen, -2)
+    cap = capability.issue(chen, ["D"], LIFE_STEP, 60)
+    assert finlit_practice.get_life_review(cap=cap, view="reviewer").data["client"] == "小陳"
+
+
+@pytest.mark.usefixtures("s2")
+def test_review_fallback_picks_sentences_by_mode() -> None:
+    """LLM 出錯時的範本備援：self 文字沒有「客戶」，客戶模式照舊「下一輪服務客戶時」。"""
+    from tests.life_v2_helpers import finish_year
+    from tests.s2_helpers import caller
+
+    def broken(*_args, **_kwargs):  # noqa: ANN002, ANN003, ANN202
+        raise RuntimeError("down")
+
+    me = _self_ready(["health"])
+    daily.start_daily(me, "0050")
+    finish_year(me, -2)
+    own = plan_answer.life_review(me, llm=broken, caller=caller())
+    assert own["source"] == "template" and own["next_round"].startswith("下一輪替自己規劃時")
+    assert "客戶" not in json.dumps(own, ensure_ascii=False)
+    chen = ready_for_life("plan_xiaochen", "k12-fallback")
+    daily.start_daily(chen, "0050")
+    finish_year(chen, -2)
+    assert plan_answer.life_review(chen, llm=broken, caller=caller())["next_round"].startswith("下一輪服務客戶時")
