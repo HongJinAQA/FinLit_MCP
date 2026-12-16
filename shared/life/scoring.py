@@ -132,7 +132,7 @@ def _emergency_part(inp: ScoreInput, s: ScoringRules) -> Part:
     now = inp.months[-1].emergency_months
     target = f"目標 {inp.emergency_target:g} 個月"
     if now is None:
-        return Part(key="emergency", label="緊急預備金", points=r.emergency_points, max=r.emergency_points, note="沒有必要支出")
+        return Part(key="emergency", label="緊急預備金", points=r.emergency_points, max=r.emergency_points, note="沒有每月支出")
     if now >= inp.emergency_target:
         return Part(key="emergency", label="緊急預備金", points=r.emergency_points, max=r.emergency_points,
                     note=f"{now:.1f} 個月，達到{target}")
@@ -189,6 +189,8 @@ def _meeting_part(record: MeetingRecord, s: ScoringRules) -> Part:
     elif record.decision == "adjust":
         points, note = ((r.adjust_helped, "有落差，調整並增加相關用途") if record.resolved_flags
                         else (r.adjust_other, "有落差，調整沒有增加相關用途"))
+    elif record.resolved_flags:         # 維持但提前還款處理了落差（客戶模式，architecture_client.md 第 12.5 節）
+        points, note = r.adjust_helped, "有落差，維持並提前還款"
     else:
         points, note = ((r.keep_explained, "有落差，維持並說明原因") if _explains(record) else (r.keep_with_gap, "有落差，維持"))
     return Part(key=f"meeting:{record.quarter}", label=f"第 {record.quarter} 次會議的決定", points=points, max=r.meeting_points,
@@ -196,8 +198,11 @@ def _meeting_part(record: MeetingRecord, s: ScoringRules) -> Part:
 
 
 def _deviation_part(inp: ScoreInput, s: ScoringRules) -> Part:
-    """會議以外偏離計畫的月數（含單筆超出計畫的選擇）。"""
+    """會議以外偏離計畫的月數（含單筆超出計畫的選擇）；客戶模式不計（architecture_client.md 第 12.6 節）。"""
     r = s.revision
+    if inp.client is not None:
+        return Part(key="deviation", label="會議以外照計畫執行", points=None, max=r.deviation_points,
+                    note="客戶模式只在季度會議調整計畫，不計")
     off = [m.month for m in inp.months if m.deviated]
     points = next((step.points for step in r.deviation_steps if len(off) <= step.max_months), 0.0)
     return Part(key="deviation", label="會議以外照計畫執行", points=points, max=r.deviation_points,
