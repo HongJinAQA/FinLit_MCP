@@ -116,18 +116,18 @@ def cashflow(income: int, living: int, min_payments: int, rules: PlanRules) -> C
 
 
 def emergency_fund(liquid: int, outflow: int, rules: PlanRules) -> CalcResult:
-    """緊急預備金月數，以及距離最低與建議月數的差額（outflow 為每月必要流出：生活支出 + 最低還款）。"""
+    """緊急預備金月數，以及距離最低與建議月數的差額（outflow 為每月支出（生活支出＋最低還款））。"""
     months = ratio(liquid / outflow) if outflow > 0 else None
     gap_min = max(0, money(outflow * rules.emergency_months_min - liquid))
     gap_target = max(0, money(outflow * rules.emergency_months_target - liquid))
     formulas = [
-        FormulaStep(name="預備金月數", formula="流動資產 ÷ 每月必要流出",
+        FormulaStep(name="預備金月數", formula="流動資產 ÷ 每月支出（生活支出＋最低還款）",
                     substituted=f"{fmt(liquid)} ÷ {fmt(outflow)}", value=months if months is not None else 0.0),
         FormulaStep(name=f"距 {rules.emergency_months_min:g} 個月的差額",
-                    formula=f"每月必要流出 × {rules.emergency_months_min:g} − 流動資產",
+                    formula=f"每月支出 × {rules.emergency_months_min:g} − 流動資產",
                     substituted=f"{fmt(outflow)} × {rules.emergency_months_min:g} − {fmt(liquid)}", value=gap_min),
         FormulaStep(name=f"距 {rules.emergency_months_target:g} 個月的差額",
-                    formula=f"每月必要流出 × {rules.emergency_months_target:g} − 流動資產",
+                    formula=f"每月支出 × {rules.emergency_months_target:g} − 流動資產",
                     substituted=f"{fmt(outflow)} × {rules.emergency_months_target:g} − {fmt(liquid)}",
                     value=gap_target),
     ]
@@ -270,7 +270,7 @@ def investment_check(profile: PlanProfile, amount: int, rules: PlanRules) -> Cal
                     substituted=f"{fmt(amount)} ÷ {fmt(assets)}", value=share_assets or 0.0),
         FormulaStep(name="相當於幾個月結餘", formula="投入金額 ÷ 每月結餘",
                     substituted=f"{fmt(amount)} ÷ {fmt(surplus)}", value=surplus_months or 0.0),
-        FormulaStep(name="投入後預備金月數", formula="（流動資產 − 投入金額）÷ 每月必要流出",
+        FormulaStep(name="投入後預備金月數", formula="（流動資產 − 投入金額）÷ 每月支出（生活支出＋最低還款）",
                     substituted=f"({fmt(liquid)} − {fmt(amount)}) ÷ {fmt(outflow)}", value=after or 0.0),
     ]
     return _result("investment_check", {"profile": _profile_payload(profile), "amount": amount}, rules, data, formulas)
