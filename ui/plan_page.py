@@ -1348,6 +1348,7 @@ def learning_page(pid: str, state: flow.StepState) -> None:
 CALLER_LABELS = {
     "coordinator": "系統（回答前先查）", "intake": "資料蒐集員", "report_writer": "報告撰寫員",
     "alt_planner": "方案設計員", "tradeoff_writer": "取捨草擬員", "plan_grader": "評分員", "life_reviewer": "年終評等",
+    "meeting_brief": "會議摘要員",
 }
 
 

@@ -243,6 +243,14 @@ CREATE TABLE IF NOT EXISTS life_days (
   updated_at  TEXT    NOT NULL,
   PRIMARY KEY (profile_id, day)
 );
+-- 季度會議摘要（docs/spec/architecture_client.md 第 13.6 節，D-195）：每季只產生一次，範本也存；不是引擎的輸入
+CREATE TABLE IF NOT EXISTS life_meeting_briefs (
+  profile_id  TEXT    NOT NULL,
+  quarter     INTEGER NOT NULL,
+  brief_json  TEXT    NOT NULL,
+  created_at  TEXT    NOT NULL,
+  PRIMARY KEY (profile_id, quarter)
+);
 """
 
 # 舊版資料庫沒有的欄位：欄位名稱 → 型別；_connect() 發現缺少時以 ALTER TABLE 補上
@@ -1291,6 +1299,29 @@ def list_life_days(profile_id: str, first: int = 0, last: int | None = None) -> 
     return [_life_day_row(row) for row in rows]
 
 
+def save_meeting_brief(profile_id: str, quarter: int, brief: dict) -> None:
+    """寫入第 quarter 次季度會議的摘要；已經存在時不覆寫（只產生一次，D-195）。"""
+    with closing(_connect()) as conn, conn:
+        conn.execute("INSERT OR IGNORE INTO life_meeting_briefs (profile_id, quarter, brief_json, created_at)"
+                     " VALUES (?, ?, ?, ?)", (profile_id, quarter, _dumps(brief), _now()))
+
+
+def get_meeting_brief(profile_id: str, quarter: int) -> dict | None:
+    """讀取第 quarter 次季度會議的摘要；沒有時為 None。"""
+    with closing(_connect()) as conn:
+        row = conn.execute("SELECT brief_json FROM life_meeting_briefs WHERE profile_id = ? AND quarter = ?",
+                           (profile_id, quarter)).fetchone()
+    return None if row is None else json.loads(row["brief_json"])
+
+
+def list_meeting_briefs(profile_id: str) -> list[dict]:
+    """列出已存的季度會議摘要（依季度排序）。"""
+    with closing(_connect()) as conn:
+        rows = conn.execute("SELECT brief_json FROM life_meeting_briefs WHERE profile_id = ? ORDER BY quarter",
+                            (profile_id,)).fetchall()
+    return [json.loads(row["brief_json"]) for row in rows]
+
+
 def delete_life_data(profile_id: str) -> None:
     """刪除模擬財務人生的全部資料（重新開始模擬時使用）。"""
     with closing(_connect()) as conn, conn:
@@ -1298,7 +1329,7 @@ def delete_life_data(profile_id: str) -> None:
             conn.execute(f"DELETE FROM {table} WHERE profile_id = ?", (profile_id,))
 
 
-LIFE_TABLES = ("life_runs", "life_months", "life_reviews", "life_days")
+LIFE_TABLES = ("life_runs", "life_months", "life_reviews", "life_days", "life_meeting_briefs")
 PLAN_TABLES = ("plan_profiles", "plan_consents", "plan_sessions", "plan_scenarios", "plan_months",
                "plan_pending_changes", "plan_access_log", *LIFE_TABLES)
 

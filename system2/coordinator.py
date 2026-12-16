@@ -143,6 +143,7 @@ class TurnSettings(BaseModel):
     plan_client_prompt_file: str = "system2/prompts/plan_coach_v3.md"   # plan 模式第 1–5 步，替客戶規劃時
     life_prompt_file: str = "system2/prompts/life_coach_v2.md"   # plan 模式的模擬財務人生（flow.LIFE_STEP）
     life_client_prompt_file: str = "system2/prompts/life_coach_v3.md"   # 同上，客戶的模擬（life_prepare.coach_prompt）
+    life_self_prompt_file: str = "system2/prompts/life_coach_v2.md"     # 同上，self 模式的版本 2（D-214，核准前維持 v2）
     plan_audit_rules: list[str] = ["A1", "A2", "A3", "A5", "A6", "A10"]
     plan_max_llm_calls: int = 4
     plan_max_retries: int = 2
@@ -179,6 +180,8 @@ class TurnSettings(BaseModel):
             values["life_prompt_file"] = life["coach_prompt_file"]
         if "client_coach_prompt_file" in life:
             values["life_client_prompt_file"] = life["client_coach_prompt_file"]
+        if "self_coach_prompt_file" in life:
+            values["life_self_prompt_file"] = life["self_coach_prompt_file"]
         return cls(**values, audit=AuditParams.from_config(), guard=GuardParams.from_config(),
                    context=ContextParams.from_config())
 
@@ -485,7 +488,8 @@ def _messages(run: _Run, sheet: AnswerSheet, flags: GuardFlags, message: str) ->
     if req.mode == "plan" and (req.plan_step or 0) >= plan_prepare.LIFE_STEP:
         from system2.life_prepare import coach_prompt   # 延遲匯入：life_prepare 匯入了 plan_prepare
 
-        plan_prompt = coach_prompt(req.user_id, run.settings.life_prompt_file, run.settings.life_client_prompt_file)
+        plan_prompt = coach_prompt(req.user_id, run.settings.life_prompt_file, run.settings.life_client_prompt_file,
+                                   run.settings.life_self_prompt_file)
     prompt_file = {"coach": run.settings.coach_prompt_file, "plan": plan_prompt}.get(
         req.mode, run.settings.tutor_prompt_file)
     messages = build_messages(req.mode, load_prompt(prompt_file), sheet.records, message, req.history, flags,

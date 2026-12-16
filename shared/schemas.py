@@ -53,7 +53,9 @@ class ToolResult(BaseModel):
 
 
 # 經 MCP 讀取規劃資料的輔助 Agent（docs/spec/architecture_client.md 第 2.1 節）
-HelperName = Literal["intake", "report_writer", "alt_planner", "tradeoff_writer", "plan_grader", "life_reviewer"]
+# K11 新增 meeting_brief（會議摘要員，第 13.1 節）
+HelperName = Literal["intake", "report_writer", "alt_planner", "tradeoff_writer", "plan_grader", "life_reviewer",
+                     "meeting_brief"]
 
 
 class ToolCallRecord(BaseModel):

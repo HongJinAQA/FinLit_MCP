@@ -26,6 +26,7 @@ SERVER_NAME = "finlit-practice"
 SOURCE = "plan:practice"
 Caller = PlanCaller
 ReviewView = Literal["", "reviewer"]      # reviewer：年終評等，加上燈號門檻（docs/spec/architecture_client.md 第 2.1 節）
+QuarterView = Literal["", "brief"]       # brief：會議摘要員，加上客戶名稱與之前會議的落差（第 13.1 節）
 
 
 def _forbidden(tool: str, exc: CapabilityError) -> ToolResult:
@@ -195,7 +196,8 @@ def replay_counterfactual(day: int, option_id: str, cap: str = "", caller: Calle
 
 
 @tool_function(SOURCE)
-def get_quarter_review(quarter: int | None = None, cap: str = "", caller: Caller = "agent") -> ToolResult:
+def get_quarter_review(quarter: int | None = None, cap: str = "", caller: Caller = "agent",
+                       view: QuarterView = "") -> ToolResult:
     """讀取季度會議的當季摘要：預備金月數、儲蓄率、高利負債、客戶要求是否符合、目標進度與落差項目。
     不含投資漲跌與玩家寫的理由；沒有原始金額權限時不含金額。還沒到會議時回傳 NOT_FOUND。
 
@@ -203,6 +205,7 @@ def get_quarter_review(quarter: int | None = None, cap: str = "", caller: Caller
         quarter: 第幾次季度會議（1、2、3；省略時為最近一次）
         cap: 能力憑證（由系統綁定）
         caller: 呼叫者（由系統綁定）
+        view: 檢視方式（由系統綁定）
     """
     from shared.life import daily_service as daily
 
@@ -214,6 +217,8 @@ def get_quarter_review(quarter: int | None = None, cap: str = "", caller: Caller
     raw = has_raw(capability)
     try:
         data = daily.quarter_view(capability.pid, quarter, raw)
+        if view == "brief":
+            data = daily.quarter_brief(capability.pid, data)
     except life.LifeError as exc:
         return failed(tool, SOURCE, f"NOT_FOUND: {exc}")
     log_access(capability, tool, "R" if raw else "D", ["life_quarter"], None, caller)

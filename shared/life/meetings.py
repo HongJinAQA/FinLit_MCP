@@ -34,6 +34,11 @@ FLAG_LABELS: dict[str, str] = {
 DECISION_LABELS = {"keep": "維持原計畫", "adjust": "調整計畫"}
 
 
+def meeting_name(client: bool) -> str:
+    """季度會議的名稱：客戶模式「季度會議」，self 模式「季度自我檢視」（architecture_client.md 第 13.8 節）。"""
+    return "季度會議" if client else "季度自我檢視"
+
+
 def _start_point(state: DayState, ctx: DayContext) -> tuple[float | None, int]:
     """比較的起點：上次會議（第一次為開始時）的（預備金月數, 高利負債餘額）。"""
     if state.meetings:
@@ -164,7 +169,7 @@ def resolve_meeting(state: DayState, log: DayLog, answer: MeetingInput, ctx: Day
     if answer.decision == "adjust":
         state.allocation = state.plan_allocation = after
     state.meeting = None
-    text = f"第 {data.quarter} 次季度會議：{DECISION_LABELS[answer.decision]}"
+    text = f"第 {data.quarter} 次{meeting_name(ctx.client is not None)}：{DECISION_LABELS[answer.decision]}"
     log.actions.append(ActionRecord(kind="meeting", text=text))
     log.lines.append(DayLine(text=text, kind="action"))
     log.inputs.append(DayInput(kind="meeting", meeting=answer.model_copy(deep=True)))

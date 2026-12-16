@@ -440,6 +440,21 @@ def save_ai_review(profile_id: str, ai: dict) -> None:
     db.save_life_review(profile_id, year_end(profile_id).model_dump(), ai)
 
 
+def meeting_brief(profile_id: str, quarter: int) -> dict | None:
+    """已存的第 quarter 次季度會議摘要（architecture_client.md 第 13.6 節）；沒有時為 None。"""
+    return db.get_meeting_brief(profile_id, quarter)
+
+
+def save_meeting_brief(profile_id: str, quarter: int, data: dict) -> None:
+    """保存季度會議摘要；同一季已經有時不覆寫（只產生一次，D-195）。"""
+    db.save_meeting_brief(profile_id, quarter, data)
+
+
+def meeting_briefs(profile_id: str) -> dict[int, dict]:
+    """全部已存的季度會議摘要：季度 → 摘要。"""
+    return {int(b["quarter"]): b for b in db.list_meeting_briefs(profile_id)}
+
+
 def restart(profile_id: str) -> None:
     """刪除模擬資料，可以重新開始（計畫 v1 依目前第 4 步選定的方案）。"""
     db.delete_life_data(profile_id)

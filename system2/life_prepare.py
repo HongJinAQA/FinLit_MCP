@@ -21,6 +21,9 @@ DAY_NOTE = (f"使用者在第 {SHOWN_STEP} 步「模擬財務人生」的" + "�
 MEETING_NOTE = (f"使用者在第 {SHOWN_STEP} 步「模擬財務人生」的" + "第 {d} 天，正在開第 {q} 次季度會議，要決定維持或調整計畫，"
                 "並寫下理由。依 get_quarter_review 說明哪些要求符合、哪些項目和計畫有落差，再問他打算維持還是調整、理由是什麼；"
                 "不要說應該維持或應該調整。")
+SELF_MEETING_NOTE = (f"使用者在第 {SHOWN_STEP} 步「模擬財務人生」的" + "第 {d} 天，正在做第 {q} 次季度自我檢視，要決定維持或調整"
+                     "自己的計畫，並寫下理由。依 get_quarter_review 說明哪些項目和計畫有落差，再問他打算維持還是調整、理由是什麼；"
+                     "不要說應該維持或應該調整。")
 NOT_STARTED_NOTE = (f"使用者在第 {SHOWN_STEP} 步「模擬財務人生」，還沒開始模擬：說明接下來 365 天會怎麼進行"
                     "（每天自動前進、遇到選擇會暫停、可以隨時暫停調整），並請他確認計畫 v1。")
 YEAR_END_NOTE = "使用者已過完這一年，正在看年終資產盤點。依 get_life_review 的燈號與行為紀錄帶他複盤，不要更改評等。"
@@ -51,13 +54,16 @@ def counterfactual_enabled() -> bool:
         return True
 
 
-def coach_prompt(profile_id: str, default: str, client: str) -> str:
+def coach_prompt(profile_id: str, default: str, client: str, own: str | None = None) -> str:
     """第 6 步教練的提示詞檔（architecture_client.md 第 6 節）：客戶的模擬用 client（版本 2，或還沒開始）；
-    self 模式與版本 1 的舊存檔用 default。"""
+    self 模式的版本 2（或還沒開始）用 own（D-214 的 self 版；省略或核准前與 default 相同）；版本 1 的舊存檔用 default。"""
+    own = own or default
     if life.started(profile_id):
-        return client if life.engine_version(profile_id) >= 2 and life.profile_of(profile_id).is_client else default
+        if life.engine_version(profile_id) < 2:
+            return default
+        return client if life.profile_of(profile_id).is_client else own
     profile = plan_service.load_profile(profile_id)
-    return client if profile is not None and profile.is_client else default
+    return client if profile is not None and profile.is_client else own
 
 
 def prompt_version(profile_id: str) -> str | None:
@@ -66,7 +72,8 @@ def prompt_version(profile_id: str) -> str | None:
         from shared.config import load_config
 
         settings = load_config().life
-        file = coach_prompt(profile_id, settings.coach_prompt_file, settings.client_coach_prompt_file)
+        file = coach_prompt(profile_id, settings.coach_prompt_file, settings.client_coach_prompt_file,
+                            settings.self_coach_prompt_file)
     except Exception:  # noqa: BLE001 — 紀錄用，失敗時沿用 plan 的版本
         return None
     return PurePath(file).stem.replace("_", "-")
@@ -133,7 +140,8 @@ def prepare_life(caller: ToolCaller, profile_id: str, message: str, trigger: str
     elif finished:
         ctx.notes.append(YEAR_END_NOTE)
     elif meeting is not None and view is not None:
-        ctx.notes.append(MEETING_NOTE.format(d=view.state.day, q=meeting))
+        note = MEETING_NOTE if life.profile_of(profile_id).is_client else SELF_MEETING_NOTE    # 第 13.8 節
+        ctx.notes.append(note.format(d=view.state.day, q=meeting))
     elif view is not None:
         ctx.notes.append(DAY_NOTE.format(d=view.state.day, date=view.log.date_label if view.log else "還沒開始第 1 天"))
     else:
