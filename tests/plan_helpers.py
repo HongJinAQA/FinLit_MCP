@@ -61,6 +61,22 @@ def self_xiaochen() -> str:
     return pid
 
 
+def self_ready(values: list[str] | None = None) -> str:
+    """「用自己的數字」（和小陳相同的資料）走完第 1–5 步，回傳 profile_id；values 為第 2 步勾的「我在意的事」。"""
+    from shared.plan import flow, service
+
+    pid = self_xiaochen()
+    if values is not None:
+        service.save_profile(service.require_profile(pid).model_copy(update={"values": values}))
+    flow.complete_scope(pid, True)
+    finish_data(pid)
+    flow.ensure_report(pid)
+    flow.confirm_report(pid, True)
+    flow.choose_scenario(pid, two_scenarios(pid))
+    flow.submit_reason(pid, REASON)
+    return pid
+
+
 def write_profile(profile: PlanProfile) -> PlanProfile:
     """直接寫入資料庫：模擬改版前玩家改過數字的客戶檔案（service.save_profile 現在會拒絕）。"""
     from shared import db

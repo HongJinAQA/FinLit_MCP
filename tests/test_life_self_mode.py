@@ -14,11 +14,11 @@ from shared import db
 from shared.life import daily_env, replay, season
 from shared.life import daily_service as daily
 from shared.life.days import DayContext, DayLog, DayState
-from shared.plan import capability, flow
+from shared.plan import capability
 from shared.plan import service as plan_service
 from system2 import plan_answer
 from tests.life_v2_helpers import SELF, build_context, service_step, simulate_year
-from tests.plan_helpers import REASON, finish_data, ready_for_life, self_xiaochen, two_scenarios
+from tests.plan_helpers import ready_for_life, self_ready
 from tests.s2_helpers import setup_s2, teardown_s2
 
 
@@ -120,24 +120,10 @@ def s2(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
     teardown_s2()
 
 
-def _self_ready(values: list[str] | None = None) -> str:
-    """「用自己的數字」走完第 1–5 步；values 為第 2 步勾的「我在意的事」。"""
-    pid = self_xiaochen()
-    if values is not None:
-        plan_service.save_profile(plan_service.require_profile(pid).model_copy(update={"values": values}))
-    flow.complete_scope(pid, True)
-    finish_data(pid)
-    flow.ensure_report(pid)
-    flow.confirm_report(pid, True)
-    flow.choose_scenario(pid, two_scenarios(pid))
-    flow.submit_reason(pid, REASON)
-    return pid
-
-
 @pytest.mark.usefixtures("s2")
 def test_start_daily_snapshots_values_and_old_saves_default_to_empty() -> None:
     """開始模擬時把 values 快照進 plan_json；之後改檔案不影響；沒有這個欄位的舊 self 存檔為空清單、可以重跑一致。"""
-    pid = _self_ready(["family", "health"])
+    pid = self_ready(["family", "health"])
     daily.start_daily(pid, "0050")
     assert db.get_life_run(pid)["plan"]["values"] == ["family", "health"]
     plan_service.save_profile(plan_service.require_profile(pid).model_copy(update={"values": ["fun"]}))
@@ -146,7 +132,7 @@ def test_start_daily_snapshots_values_and_old_saves_default_to_empty() -> None:
     daily.start_daily(chen, "0050")
     assert db.get_life_run(chen)["plan"]["values"] == [] and daily.context(chen).client.values
 
-    old = _self_ready()
+    old = self_ready()
     daily.start_daily(old, "0050")
     for _ in range(40):
         service_step(old, -2)
@@ -216,7 +202,7 @@ def test_self_life_review_has_no_client_and_client_mode_keeps_name() -> None:
     from shared.plan.flow import LIFE_STEP
     from tests.life_v2_helpers import finish_year
 
-    me = _self_ready(["family"])
+    me = self_ready(["family"])
     daily.start_daily(me, "0050")
     finish_year(me, -2)
     cap = capability.issue(me, ["D"], LIFE_STEP, 60)
@@ -243,7 +229,7 @@ def test_review_fallback_picks_sentences_by_mode() -> None:
     def broken(*_args, **_kwargs):  # noqa: ANN002, ANN003, ANN202
         raise RuntimeError("down")
 
-    me = _self_ready(["health"])
+    me = self_ready(["health"])
     daily.start_daily(me, "0050")
     finish_year(me, -2)
     own = plan_answer.life_review(me, llm=broken, caller=caller())
@@ -268,7 +254,7 @@ def test_year_end_prompt_by_mode() -> None:
         plan_answer.life_review(pid, llm=llm, caller=caller())
         return llm.calls[0]["messages"][0]["content"], llm.calls[0]["messages"][1]["content"]
 
-    me = _self_ready(["friends"])
+    me = self_ready(["friends"])
     daily.start_daily(me, "0050")
     finish_year(me, -2)
     system, user = system_of(me)
