@@ -973,7 +973,7 @@ def _target_input(pid: str, profile: PlanProfile, state: flow.StepState, locked:
 
 
 def emergency_status(summary: dict, target: float) -> dict:
-    """預備金目標換算成金額（決策 D-141）：每月必要支出、目標金額、目前流動存款與還差多少。"""
+    """預備金目標換算成金額（決策 D-141）：每月支出（生活支出＋最低還款）、目標金額、目前流動存款與還差多少。"""
     months = summary["emergency_months"]
     liquid = summary["liquid_assets"]
     outflow = summary["outflow"]  # 直接用摘要的每月支出；不要用四捨五入過的月數反推（41,999 的錯誤）
@@ -1020,7 +1020,7 @@ def _user_editor(pid: str, profile: PlanProfile, state: flow.StepState, summary:
         target = _target_input(pid, profile, state, locked)
         status = emergency_status(summary, target)
         now = "—" if status["months"] is None else f"{status['months']:.1f} 個月"
-        st.caption(f"每月必要支出約 {money(status['outflow'])} × {target:g} 個月 = 目標金額 {money(status['goal_amount'])}；"
+        st.caption(f"每月支出（生活支出＋最低還款）約 {money(status['outflow'])} × {target:g} 個月 = 目標金額 {money(status['goal_amount'])}；"
                    f"目前流動存款 {money(status['liquid'])}（可撐 {now}）。")
         emergency = money_input("每月存預備金", int(start.emergency), "plan_s4_1_emergency", max_value=surplus,
                                 disabled=locked, help=slot_help(profile)["emergency"])

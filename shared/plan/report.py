@@ -68,7 +68,7 @@ def report_input(profile: PlanProfile, rules: PlanRules, raw: bool) -> dict:
 def _months_sentence(value: float | None, rules: PlanRules) -> str:
     """預備金月數與常見範圍的比較（只描述，不建議）。"""
     if value is None:
-        return "目前沒有每月必要支出的資料，無法計算預備金可撐幾個月。"
+        return "目前沒有每月支出（生活支出＋最低還款）的資料，無法計算預備金可撐幾個月。"
     lo, hi = rules.emergency_months_min, rules.emergency_months_target
     if value < lo:
         where = f"低於一般常見的 {lo:g} 到 {hi:g} 個月"
