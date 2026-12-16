@@ -87,6 +87,8 @@ def test_start_page_shows_client_cards_and_self_mode_below() -> None:
     box.button[0].click().run()
     assert not app.exception and any("服務範圍" in m.value and "不含個別商品、保險與稅務規劃" in m.value for m in app.markdown)
     assert not any("之後的主題" in m.value or "客戶" in m.value for m in app.markdown)
+    scope = next(m.value for m in app.markdown if "這次服務範圍**" in m.value)  # 拿掉「現金流」「負債」（role_separation_plan.md 第 3.6 節）
+    assert "緊急預備金、目標儲蓄與小額投資的資金配置" in scope and "現金流" not in scope and "負債" not in scope
 
 
 def test_client_pages_never_call_client_data_yours() -> None:

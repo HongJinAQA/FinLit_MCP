@@ -318,7 +318,7 @@ def step_hint(pid: str, step: int) -> str:
     return STEP_HINTS[step]
 
 
-SCOPE_TEXT = "現金流、負債、緊急預備金、目標儲蓄與小額投資的資金配置；不含個別商品、保險與稅務規劃"
+SCOPE_TEXT = "緊急預備金、目標儲蓄與小額投資的資金配置；不含個別商品、保險與稅務規劃"
 
 
 def step1(pid: str, profile: PlanProfile, state: flow.StepState) -> None:
