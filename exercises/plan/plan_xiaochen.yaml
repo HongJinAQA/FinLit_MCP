@@ -30,6 +30,7 @@ client:
   opening: 我想趁年輕開始投資，可是卡債還沒還完，戶頭也不能太空。
   values: [growth, stability]
   spending: frugal
+  dca_code: "0050"            # 定期定額標的（版本 2 的 ETF A，市值型；D-199）
   requirements:
     - {id: invest_start, kind: slot_min, slot: invest, amount: 1000, text: "想從現在開始投資，每月至少投入 1,000 元"}
     - {id: cash_floor, kind: min_cash, amount: 30000, text: "戶頭裡至少要留 30,000 元"}

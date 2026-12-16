@@ -85,8 +85,9 @@ def test_new_run_stores_version_and_client() -> None:
     assert life.rules_for(pid).version == "life-rules-2026.2" and life.market_for(pid).codes() == ctx.market.codes()
     assert daily.today(pid).engine_version == 2
     assert {"2330", "2022"} <= set(life.load_market().blind_terms()[0])
-    with pytest.raises(life.LifeError, match="標的不存在"):
-        daily.start_daily(ready_for_life(), "2330")
+    other = ready_for_life()
+    daily.start_daily(other, "2330")          # 客戶模式忽略標的參數，一律用客戶資料的 ETF A（第 12.2 節）
+    assert daily.current_dca(other) == "0050"
 
 
 def test_meeting_stops_time_and_works_in_any_order() -> None:
@@ -117,7 +118,9 @@ def test_meeting_stops_time_and_works_in_any_order() -> None:
 
 
 def _play_mixed_year(pid: str) -> None:
-    """過完一年：輪流選不同選項、偶爾自己寫、下單、存錢；會議先調整、再維持、再調整。"""
+    """過完一年：輪流選不同選項、偶爾自己寫、下單、存錢；會議先調整、再維持、再調整。
+
+    客戶模式在 K10 起不能自己寫、下單與存錢；呼叫者用 legacy_service 模擬改版前的服務（第 12.8 節）。"""
     ctx = daily.context(pid)
     count = 0
     while not life.finished(pid):
@@ -143,9 +146,17 @@ def _play_mixed_year(pid: str) -> None:
             return
 
 
+@pytest.fixture
+def legacy_service(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """改版前（K10 以前）的服務：客戶模式也可以自己寫、下單與暫停調整（限制只在 daily_service，D-198）。"""
+    monkeypatch.setattr(daily, "client_mode", lambda _ctx: False)
+    yield
+    monkeypatch.undo()
+
+
 @pytest.mark.parametrize("persona", CLIENTS)
-def test_replaying_original_inputs_is_exact(persona: str) -> None:
-    """四位客戶經過服務過完一年（含兩次調整的會議、下單、自己寫）：照原輸入重跑的每一天都和存檔相同，exact 為真。"""
+def test_replaying_original_inputs_is_exact(persona: str, legacy_service: None) -> None:
+    """改版前的客戶存檔：四位客戶過完一年（含兩次調整的會議、下單、自己寫）；照原輸入重跑的每一天都和存檔相同，exact 為真。"""
     pid = _started(persona)
     _play_mixed_year(pid)
     ctx, day0, logs, end, route = _replayed(pid)
@@ -250,7 +261,7 @@ def test_quarter_review_layers(persona: str) -> None:
 
     daily.meet(pid, view.state.day, view.version, _adjusted(pid))
     later = daily.today(pid)
-    if later.cash > 100:
+    with pytest.raises(life.LifeError, match="客戶自己操作"):          # 客戶模式沒有暫停調整（第 12.3 節）
         daily.act(pid, later.state.day, later.version, DayAction(kind="save", amount=100))
     done = finlit_practice.get_quarter_review(cap=_cap(pid, ["D", "R"])).data
     assert done["status"] == "done" and done["decision"] == "adjust"
@@ -259,7 +270,7 @@ def test_quarter_review_layers(persona: str) -> None:
     assert "祕密" not in str(done) and "祕密" not in str(finlit_practice.get_life_day(cap=_cap(pid, ["D", "R"])).data)
     _to_meeting(pid, 2)
     second = finlit_practice.get_quarter_review(cap=_cap(pid, ["D"])).data
-    assert second["quarter"] == 2 and second["previous"] == [{"quarter": 1, "decision": "adjust"}]
+    assert second["quarter"] == 2 and second["previous"] == [{"quarter": 1, "decision": "adjust", "prepaid": False}]
     assert second["emergency_months_start"] == data["emergency_months_now"]
     assert finlit_practice.get_quarter_review(quarter=1, cap=_cap(pid, ["D"])).data["status"] == "done"
     rows = [r for r in db.list_plan_access(pid, 50) if r["tool"] == "get_quarter_review"]
