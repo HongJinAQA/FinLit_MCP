@@ -128,17 +128,36 @@ def _requirements_helped(data: QuarterData, ctx: DayContext, before: Allocation,
     return True
 
 
-def resolved_flags(data: QuarterData, ctx: DayContext, before: Allocation, after: Allocation) -> list[FlagKey]:
-    """這次調整有增加相關用途的落差；維持時為空。"""
+def resolved_flags(data: QuarterData, ctx: DayContext, before: Allocation, after: Allocation,
+                   prepaid: int = 0) -> list[FlagKey]:
+    """這次調整有增加相關用途、或提前還款（prepaid > 0）處理了的落差；維持且沒有提前還款時為空。
+
+    提前還高利負債算處理了「高利負債沒有減少」與「動用信用卡循環」（architecture_client.md 第 12.5 節）。
+    """
+    if after == before and prepaid <= 0:
+        return []
     more_cash = after.emergency > before.emergency or after.total() < before.total()
     helped: dict[FlagKey, bool] = {
-        "requirement_unmet": _requirements_helped(data, ctx, before, after),
+        "requirement_unmet": after != before and _requirements_helped(data, ctx, before, after),
         "emergency_down": more_cash,
         "goal_behind": after.goal > before.goal,
-        "revolving": more_cash or after.debt_extra > before.debt_extra,
-        "high_interest_left": after.debt_extra > before.debt_extra,
+        "revolving": more_cash or after.debt_extra > before.debt_extra or prepaid > 0,
+        "high_interest_left": after.debt_extra > before.debt_extra or prepaid > 0,
     }
     return [key for key in data.flags if helped[key]]
+
+
+def _check_prepay(state: DayState, answer: MeetingInput, ctx: DayContext) -> None:
+    """會議中提前還款的檢查（第 12.5 節）：只在客戶模式、只能還高利負債、不超過現金與該筆餘額；不合法時丟出 DayError。"""
+    if ctx.client is None:
+        raise DayError("自我檢視時可以隨時在「存錢與還款」還款")
+    debt = next((d for d in state.life.debts if d.name == answer.prepay_debt), None)
+    if debt is None or not debt.high_interest:
+        raise DayError("只能提前還高利負債")
+    if answer.prepay > state.life.cash:
+        raise DayError(f"現金只有 {state.life.cash:,} 元")
+    if answer.prepay > debt.balance:
+        raise DayError(f"「{debt.name}」只剩 {debt.balance:,} 元")
 
 
 def resolve_meeting(state: DayState, log: DayLog, answer: MeetingInput, ctx: DayContext) -> tuple[DayState, DayLog]:
@@ -148,7 +167,9 @@ def resolve_meeting(state: DayState, log: DayLog, answer: MeetingInput, ctx: Day
     reason = answer.reason.strip()
     if not REASON_MIN <= len(reason) <= REASON_MAX:
         raise DayError(f"請用 {REASON_MIN}–{REASON_MAX} 個字寫下理由")
-    data = quarter_data(state, ctx, state.meeting)
+    if answer.prepay > 0:
+        _check_prepay(state, answer, ctx)
+    data = quarter_data(state, ctx, state.meeting)      # 落差在提前還款之前判斷（開會時看到的數字）
     before = after = state.allocation
     if answer.decision == "adjust":
         if answer.allocation is None or answer.allocation == before:
@@ -158,13 +179,19 @@ def resolve_meeting(state: DayState, log: DayLog, answer: MeetingInput, ctx: Day
             raise DayError(f"分配合計 {answer.allocation.total():,} 元超過目前每月結餘 {limit:,} 元")
         after = answer.allocation
     state, log = state.model_copy(deep=True), log.model_copy(deep=True)
+    prepaid = 0
+    if answer.prepay > 0:
+        prepaid = -days._repay(state, answer.prepay_debt, answer.prepay).amount   # 不超過現金，不會觸發 _settle_negative
     state.meetings.append(MeetingRecord(quarter=data.quarter, decision=answer.decision, reason=reason, before=before,
                                         after=after, flags=data.flags, data=data,
-                                        resolved_flags=resolved_flags(data, ctx, before, after) if after != before else []))
+                                        resolved_flags=resolved_flags(data, ctx, before, after, prepaid),
+                                        prepaid=prepaid, prepay_debt=answer.prepay_debt if prepaid else None))
     if answer.decision == "adjust":
         state.allocation = state.plan_allocation = after
     state.meeting = None
     text = f"第 {data.quarter} 次季度會議：{DECISION_LABELS[answer.decision]}"
+    if prepaid:
+        text += f"；{days.client_name(ctx)}照你的建議，提前還「{answer.prepay_debt}」{prepaid:,} 元"
     log.actions.append(ActionRecord(kind="meeting", text=text))
     log.lines.append(DayLine(text=text, kind="action"))
     log.inputs.append(DayInput(kind="meeting", meeting=answer.model_copy(deep=True)))
