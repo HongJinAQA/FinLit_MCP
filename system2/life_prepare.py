@@ -21,6 +21,9 @@ DAY_NOTE = (f"使用者在第 {SHOWN_STEP} 步「模擬財務人生」的" + "�
 MEETING_NOTE = (f"使用者在第 {SHOWN_STEP} 步「模擬財務人生」的" + "第 {d} 天，正在開第 {q} 次季度會議，要決定維持或調整計畫，"
                 "並寫下理由。依 get_quarter_review 說明哪些要求符合、哪些項目和計畫有落差，再問他打算維持還是調整、理由是什麼；"
                 "不要說應該維持或應該調整。")
+SELF_MEETING_NOTE = (f"使用者在第 {SHOWN_STEP} 步「模擬財務人生」的" + "第 {d} 天，正在做第 {q} 次季度自我檢視，要決定維持或調整"
+                     "自己的計畫，並寫下理由。依 get_quarter_review 說明哪些項目和計畫有落差，再問他打算維持還是調整、理由是什麼；"
+                     "不要說應該維持或應該調整。")
 NOT_STARTED_NOTE = (f"使用者在第 {SHOWN_STEP} 步「模擬財務人生」，還沒開始模擬：說明接下來 365 天會怎麼進行"
                     "（每天自動前進、遇到選擇會暫停、可以隨時暫停調整），並請他確認計畫 v1。")
 YEAR_END_NOTE = "使用者已過完這一年，正在看年終資產盤點。依 get_life_review 的燈號與行為紀錄帶他複盤，不要更改評等。"
@@ -133,7 +136,8 @@ def prepare_life(caller: ToolCaller, profile_id: str, message: str, trigger: str
     elif finished:
         ctx.notes.append(YEAR_END_NOTE)
     elif meeting is not None and view is not None:
-        ctx.notes.append(MEETING_NOTE.format(d=view.state.day, q=meeting))
+        note = MEETING_NOTE if life.profile_of(profile_id).is_client else SELF_MEETING_NOTE    # 第 13.8 節
+        ctx.notes.append(note.format(d=view.state.day, q=meeting))
     elif view is not None:
         ctx.notes.append(DAY_NOTE.format(d=view.state.day, date=view.log.date_label if view.log else "還沒開始第 1 天"))
     else:

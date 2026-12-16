@@ -39,6 +39,7 @@ def temp_db(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
     monkeypatch.setattr(entry, "plan_prefetch_opening", lambda *a, **k: None)
     monkeypatch.setattr(entry, "plan_cached_opening", lambda *a, **k: None)
     monkeypatch.setattr(entry, "life_review", _template_review)
+    monkeypatch.setattr(entry, "life_meeting_brief", _fake_brief)
     yield
     load_config.cache_clear()
 
@@ -51,6 +52,14 @@ def _template_review(pid: str, rerun: bool = False) -> dict:
     data = life_reviewer.template(review.review_input(life.year_end(pid))).model_dump() | {"runs": 1}
     life.save_ai_review(pid, data)
     return data
+
+
+def _fake_brief(pid: str, quarter: int | None = None, caller: object = None) -> dict | None:
+    """假的會議摘要：同一條 Coordinator 流程，但 LLM 一律回傳無法解析的文字，最後用範本並保存（不連網）。"""
+    from system2 import plan_answer
+    from tests.fakes import FakeLLM
+
+    return plan_answer.meeting_brief(pid, quarter, llm=FakeLLM(["不是 JSON"]))
 
 
 def _app(pid: str) -> AppTest:
@@ -862,3 +871,68 @@ def test_version_one_run_finishes_on_screen(monkeypatch: pytest.MonkeyPatch) -> 
     assert "流動性" in text and "參考等第" in text and "只看燈號" in text
     _button(app, "重跑這一年").click().run()
     assert not app.exception and "軌跡比較" in _page_text(app)
+
+
+# ---------------------------------------------------------------- 會議摘要與季度自我檢視（architecture_client.md 第 13.7、13.8 節）
+
+
+def _self_meeting_app() -> tuple[AppTest, str]:
+    """「用自己的數字」走到第 1 次季度自我檢視，再打開畫面。"""
+    from tests.plan_helpers import REASON, finish_data, self_xiaochen, two_scenarios
+
+    pid = self_xiaochen()
+    flow.complete_scope(pid, True)
+    finish_data(pid)
+    flow.ensure_report(pid)
+    flow.confirm_report(pid, True)
+    flow.choose_scenario(pid, two_scenarios(pid))
+    flow.submit_reason(pid, REASON)
+    flow.go_to(pid, LIFE_STEP)
+    daily.start_daily(pid, None)
+    while (state := daily.today(pid).state).meeting is None or state.pending is not None:
+        service_step(pid)
+    return _app(pid), pid
+
+
+def test_meeting_page_shows_supervisor_brief_once() -> None:
+    """客戶模式：會議頁有標示督導的會議摘要（範本時加註）與查看依據；重新整理不重新產生；完成後在目前總結看得到。"""
+    from shared import db
+
+    app, pid = _meeting_app()
+    text = _page_text(app)
+    stored = db.get_meeting_brief(pid, 1)
+    assert stored is not None and stored["source"] == "template"
+    assert "🧑‍🏫 督導的會議摘要" in text and "AI 督導依這一季的數字與你的規劃建議書整理" in text
+    assert "（AI 暫時無法使用，以下為系統依本季數字整理的摘要）" in text and stored["questions"][0] in text
+    assert "查看依據" in [e.label for e in app.expander]
+    app.run()
+    assert db.list_meeting_briefs(pid) == [stored]
+    assert _hold_meeting(app, pid)
+    _button(app, "📋 目前總結").click().run()
+    assert "第 1 次的會議摘要" in [e.label for e in app.expander]
+
+
+def test_self_meeting_is_a_quarterly_self_review() -> None:
+    """self 模式：「季度自我檢視」的標題、說明、理由欄與按鈕，教練的自我檢視摘要；會議頁看不到「客戶」與「督導」；
+    流水帳寫「季度自我檢視」。"""
+    app, pid = _self_meeting_app()
+    text = _page_text(app)
+    assert "🪞 第 1 次季度自我檢視" in text and "🧑‍🏫 教練的自我檢視摘要" in text and "你的規劃書整理" in text
+    assert "今天要做季度自我檢視，時間暫停中。完成後才會繼續前進。" in text and "問教練" in text
+    assert app.text_area(key="life_meeting_reason_1").placeholder == "根據這一季的哪些數據或你在意的事做這個決定？"
+    shown = text.replace("換一位客戶或重新開始", "")       # 規劃頁共用的按鈕，不屬於第 13 節（交給其他里程碑）
+    assert "客戶" not in shown and "督導" not in shown and "第 1 次季度會議" not in shown
+    app.radio(key="life_meeting_decision_1").set_value("keep").run()
+    app.text_area(key="life_meeting_reason_1").set_value("預備金和目標都看過了").run()
+    _button(app, "完成自我檢視").click().run()
+    assert daily.today(pid).state.meeting is None, [e.value for e in app.error]
+    lines = [line.text for row in db_days(pid) for line in row.lines]
+    assert "第 1 次季度自我檢視：維持原計畫" in lines
+
+
+def db_days(pid: str) -> list:
+    """每一天的流水帳。"""
+    from shared import db
+    from shared.life.days import DayLog
+
+    return [DayLog(**row["log"]) for row in db.list_life_days(pid)[1:]]

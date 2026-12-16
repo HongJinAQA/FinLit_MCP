@@ -168,9 +168,10 @@ def start_page(pid: str, profile: PlanProfile) -> None:
                 "日期只顯示「第 m 個月第 d 天」，年底才揭曉。")
     st.markdown("- **15–20 題重要事件**：遇到時時間會停下來等你選，每一題都可以「自己寫」做法；"
                 "三餐、聚餐這類小事會自動處理，記在流水帳。\n"
-                "- **3 次季度會議**（第 3、6、9 個月底）：看這一季的數據，決定維持或調整計畫，並寫下一句理由。\n"
+                + ("- **3 次季度會議**（第 3、6、9 個月底）：看這一季的數據，決定維持或調整計畫，並寫下一句理由。\n" if client else
+                   "- **3 次季度自我檢視**（第 3、6、9 個月底）：停下來看這一季的數據，決定維持或調整，並寫下一句理由。\n") +
                 "- 需要時可以按「⏸ 暫停並調整」或「📈 下單買賣」：買賣 ETF、存錢、還款。"
-                "在季度會議之外改每月分配，算是離開計畫。")
+                f"在{meetings.meeting_name(client)}之外改每月分配，算是離開計畫。")
     allocation = flow.chosen_allocation(pid)
     if allocation is None:
         st.warning("請先在第 4 步選定一個方案。")
@@ -427,7 +428,10 @@ def _controls(pid: str, view: daily.TodayView) -> None:
     if view.state.pending is not None:
         st.caption("⏸ 有事件需要你做選擇，時間暫停中。選擇之前也可以按「📈 下單買賣」或「暫停並調整」。")
     elif view.state.meeting is not None:
-        st.caption("⏸ 今天要開季度會議，時間暫停中。完成會議後才會繼續前進。")
+        if plan_service.require_profile(pid).is_client:
+            st.caption("⏸ 今天要開季度會議，時間暫停中。完成會議後才會繼續前進。")
+        else:
+            st.caption("⏸ 今天要做季度自我檢視，時間暫停中。完成後才會繼續前進。")
     elif running:
         pace = "平淡的日子一次帶過、" if _skip_quiet() else ""
         st.caption(f"▶ 自動前進中（{pace}每 {_speed():g} 秒一步）。")
@@ -468,7 +472,7 @@ def _summary(pid: str) -> None:
                 f"- 第 {m} 個月：{BEHAVIOR_LABELS.get(b, b)}" for m, b in s.behaviors))
         top = "、".join(f"{t['title']} {t['count']} 次" for t in s.top_events) or "—"
         st.markdown(f"**選擇**：做了 {s.choices} 次選擇（其中 {s.free_choices} 次自己寫），最常遇到：{top}")
-        _past_meetings(daily.today(pid).state.meetings)
+        _past_meetings(daily.today(pid).state.meetings, pid)
         c1, c2 = st.columns(2)
         coach = "督導" if plan_service.require_profile(pid).is_client else "教練"
         if c1.button(f"請{coach}幫我總結", key=f"life_summary_coach_{s.day}"):
@@ -510,7 +514,10 @@ def _choice(pid: str, view: daily.TodayView) -> None:
         tag = f"　`{pending.category}`" if pending.category else ""
         st.markdown(f"#### 🃏 {pending.title}{tag}")
         if view.state.meeting is not None:
-            st.caption(f"今天也是第 {view.state.meeting} 次季度會議的日子：先完成這個選擇，接著開會。")
+            if plan_service.require_profile(pid).is_client:
+                st.caption(f"今天也是第 {view.state.meeting} 次季度會議的日子：先完成這個選擇，接著開會。")
+            else:
+                st.caption(f"今天也是第 {view.state.meeting} 次季度自我檢視的日子：先完成這個選擇，接著做自我檢視。")
         st.markdown(pending.text)
         labels = [o["label"] for o in pending.options]
         picked = st.radio("你的選擇", labels, index=None, key=f"life_choice_{day}")
@@ -569,7 +576,8 @@ def _quarter_summary(pid: str, view: daily.TodayView, quarter: dict) -> None:
     """本季摘要：預備金、儲蓄率、高利負債、目標進度、客戶要求、落差與自動處理的事；只陳述數據。"""
     high = HIGH_INTEREST_TEXT[quarter["high_interest"]]
     left = view.state.life.high_interest_left
-    since = "上次會議" if quarter["previous"] else "年初"
+    last = "上次會議" if plan_service.require_profile(pid).is_client else "上次自我檢視"
+    since = last if quarter["previous"] else "年初"
     stat_cards([
         ("預備金", months_text(quarter["emergency_months_now"]),
          f"{since} {months_text(quarter['emergency_months_start'])}，目標 {quarter['emergency_target_months']:g} 個月"),
@@ -617,23 +625,62 @@ def _meeting_allocation(view: daily.TodayView, limit: int) -> tuple[Allocation, 
     return picked, valid
 
 
+BRIEF_TITLES = {True: "🧑‍🏫 督導的會議摘要", False: "🧑‍🏫 教練的自我檢視摘要"}
+BRIEF_NOTES = {True: "AI 督導依這一季的數字與你的規劃建議書整理，不替你決定維持或調整；數字已由程式查核。",
+               False: "AI 教練依這一季的數字與你的規劃書整理，不替你決定維持或調整；數字已由程式查核。"}
+BRIEF_STAGES = ["讀取這一季的數據…", "AI 正在對照你的規劃書…", "程式檢查摘要中的數字…"]
+
+
+def brief_markdown(brief: dict) -> str:
+    """會議摘要的內容：summary 一段、questions 條列；範本時加註。"""
+    from system2.agents.meeting_brief import TEMPLATE_NOTE
+
+    note = f"{TEMPLATE_NOTE}  \n" if brief.get("source") == "template" else ""
+    return note + plain_text(brief["summary"]) + "\n\n" + "\n".join(f"- {plain_text(q)}" for q in brief["questions"])
+
+
+def _meeting_brief(pid: str, client: bool) -> None:
+    """會議頁的 AI 摘要（architecture_client.md 第 13.7 節）：第一次進入時產生並保存，之後只讀；沒有「重新產生」。"""
+    from shared import entry
+
+    n = daily.today(pid).state.meeting
+    brief = life.meeting_brief(pid, n) if n is not None else None
+    if brief is None:
+        brief = run_with_progress(lambda: entry.life_meeting_brief(pid), BRIEF_STAGES, expected=8)
+    with st.container(border=True, key="life_meeting_brief"):
+        st.markdown(f"**{BRIEF_TITLES[client]}**")
+        st.caption(BRIEF_NOTES[client])
+        if brief is None:
+            st.caption("摘要暫時無法產生。")
+            return
+        st.markdown(brief_markdown(brief))
+        with st.expander("查看依據"):
+            status = "成功" if brief.get("tool_status") == "ok" else "無法取得，改用系統的數字"
+            st.markdown(f"- get_quarter_review（finlit-practice）：{status}  \n"
+                        f"- 數字已查核 {brief.get('numbers', 0)}/{brief.get('numbers', 0)}")
+
+
 def _meeting(pid: str, view: daily.TodayView) -> None:
-    """季度會議：本季摘要 → 維持或調整 → 一句理由 → 送出；可以問督導。畫面不說哪一個決定比較好。"""
+    """季度會議（self 為季度自我檢視）：本季摘要 → AI 摘要 → 維持或調整 → 一句理由 → 送出；可以問督導／教練。
+    畫面不說哪一個決定比較好。"""
     n, day = view.state.meeting, view.state.day
     assert n is not None
+    client = plan_service.require_profile(pid).is_client
     with st.container(border=True, key="life_meeting"):
-        st.markdown(f"#### 🤝 第 {n} 次季度會議")
+        st.markdown(f"#### 🤝 第 {n} 次季度會議" if client else f"#### 🪞 第 {n} 次季度自我檢視")
         _quarter_summary(pid, view, daily.quarter_view(pid, raw=True))
-        decision = st.radio("這次會議的決定", list(MEETING_DECISIONS), index=None, horizontal=True,
+        _meeting_brief(pid, client)
+        decision = st.radio("這次會議的決定" if client else "這次自我檢視的決定", list(MEETING_DECISIONS), index=None, horizontal=True,
                             format_func=MEETING_DECISIONS.get, key=f"life_meeting_decision_{n}")
         allocation, valid = None, True
         if decision == "adjust":
             allocation, valid = _meeting_allocation(view, daily.meeting_limit(pid))
         reason = st.text_area(f"用一句話寫下理由（{meetings.REASON_MIN}–{meetings.REASON_MAX} 個字）",
                               max_chars=meetings.REASON_MAX, height=80, key=f"life_meeting_reason_{n}",
-                              placeholder="根據這一季的哪些數據或客戶的要求做這個決定？")
+                              placeholder="根據這一季的哪些數據或客戶的要求做這個決定？" if client
+                              else "根據這一季的哪些數據或你在意的事做這個決定？")
         c1, c2 = st.columns(2)
-        if c1.button("完成會議", key=f"life_meeting_go_{n}", type="primary", width="stretch"):
+        if c1.button("完成會議" if client else "完成自我檢視", key=f"life_meeting_go_{n}", type="primary", width="stretch"):
             if decision is None:
                 st.error("請先選擇維持原計畫或調整分配")
             elif not valid:
@@ -647,11 +694,11 @@ def _meeting(pid: str, view: daily.TodayView) -> None:
                 else:
                     st.session_state["life_last_tick"] = time.time()
                     st.rerun()
-        label = "問督導" if plan_service.require_profile(pid).is_client else "問教練"
+        label = "問督導" if client else "問教練"
         if c2.button(label, key=f"life_meeting_ask_{n}", width="stretch"):
             from ui.plan_page import ask_coach
 
-            ask_coach("step_feedback", f"第 {n} 次季度會議：請幫我看這一季的數據，有哪些地方是我做決定前要先想清楚的？")
+            ask_coach("step_feedback", f"第 {n} 次{meetings.meeting_name(client)}：請幫我看這一季的數據，有哪些地方是我做決定前要先想清楚的？")
             st.rerun()
 
 
@@ -666,10 +713,17 @@ def meeting_lines(records: list[MeetingRecord]) -> list[str]:
     return lines
 
 
-def _past_meetings(records: list[MeetingRecord]) -> None:
-    """已完成的季度會議（目前總結與年終盤點）。"""
-    if records:
-        st.markdown("**季度會議**  \n" + "  \n".join(meeting_lines(records)))
+def _past_meetings(records: list[MeetingRecord], pid: str) -> None:
+    """已完成的季度會議（self 為季度自我檢視；目前總結與年終盤點），下方是已存的會議摘要（只讀，第 13.7 節）。"""
+    if not records:
+        return
+    client = plan_service.require_profile(pid).is_client
+    st.markdown(f"**{meetings.meeting_name(client)}**  \n" + "  \n".join(meeting_lines(records)))
+    briefs = life.meeting_briefs(pid)
+    for m in records:
+        if m.quarter in briefs:
+            with st.expander(f"第 {m.quarter} 次的{'會議' if client else '自我檢視'}摘要"):
+                st.markdown(brief_markdown(briefs[m.quarter]))
 
 
 # ---------------------------------------------------------------- 今天與流水帳
@@ -833,8 +887,9 @@ def _allocation_tab(pid: str, view: daily.TodayView) -> None:
     """改之後每月的分配；規則版本 2 說明在季度會議之外修改算是離開計畫。"""
     day = view.state.day
     if view.engine_version >= 2:
-        st.caption("在季度會議之外改分配，算是離開計畫：和計畫差太多的月份會記為「偏離計畫」。要正式修改計畫，"
-                   "等季度會議時再調整。下一個發薪日起生效；想多還負債，用「存錢與還款」。")
+        name = meetings.meeting_name(plan_service.require_profile(pid).is_client)
+        st.caption(f"在{name}之外改分配，算是離開計畫：和計畫差太多的月份會記為「偏離計畫」。要正式修改計畫，"
+                   f"等{name}時再調整。下一個發薪日起生效；想多還負債，用「存錢與還款」。")
     else:
         st.caption("下一個發薪日起生效。和計畫 v1 差太多時，那個月會記為「偏離計畫」。想多還負債，用「存錢與還款」。")
     current = view.state.allocation
@@ -1013,7 +1068,7 @@ def year_end_page(pid: str) -> None:
                 st.markdown(f"- 第 {b.month} 個月：{BEHAVIOR_LABELS.get(b.id, b.id)}")
     _year_summary(pid)
     if daily.is_daily(pid):
-        _past_meetings(daily.today(pid).state.meetings)
+        _past_meetings(daily.today(pid).state.meetings, pid)
     _what_if(pid)
     st.markdown("**年初與年底的資產負債表**")
     s, e = review.start_sheet, review.end_sheet
@@ -1258,7 +1313,7 @@ def full_plan_markdown(pid: str) -> str:
         parts.append(f"\n合計：{total}")
     records = daily.today(pid).state.meetings if daily.is_daily(pid) else []
     if records:
-        parts += ["\n季度會議：\n", *meeting_lines(records)]
+        parts += [f"\n{meetings.meeting_name(plan_service.require_profile(pid).is_client)}：\n", *meeting_lines(records)]
     parts.append("\n投資行為紀錄（只記錄，不亮燈、不影響等第）：\n")
     parts += invest_lines(review)
     parts.append(f"\n參考等第：{review.reference_grade}")

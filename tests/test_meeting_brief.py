@@ -366,3 +366,22 @@ def test_replay_is_exact_with_stored_briefs() -> None:
     rows = db.list_life_days(pid)[1:]
     assert all(DayState(**row["state"]) == s and DayLog(**row["log"]) == lg
                for row, s, lg in zip(rows, route.states, route.logs, strict=True))
+
+
+# ---------------------------------------------------------------- self：季度自我檢視（第 13.8 節）
+
+
+def test_self_review_journal_and_coach_note() -> None:
+    """self 的流水帳寫「第 n 次季度自我檢視」，第 6 步教練的步驟說明也是自我檢視；客戶模式照舊是季度會議。"""
+    own, client = _started("self"), _started("plan_amei")
+    for pid in (own, client):
+        _to_meeting(pid, 1)
+    llm = FakeLLM(["你最在意哪一點？"])
+    plan_answer.plan_reply(own, "s1", LIFE_STEP, "chat", "這次要看什麼", [], caller=caller(), llm=llm)
+    sent = "\n".join(m["content"] for m in llm.calls[0]["messages"])
+    assert "第 1 次季度自我檢視" in sent and "季度會議" not in sent
+    for pid, word in ((own, "季度自我檢視"), (client, "季度會議")):
+        view = daily.today(pid)
+        daily.meet(pid, view.state.day, view.version, MeetingInput(decision="keep", reason="照原本的計畫進行"))
+        assert f"第 1 次{word}：維持原計畫" in [line.text for line in daily.today(pid).log.lines]
+
