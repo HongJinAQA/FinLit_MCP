@@ -15,6 +15,7 @@ from typing import Callable, Literal
 
 from pydantic import BaseModel
 
+from servers.plan_common import CLIENT_PROFILE_REFUSED
 from shared.config import PROJECT_ROOT
 from shared.db import AuditEventRecord
 from shared.llm_client import LLMError, LLMFn, LLMUsage, QuotaExceededError
@@ -58,6 +59,11 @@ SUMMARY_NOTE = ("財務摘要：get_plan_summary 的工具結果是這位使用�
                 "②high_interest_first 為 true 時一定要寫「你有 N 筆高利負債 [n]」，N 照抄 high_interest_count；"
                 "③引用知識庫中緊急預備金的常見參考範圍並標 [n]（「知識庫的常見參考範圍是 X 至 Y 個月的生活費 [n]」）；"
                 "④最後用一個問題請使用者自己判斷（例如「對照這個範圍，你覺得這筆錢現在投入適合你嗎？」）。")
+# finlit-profile 拒絕讀取範例客戶的檔案時（docs/design/role_separation_plan.md 第 3.8 節）：取代 NO_SUMMARY_NOTE
+CLIENT_PROFILE_NOTE = ("財務摘要：連接的是範例客戶（小陳、阿美、小雅或志明）的規劃檔案，get_plan_summary 拒絕讀取："
+                       "知識問答與投資練習只對照使用者自己的財務狀況，客戶的數字不是使用者的錢。本輪沒有財務摘要。"
+                       "如果問題與投資或下單有關，請說明目前連接的是範例客戶的檔案，"
+                       "並請使用者先到「理財規劃練習」選「用自己的數字」完成「蒐集資料」，之後回答才能對照他的預備金與負債。")
 EMERGENCY_QUERY = "緊急預備金的建議金額 幾個月生活費"   # 財務摘要已連接時固定查一次，讓回答能引用參考範圍
 ASK_AMOUNT_NOTE = ("財務摘要沒有 invest_check：訊息中沒有、或有不只一個打算投入的金額。"
                    "如果問題與投資或下單有關，請只對照預備金月數與高利負債，並請使用者說明打算投入多少錢。")
@@ -327,6 +333,8 @@ def prepare_qa(run: _Run, message: str) -> AnswerSheet:
 def _plan_link(run: _Run, sheet: AnswerSheet, amount: int, source: str) -> None:
     """有連接的規劃檔案時，簽發只有 D 的憑證並呼叫 get_plan_summary（編號放進答案卷）；沒有時加 NO_SUMMARY_NOTE。
 
+    檔案是範例客戶時 Server 端拒絕（role_separation_plan.md 第 3.8 節），改加 CLIENT_PROFILE_NOTE 請使用者用自己的數字。
+
     docs/spec/architecture_profile.md 第 3.1 節；呼叫完把憑證收回，Agent 之後的工具呼叫拿不到。
     摘要讀得到時再固定查一次緊急預備金的參考範圍（D-135），讓回答能引用知識庫而不是自己下判斷。
     """
@@ -341,7 +349,8 @@ def _plan_link(run: _Run, sheet: AnswerSheet, amount: int, source: str) -> None:
         run.cap = None
     sheet.records.append(rec)
     if rec.result.status == "failed":
-        sheet.notes.append(NO_SUMMARY_NOTE)
+        refused = (rec.result.error or "").startswith(CLIENT_PROFILE_REFUSED)
+        sheet.notes.append(CLIENT_PROFILE_NOTE if refused else NO_SUMMARY_NOTE)
         return
     sheet.records.append(run.tool("search_docs", {"query": EMERGENCY_QUERY, "k": 1}))
     sheet.notes.append(SUMMARY_NOTE)
