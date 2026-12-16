@@ -71,7 +71,7 @@ def _set_pid(pid: str | None) -> None:
 
 NAV_KEY = "plan_page_radio"
 NAV_RESET = "plan_nav_reset"
-EXTRA_ICONS = {"學習角落": "📚", "資料與隱私": "🛡️"}
+EXTRA_ICONS = {"學習角落": ":material/menu_book:", "資料與隱私": ":material/shield:"}
 # 側欄步驟選單：隱藏圓圈，每個選項是一列可點的區塊，選到的那一列加底色；最後兩個（其他頁面）前面加分隔線
 NAV_CSS = """<style>
 .st-key-plan_page_radio div[role="radiogroup"] { gap: 2px; width: 100%; }
@@ -93,18 +93,18 @@ NAV_CSS = """<style>
 
 
 def nav_text(option: str, step: int | None, state: flow.StepState, here: int, locked: bool) -> str:
-    """側欄選單上顯示的文字：已完成打勾、進行中加圓點、還沒開放加鎖，其他頁面（step 為 None）加圖示。"""
+    """側欄選單上顯示的文字（Material Symbols 圖示）：已完成打勾、進行中、還沒開放加鎖，其他頁面（step 為 None）各有圖示。"""
     if step is None:
-        return f"{EXTRA_ICONS[option]}　{option}"
+        return f"{EXTRA_ICONS[option]} {option}"
     if step in state.completed:
-        mark = "✓"
+        mark = ":green[:material/check_circle:]"
     elif step == here:
-        mark = "●"
+        mark = ":primary[:material/radio_button_checked:]"
     elif locked:
-        mark = "🔒"
+        mark = ":material/lock:"
     else:
-        mark = "○"
-    return f"{mark}　{option}"
+        mark = ":material/radio_button_unchecked:"
+    return f"{mark} {option}"
 
 
 def nav_css(locked: list[int]) -> str:
@@ -240,10 +240,10 @@ def sidebar(profile: PlanProfile, state: flow.StepState) -> int | str:
     """
     with st.sidebar:
         if profile.is_client:
-            st.subheader(f"👤 客戶：{profile.owner}")
+            st.subheader(f":material/person: 客戶：{profile.owner}")
             st.caption(f"你是{profile.owner}的理財規劃師。")
         else:
-            st.subheader(f"👤 {profile.display_name}")
+            st.subheader(f":material/person: {profile.display_name}")
             st.caption("我自己的數字")
         # 選單列出全部步驟；還沒開放的步驟用 🔒 標示、在畫面上不能點（nav_css），被選到時也留在目前的步驟
         by_label = {step_label(n, profile.is_client): n for n in flow.VISIBLE_STEPS}
