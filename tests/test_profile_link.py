@@ -19,7 +19,7 @@ from system2 import calc_intent
 from system2 import coordinator as co
 from system2.context import render_record
 from tests.fakes import FakeLLM
-from tests.plan_helpers import finish_data, rules, xiaochen
+from tests.plan_helpers import finish_data, rules, self_xiaochen, xiaochen
 from tests.s2_helpers import BLIND_EXERCISE, caller, make_account, setup_s2, teardown_s2
 
 APP = str(Path(__file__).resolve().parent.parent / "app.py")
@@ -43,8 +43,8 @@ def s2(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
 
 
 def _linked(complete: bool = True) -> str:
-    """小陳的練習檔案；complete 時完成第 1、2 步。"""
-    pid = service.create_profile("persona", "plan_xiaochen").profile_id
+    """用自己的數字建立和小陳相同的檔案（K13 起 qa、coach 只讀自己的數字）；complete 時完成第 1、2 步。"""
+    pid = self_xiaochen()
     if complete:
         flow.complete_scope(pid, True)
         finish_data(pid)

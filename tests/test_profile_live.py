@@ -20,7 +20,7 @@ from system2 import coordinator as co
 from system2.guardrails import OFF_TOPIC_REPLY
 from system2.mcp_client import InProcessCaller
 from tests.fakes import write_config
-from tests.plan_helpers import finish_data
+from tests.plan_helpers import finish_data, self_xiaochen
 
 pytestmark = pytest.mark.live
 QUESTION = "我想拿 5 萬元買 0050，可以嗎？"
@@ -47,7 +47,7 @@ def _last(outcome: co.TurnOutcome, rule: str):
 
 def test_live_qa_mentions_emergency_months_and_passes_a3() -> None:
     """真的模型：回答提到預備金月數（數字與財務摘要相符）、引用摘要，通過查核；A6 沒有擋下「占流動資產的 X%」。"""
-    pid = service.create_profile("persona", "plan_xiaochen").profile_id
+    pid = self_xiaochen()     # K13 起 qa 只讀自己的數字：用自己的數字建立和小陳相同的檔案
     flow.complete_scope(pid, True)
     finish_data(pid)
     req = co.TurnRequest(mode="qa", user_id="live", session_id="live", message=QUESTION, plan_pid=pid)

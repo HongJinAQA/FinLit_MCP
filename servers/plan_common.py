@@ -19,6 +19,12 @@ HELPER_PURPOSES: dict[str, str] = {
     "life_reviewer": "年終評等：讀取年終盤點",
 }
 HIDDEN_AMOUNT = "（金額見畫面）"
+# 知識問答與投資練習只連接「用自己的數字」的檔案（docs/design/role_separation_plan.md 第 3.8 節）：
+# 憑證的 mode（簽章內，不是 caller 這個字串）為 qa 或 coach、檔案是客戶時，get_plan_summary 回傳這個錯誤
+SELF_ONLY_MODES = ("qa", "coach")
+CLIENT_PROFILE_REFUSED = "FORBIDDEN: 知識問答與投資練習只讀取用自己的數字建立的規劃檔案，這是範例客戶的檔案"
+REFUSED_PURPOSES = {"qa": "知識問答：這是範例客戶的檔案，已拒絕讀取（只連接自己的數字）",
+                    "coach": "投資練習：這是範例客戶的檔案，已拒絕讀取（只連接自己的數字）"}
 _CN = "一二兩三四五六七八九十幾"
 _NOT_MONEY = r"(?:年|%|個月|個百分點|股|歲)"     # 數字後面接這些單位時不是金額
 # 文字中的金額：有元／塊或萬／千等倍率（含「3萬6」「三萬」），或四位數以上、沒有其他單位的數字
@@ -96,5 +102,5 @@ def formulas_view(formulas: list, raw: bool) -> list[dict]:
     return rows
 
 
-__all__ = ["CapabilityError", "HELPER_PURPOSES", "PlanCaller", "authorize", "brief_summary", "derived_summary",
+__all__ = ["CLIENT_PROFILE_REFUSED", "CapabilityError", "HELPER_PURPOSES", "REFUSED_PURPOSES", "SELF_ONLY_MODES", "PlanCaller", "authorize", "brief_summary", "derived_summary",
            "formulas_view", "has_raw", "hide_amounts", "log_access"]
