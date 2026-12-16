@@ -372,6 +372,7 @@ def test_what_if_panel_shows_two_curves_table_and_coach(monkeypatch: pytest.Monk
     assert "軌跡比較" in text and "每月差額（如果當初 − 原本）" in text
     assert "如果當初" in text and "差額" in text and "年底淨值" in text and "的事件因此不同" in text
     assert "兩條路線用的是同一段行情" in text
+    assert "督導解釋" in text and "教練解釋" not in text        # 客戶模式稱「督導」（第 3.11.3 節）
     assert asked and asked[0]["trigger"] == "counterfactual" and asked[0]["counterfactual"]["day"] == day
     assert asked[0]["message"].startswith(f"如果第 {day} 天我選了")
 
@@ -413,6 +414,7 @@ def test_cards_trade_during_choice_summary_and_profit() -> None:
     text = _page_text(app)
     assert not app.exception and "為止的總結" in text and "收入合計" in text and "收支結餘" in text
     assert "▶ 自動前進" in [b.label for b in app.button]          # 看總結時時間暫停
+    assert "請督導幫我總結" in [b.label for b in app.button]      # 客戶模式稱「督導」（role_separation_plan.md 第 3.11.3 節）
     _button(app, "關閉總結").click().run()
     assert "為止的總結" not in _page_text(app)
 
@@ -793,6 +795,12 @@ def test_self_mode_day_page_keeps_you() -> None:
     _button(app, "開始模擬").click().run()
     assert not app.exception and "你的帳戶" in [c.value for c in app.caption]
     assert not any("的要求：" in c.value for c in app.caption)
+    _button(app, "⏩ 快轉到下一個事件").click().run()           # self 模式維持「教練」（第 3.11.3 節）
+    choice = next(r for r in app.radio if r.key and r.key.startswith("life_choice_"))
+    choice.set_value(choice.options[0]).run()
+    assert "請教練看看我的選擇" in [b.label for b in app.button]
+    _button(app, "📋 目前總結").click().run()
+    assert "請教練幫我總結" in [b.label for b in app.button]
 
 
 def test_year_end_shows_unknown_indicators_and_points(monkeypatch: pytest.MonkeyPatch) -> None:

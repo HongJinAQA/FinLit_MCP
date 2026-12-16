@@ -470,7 +470,8 @@ def _summary(pid: str) -> None:
         st.markdown(f"**選擇**：做了 {s.choices} 次選擇（其中 {s.free_choices} 次自己寫），最常遇到：{top}")
         _past_meetings(daily.today(pid).state.meetings)
         c1, c2 = st.columns(2)
-        if c1.button("請教練幫我總結", key=f"life_summary_coach_{s.day}"):
+        coach = "督導" if plan_service.require_profile(pid).is_client else "教練"
+        if c1.button(f"請{coach}幫我總結", key=f"life_summary_coach_{s.day}"):
             from ui.plan_page import ask_coach
 
             ask_coach("step_feedback", f"請幫我總結到{s.date_label}（第 {s.day} 天）為止的財務狀況："
@@ -541,7 +542,8 @@ def _choice(pid: str, view: daily.TodayView) -> None:
             else:
                 st.session_state["life_last_tick"] = time.time()
                 st.rerun()
-        if picked is not None and c2.button("請教練看看我的選擇", key=f"life_ask_{day}"):
+        coach = "督導" if plan_service.require_profile(pid).is_client else "教練"
+        if picked is not None and c2.button(f"請{coach}看看我的選擇", key=f"life_ask_{day}"):
             from ui.plan_page import ask_coach
 
             shown = "自己寫的做法" if option == FREE_OPTION else picked
@@ -1213,7 +1215,8 @@ def _what_if_result(cf, reply, pid: str) -> None:  # noqa: ANN001 — replay.Cou
             with st.expander(f"這些操作被跳過（{len(cf.skipped)} 筆）"):
                 st.markdown("  \n".join(f"- 第 {k.day} 天：{k.text}（{k.reason}）" for k in cf.skipped))
         if reply is not None:
-            st.markdown("**教練解釋**")
+            coach = "督導" if plan_service.require_profile(pid).is_client else "教練"
+            st.markdown(f"**{coach}解釋**")
             from ui.plan_page import _coach_message, _render_message
 
             _render_message(_coach_message(reply))

@@ -980,7 +980,7 @@ def _first_month(start: float | None, rows: list[float | None], threshold: float
 
 def assess_shock(profile: PlanProfile, allocation: Allocation, rules: PlanRules, horizon: int = 60,
                  withdrawal: Withdrawal | None = None, reserved: int = 0) -> CalcResult:
-    """衝擊測試（決策 D-48）：第 shock_month 個月月底發生「每月必要支出 × shock_outflow_months」的突發支出。
+    """衝擊測試（決策 D-48）：第 shock_month 個月月底發生「每月支出（生活支出＋最低還款） × shock_outflow_months」的突發支出。
 
     回傳 amount、month、emergency_months_after、cash_shortfall，以及每個目標的 delay_months
     （有衝擊與沒有衝擊的達成月份差；任一個為 None 時為 None）。衝擊的月份與金額不因動用存款而改變（決策 D-60）。
@@ -997,7 +997,7 @@ def assess_shock(profile: PlanProfile, allocation: Allocation, rules: PlanRules,
                       "delay_months": None if before is None or after is None else after - before})
     data = {"amount": amount, "month": month, "emergency_months_after": hit["emergency_months_after"],
             "cash_shortfall": hit["cash_shortfall"], "goals": goals}
-    formulas = [FormulaStep(name="突發支出（示意）", formula=f"每月必要支出 × {rules.shock_outflow_months:g}",
+    formulas = [FormulaStep(name="突發支出（示意）", formula=f"每月支出（生活支出＋最低還款） × {rules.shock_outflow_months:g}",
                             substituted=f"{fmt(s['outflow'])} × {rules.shock_outflow_months:g}", value=amount)]
     payload = [_profile_payload(profile), allocation.model_dump(), horizon, (withdrawal or Withdrawal()).model_dump(),
                *([reserved] if reserved else [])]
