@@ -132,6 +132,14 @@ def life_review(profile_id: str, rerun: bool = False, caller: "Optional[ToolCall
     return s2_life_review(profile_id, rerun, caller=caller)
 
 
+def life_meeting_brief(profile_id: str, quarter: int | None = None,
+                       caller: "Optional[ToolCaller]" = None) -> dict | None:
+    """季度會議摘要（只有 System 2；docs/spec/architecture_client.md 第 13.2 節）：每季只產生一次並保存，之後只讀。"""
+    from system2.plan_answer import meeting_brief as s2_meeting_brief
+
+    return s2_meeting_brief(profile_id, quarter, caller=caller)
+
+
 def plan_reply_stream(profile_id: str, session_id: str, step: int, trigger: str, message: str,
                       history: list[Turn]):
     """理財規劃教練的逐句查核串流；回傳 system2.plan_stream.PlanStreamEvent 的迭代器，最後一個事件為 done。"""

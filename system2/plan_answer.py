@@ -16,7 +16,7 @@ from pydantic import BaseModel
 
 from shared import db
 from shared.config import load_config
-from shared.llm_client import LLMFn, chat_with_tools
+from shared.llm_client import LLMFn, LLMUsage, chat_with_tools
 from shared.numbers import extract_numbers
 from shared.plan import service
 from shared.plan.resilience import CircuitBreaker, RateLimiter, TTLCache, TurnGate
@@ -381,6 +381,101 @@ def _life_review(profile_id: str, rerun: bool, llm: LLMFn | None, caller: ToolCa
     data = result.model_dump() | {"runs": runs + 1, "reference_grade": year_end.reference_grade}
     life.save_ai_review(profile_id, data)
     return data
+
+
+# ---------------------------------------------------------------- 季度會議摘要（docs/spec/architecture_client.md 第 13 節）
+
+
+def plan_reason(profile_id: str) -> dict:
+    """給會議摘要員的規劃書理由：reason_struct 的 goal、scenario_why、tradeoff 三欄，遮蔽個資與金額（D-74、D-156、D-183）。
+
+    由 Coordinator 直接交給摘要員，不經 MCP 工具；沒有理由（舊規劃略過第 5 步）時為空物件。
+    """
+    from servers.plan_common import hide_amounts
+    from shared.plan import flow
+
+    stored = flow.load_state(profile_id)[1].reason_struct or {}
+    fields = {k: str(stored.get(k) or "").strip() for k in ("goal", "scenario_why", "tradeoff")}
+    if not any(fields.values()):
+        return {}
+    return {k: hide_amounts(guardrails.mask_pii(v)[0]) for k, v in fields.items()}
+
+
+def meeting_brief(profile_id: str, quarter: int | None = None, llm: LLMFn | None = None,
+                  caller: ToolCaller | None = None) -> dict | None:
+    """季度會議摘要（內容見 _meeting_brief）；永遠不丟例外，失敗時回傳 None。"""
+    try:
+        return _meeting_brief(profile_id, quarter, llm, caller)
+    except Exception:  # noqa: BLE001 — 例如資料庫錯誤
+        return None
+
+
+def _meeting_brief(profile_id: str, quarter: int | None, llm: LLMFn | None, caller: ToolCaller | None) -> dict | None:
+    """第 13.2 節：只有版本 2 的每日模擬、而且有到期的會議時才有。quarter 省略時為待完成的會議；
+    已存的摘要直接回傳，不重新產生（D-195）；已完成的會議只讀已存的摘要。
+
+    斷路器打開、經 MCP 讀不到資料（工具失敗、逾時、憑證過期）或 LLM 出錯時用範本；範本也存，同一季不再呼叫 LLM。
+    """
+    from pathlib import PurePath
+
+    from shared.config import PROJECT_ROOT
+    from shared.life import daily_service as daily
+    from shared.life import service as life
+    from shared.plan.flow import LIFE_STEP
+    from system2.agents import meeting_brief as agent
+
+    if not daily.is_daily(profile_id) or life.engine_version(profile_id) < 2 or not daily.meeting_due(profile_id):
+        return None
+    pending = daily.today(profile_id).state.meeting
+    n = quarter if quarter is not None else pending
+    if n is None:
+        return None
+    stored = life.meeting_brief(profile_id, n)
+    if stored is not None or n != pending:
+        return stored
+    start = time.perf_counter()
+    client = life.profile_of(profile_id).is_client
+    reason = plan_reason(profile_id)
+    terms, _ = life.load_market().blind_terms()
+    settings = load_config().life
+    prompt_file = settings.meeting_brief_prompt_file if client else settings.meeting_brief_self_prompt_file
+    usage, result, status = LLMUsage(), None, "failed"
+    g = guards()
+    if not g.breaker.allow():
+        failed = ["斷路器打開"]
+    elif (fetched := helper_prepare.fetch(caller, "meeting_brief", profile_id, LIFE_STEP)) is None \
+            or fetched.of("get_quarter_review").get("quarter") != n:
+        failed = [helper_prepare.DATA_UNAVAILABLE]
+    else:
+        status = "ok"
+        try:
+            prompt = (PROJECT_ROOT / prompt_file).read_text(encoding="utf-8")
+            result, usage = agent.brief(fetched.of("get_quarter_review"), reason, llm or chat_with_tools, terms, prompt,
+                                        client)
+            g.breaker.success()
+        except Exception as exc:  # noqa: BLE001 — LLM 出錯時改用範本
+            if any(name in type(exc).__name__ for name in _LLM_ERRORS):
+                g.breaker.failure()
+            failed = [type(exc).__name__]
+    if result is None:
+        # 範本是程式自己的判斷，直接讀 shared/（不給 LLM），沒有 R 時的同一份數據
+        result = agent.template(daily.quarter_view(profile_id, n, raw=False), reason, client)
+        result.failed_checks = failed
+    data = result.model_dump() | {
+        "quarter": n, "elapsed_ms": _ms(start),
+        "usage": {"prompt_tokens": usage.input_tokens, "completion_tokens": usage.output_tokens},
+        "prompt_version": PurePath(prompt_file).stem.replace("_", "-"), "created_at": _now_iso(),
+        "numbers": agent.count_numbers(result), "tool_status": status}
+    life.save_meeting_brief(profile_id, n, data)
+    return life.meeting_brief(profile_id, n) or data
+
+
+def _now_iso() -> str:
+    """現在時間（config 的時區，ISO 格式到秒）。"""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    return datetime.now(ZoneInfo(load_config().timezone)).isoformat(timespec="seconds")
 
 
 def _ms(start: float) -> int:

@@ -1,4 +1,4 @@
-"""6 個輔助 Agent 經 MCP 讀資料（docs/spec/architecture_client.md 第 2.1、8 節）：存取紀錄、最低權限、
+"""輔助 Agent（K11 起 7 個）經 MCP 讀資料（docs/spec/architecture_client.md 第 2.1、8 節）：存取紀錄、最低權限、
 沒有 R 時不含原始金額、讀不到資料時用範本而且不呼叫 LLM、綁定參數 view 與 stdio 實際啟動。
 
 腳本化 FakeLLM、暫存資料庫；不連網、不呼叫 Cloudflare。
@@ -32,7 +32,7 @@ from tests.s2_helpers import caller
 
 AGENTS = list(helper_prepare.HELPERS)
 STEPS = {"intake": 2, "report_writer": 3, "alt_planner": 4, "tradeoff_writer": 5, "plan_grader": 5,
-         "life_reviewer": flow.LIFE_STEP}
+         "life_reviewer": flow.LIFE_STEP, "meeting_brief": flow.LIFE_STEP}
 TEXT_AMOUNT = re.compile(r"(?<![\d.])[1-9]\d{3,}|\d,\d{3}|\d\s*[萬千元]|[一二三四五六七八九十][萬千]")
 
 
@@ -83,8 +83,23 @@ def _life_profile() -> str:
     return pid
 
 
+def _meeting_profile() -> str:
+    """走到第 1 次季度會議的阿美（每日模擬、規則版本 2），拿掉 R。"""
+    from shared.life import daily_service as daily
+    from tests.life_v2_helpers import service_step
+
+    pid = ready_for_life("plan_amei", "helper-meeting")
+    service.set_consent(pid, service.CONSENT_RAW, False)
+    daily.start_daily(pid, "0050")
+    while not (daily.today(pid).state.meeting == 1 and daily.today(pid).state.pending is None):
+        assert service_step(pid, -2)
+    return pid
+
+
 def _pid_for(agent: str) -> str:
     """這個 Agent 可以使用的檔案。"""
+    if agent == "meeting_brief":
+        return _meeting_profile()
     return _life_profile() if agent == "life_reviewer" else _self_profile()
 
 
@@ -97,6 +112,7 @@ def _run(agent: str, pid: str, llm: FakeLLM, mcp: Any = None) -> Any:
         "tradeoff_writer": lambda: plan_answer.plan_tradeoff_draft(pid, llm=llm, caller=mcp),
         "plan_grader": lambda: plan_answer.plan_grade_reason(pid, {**REASON, "goal": "買車"}, llm=llm, caller=mcp),
         "life_reviewer": lambda: plan_answer.life_review(pid, llm=llm, caller=mcp),
+        "meeting_brief": lambda: plan_answer.meeting_brief(pid, llm=llm, caller=mcp),
     }
     return calls[agent]()
 
@@ -108,7 +124,7 @@ def _assert_fallback(agent: str, result: Any) -> None:
         assert result is None                                  # 畫面改用規則評分
     elif agent == "intake":
         assert result.source == "template" and result.failed_checks == [why] and result.error is None and result.text
-    elif agent in ("report_writer", "life_reviewer"):
+    elif agent in ("report_writer", "life_reviewer", "meeting_brief"):
         assert result["source"] == "template" and result["failed_checks"] == [why]
     else:
         assert result["by"] == "rule" and result["failed"] == [why]
@@ -375,7 +391,7 @@ def test_alt_without_user_scenario_still_explains() -> None:
 
 
 def test_entry_passes_caller(monkeypatch: pytest.MonkeyPatch) -> None:
-    """shared/entry.py 的 6 個函式都接受 caller；省略時用行程內共用的 Client。"""
+    """shared/entry.py 的 7 個函式都接受 caller；省略時用行程內共用的 Client。"""
     pid = _self_profile()
     llm = FakeLLM(["不是 JSON"])
     monkeypatch.setattr(plan_answer, "chat_with_tools", llm)
@@ -387,6 +403,7 @@ def test_entry_passes_caller(monkeypatch: pytest.MonkeyPatch) -> None:
     entry.plan_grade_reason(pid, REASON, caller=spy)                            # type: ignore[arg-type]
     done = _life_profile()
     entry.life_review(done, caller=spy)                                         # type: ignore[arg-type]
+    entry.life_meeting_brief(_meeting_profile(), caller=spy)                    # type: ignore[arg-type]
     assert list(dict.fromkeys(b["caller"] for _, _, b, _ in spy.seen)) == AGENTS
     count = len(spy.seen)
     entry.plan_report(pid, True)
@@ -409,9 +426,9 @@ def test_first_call_over_stdio_from_background_thread(monkeypatch: pytest.Monkey
         assert {(r["tool"], r["caller"], r["purpose"]) for r in rows} == {
             (tool, "alt_planner", HELPER_PURPOSES["alt_planner"]) for tool in ("get_plan_summary", "get_plan_scenarios")}
         # 6 個 Agent 的資料和 InProcessCaller 相同；LLM 送來的 view 在 stdio 也無效
-        done = _life_profile()
+        done, meet = _life_profile(), _meeting_profile()
         for agent in AGENTS:
-            target = done if agent == "life_reviewer" else pid
+            target = {"life_reviewer": done, "meeting_brief": meet}.get(agent, pid)
             over = helper_prepare.fetch(mcp, agent, target, STEPS[agent])
             plain = helper_prepare.fetch(InProcessCaller(["finlit-profile", "finlit-practice"]), agent, target, STEPS[agent])
             assert over is not None and plain is not None

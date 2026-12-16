@@ -1,4 +1,4 @@
-"""輔助 Agent 的資料準備（docs/spec/architecture_client.md 第 2.1 節）：Coordinator 替 6 個輔助 Agent 經 MCP 讀資料。
+"""輔助 Agent 的資料準備（docs/spec/architecture_client.md 第 2.1、13.1 節）：Coordinator 替輔助 Agent 經 MCP 讀資料。
 
 - 每個 Agent 的工具、檢視方式（view）與是否可以讀原始金額都寫在 HELPERS；憑證只給最低權限，都沒有 W。
 - 工具並行呼叫，總時間不超過 plan.helper_timeout_s；任一個工具失敗、逾時或憑證無效時回傳 None，
@@ -37,6 +37,8 @@ HELPERS: dict[HelperName, HelperPlan] = {
     "tradeoff_writer": HelperPlan(tools={"get_plan_summary": "report", "get_plan_scenarios": "tradeoff"}),
     "plan_grader": HelperPlan(tools={"get_plan_summary": "report", "get_plan_scenarios": "grader"}),
     "life_reviewer": HelperPlan(tools={"get_life_review": "reviewer"}),
+    # 會議摘要員（architecture_client.md 第 13.1 節）：只有 D；不帶 quarter，工具取待完成的那一次會議
+    "meeting_brief": HelperPlan(tools={"get_quarter_review": "brief"}),
 }
 
 
