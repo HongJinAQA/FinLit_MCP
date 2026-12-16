@@ -48,3 +48,22 @@ def test_config_points_to_meeting_brief_prompts() -> None:
     assert cfg.meeting_brief_prompt_file == default.meeting_brief_prompt_file == CLIENT_PROMPT
     assert cfg.meeting_brief_self_prompt_file == default.meeting_brief_self_prompt_file == SELF_PROMPT
     assert all((PROJECT_ROOT / f).exists() for f in (CLIENT_PROMPT, SELF_PROMPT))
+
+
+# ---------------------------------------------------------------- 保存（第 13.6 節）
+
+
+def test_brief_storage_never_overwrites_and_is_deleted_with_life_data() -> None:
+    """同一季只存第一份；delete_life_data（重新開始模擬）與 delete_plan_data 一併刪除。"""
+    from shared import db
+
+    db.save_meeting_brief("p1", 1, {"quarter": 1, "summary": "第一份"})
+    db.save_meeting_brief("p1", 1, {"quarter": 1, "summary": "第二份"})
+    db.save_meeting_brief("p1", 2, {"quarter": 2, "summary": "第二季"})
+    db.save_meeting_brief("p2", 1, {"quarter": 1, "summary": "別人的"})
+    assert db.get_meeting_brief("p1", 1)["summary"] == "第一份" and db.get_meeting_brief("p1", 3) is None
+    assert [b["summary"] for b in db.list_meeting_briefs("p1")] == ["第一份", "第二季"]
+    db.delete_life_data("p1")
+    assert db.list_meeting_briefs("p1") == [] and db.get_meeting_brief("p2", 1) is not None
+    db.delete_plan_data("p2")
+    assert db.get_meeting_brief("p2", 1) is None
