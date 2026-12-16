@@ -180,9 +180,23 @@ def test_started_and_finished_runs_from_before_still_load() -> None:
 # ---------------------------------------------------------------- 定期定額放進模擬中（D-142）
 
 
+def _self_ready() -> str:
+    """「用自己的數字」（和小陳相同的資料）走完第 1–5 步；定期定額只有 self 模式可以自己選（K10，第 12.2 節）。"""
+    from tests.plan_helpers import REASON, finish_data, self_xiaochen, two_scenarios
+
+    pid = self_xiaochen()
+    flow.complete_scope(pid, True)
+    finish_data(pid)
+    flow.ensure_report(pid)
+    flow.confirm_report(pid, True)
+    flow.choose_scenario(pid, two_scenarios(pid))
+    flow.submit_reason(pid, REASON)
+    return pid
+
+
 def test_set_dca_on_day_zero_then_buys_on_payday() -> None:
-    """開始時不設定定期定額；第 0 天設定後，發薪後第一個交易日用投資金額買進。"""
-    pid = ready_for_life()
+    """self 模式開始時不設定定期定額；第 0 天設定後，發薪後第一個交易日用投資金額買進。"""
+    pid = _self_ready()
     daily.start_daily(pid)
     assert daily.current_dca(pid) is None
     view = daily.today(pid)
@@ -204,8 +218,8 @@ def test_set_dca_on_day_zero_then_buys_on_payday() -> None:
 
 
 def test_set_dca_mid_simulation_is_recorded_for_replay() -> None:
-    """模擬中改定期定額記成當天的調整（set_dca），平行人生重跑時照樣套用；不設定時這一期不買。"""
-    pid = ready_for_life()
+    """self 模式模擬中改定期定額記成當天的調整（set_dca），平行人生重跑時照樣套用；不設定時這一期不買。"""
+    pid = _self_ready()
     daily.start_daily(pid, "0050")
     view = daily.today(pid)
     daily.next_day(pid, 0, "d-0")
