@@ -623,3 +623,10 @@ def test_emergency_status_uses_summary_outflow_for_amei() -> None:
     assert status["outflow"] == 42000
     assert status["goal_amount"] == 126000
     assert status["gap"] == 106000 and not status["reached"]
+
+
+def test_self_running_hint_has_no_client_meeting() -> None:
+    """自己的數字進行中的提示寫「季度自我檢視」，不出現客戶模式的「季度會議」。"""
+    from ui.plan_page import LIFE_HINTS
+
+    assert "季度自我檢視" in LIFE_HINTS["running_v2"] and "季度會議" not in LIFE_HINTS["running_v2"]
