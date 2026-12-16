@@ -65,9 +65,10 @@ def _finished(pid: str, index: int = -2) -> str:
     return pid
 
 
-@pytest.mark.parametrize(("section", "name"), [("### 6.6", "life_coach_v3"), ("### 6.7", "life_review_v3")])
+@pytest.mark.parametrize(("section", "name"), [("### 6.6", "life_coach_v3"), ("### 6.7", "life_review_v3"),
+                                              ("### 17.6", "life_review_self_v1")])
 def test_prompt_files_match_the_spec(section: str, name: str) -> None:
-    """提示詞檔和規格第 6 節的原文完全相同（規格檔只在本機，沒有時略過）。"""
+    """提示詞檔和規格第 6、17 節的原文完全相同（規格檔只在本機，沒有時略過）。"""
     if not SPEC.exists():
         pytest.skip("本機沒有規格檔")
     text = SPEC.read_text(encoding="utf-8")
@@ -76,11 +77,14 @@ def test_prompt_files_match_the_spec(section: str, name: str) -> None:
 
 
 def test_config_points_to_version_three() -> None:
-    """設定檔與預設值一致：客戶用 life_coach_v3、版本 2 年終用 life_review_v3，其他維持 v2。"""
+    """設定檔與預設值一致：客戶用 life_coach_v3、版本 2 年終客戶用 life_review_v3、self 用 life_review_self_v1，其他維持 v2。"""
     cfg = load_config().life
     assert cfg.coach_prompt_file == V2 and cfg.client_coach_prompt_file == V3 == LifeSettings().client_coach_prompt_file
     assert cfg.review_prompt_file.endswith("life_review_v2.md")
     assert cfg.v2.review_prompt_file == LifeV2Settings().review_prompt_file == "system2/prompts/life_review_v3.md"
+    assert (cfg.v2.review_self_prompt_file == LifeV2Settings().review_self_prompt_file
+            == "system2/prompts/life_review_self_v1.md")
+    assert (PROJECT_ROOT / cfg.v2.review_self_prompt_file).exists() and (PROJECT_ROOT / cfg.v2.review_prompt_file).exists()
 
 
 def _system_prompt(pid: str) -> str:
@@ -162,8 +166,8 @@ def _good(inp: dict) -> dict:
             "next_round": "下一輪可以在會議前先對照客戶的要求。"}
 
 
-def test_year_end_review_uses_v3_for_self_and_names_the_client() -> None:
-    """self 模式的版本 2：用 life_review_v3、<client> 為「本人」；年度進行中的總結也能算。"""
+def test_year_end_review_uses_self_prompt_for_self_without_client() -> None:
+    """self 模式的版本 2：用 life_review_self_v1、沒有 <client>（K12 起不再加「本人」）；年度進行中的總結也能算。"""
     pid = _self_ready()
     daily.start_daily(pid, "0050")
     assert daily.summary(pid).indicators == [] and daily.summary(pid).total_points is None
@@ -180,7 +184,7 @@ def test_year_end_review_uses_v3_for_self_and_names_the_client() -> None:
     result = plan_answer.life_review(pid, llm=llm, caller=caller())
     assert result["source"] == "llm" and result["grade"] == review.reference_grade, result["failed_checks"]
     system, user = (m["content"] for m in llm.calls[0]["messages"][:2])
-    assert system == (PROJECT_ROOT / "system2/prompts/life_review_v3.md").read_text(encoding="utf-8")
+    assert system == (PROJECT_ROOT / "system2/prompts/life_review_self_v1.md").read_text(encoding="utf-8")
     assert "<client>" not in user and "本人" not in user and "我的目標與在意的事" in user and not AMOUNT.search(user)
     assert "client" not in inp
 

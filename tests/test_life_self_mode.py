@@ -253,3 +253,30 @@ def test_review_fallback_picks_sentences_by_mode() -> None:
     daily.start_daily(chen, "0050")
     finish_year(chen, -2)
     assert plan_answer.life_review(chen, llm=broken, caller=caller())["next_round"].startswith("下一輪服務客戶時")
+
+
+@pytest.mark.usefixtures("s2")
+def test_year_end_prompt_by_mode() -> None:
+    """版本 2 的年終評等：self 讀 life_review_self_v1、客戶模式照舊讀 life_review_v3（有 <client>）。"""
+    from shared.config import PROJECT_ROOT
+    from tests.fakes import FakeLLM
+    from tests.life_v2_helpers import finish_year
+    from tests.s2_helpers import caller
+
+    def system_of(pid: str) -> tuple[str, str]:
+        llm = FakeLLM(["不是 JSON", "還是不是 JSON"])
+        plan_answer.life_review(pid, llm=llm, caller=caller())
+        return llm.calls[0]["messages"][0]["content"], llm.calls[0]["messages"][1]["content"]
+
+    me = _self_ready(["friends"])
+    daily.start_daily(me, "0050")
+    finish_year(me, -2)
+    system, user = system_of(me)
+    assert system == (PROJECT_ROOT / "system2/prompts/life_review_self_v1.md").read_text(encoding="utf-8")
+    assert "<client>" not in user
+    chen = ready_for_life("plan_xiaochen", "k12-prompt")
+    daily.start_daily(chen, "0050")
+    finish_year(chen, -2)
+    system, user = system_of(chen)
+    assert system == (PROJECT_ROOT / "system2/prompts/life_review_v3.md").read_text(encoding="utf-8")
+    assert "<client>" in user and "小陳" in user
