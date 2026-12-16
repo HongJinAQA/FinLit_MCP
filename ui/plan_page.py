@@ -976,7 +976,7 @@ def emergency_status(summary: dict, target: float) -> dict:
     """預備金目標換算成金額（決策 D-141）：每月必要支出、目標金額、目前流動存款與還差多少。"""
     months = summary["emergency_months"]
     liquid = summary["liquid_assets"]
-    outflow = round(liquid / months) if months else 0
+    outflow = summary["outflow"]  # 直接用摘要的每月支出；不要用四捨五入過的月數反推（41,999 的錯誤）
     goal_amount = round(outflow * target)
     return {"months": months, "liquid": liquid, "outflow": outflow, "goal_amount": goal_amount,
             "gap": max(0, goal_amount - liquid), "reached": months is not None and months >= target}

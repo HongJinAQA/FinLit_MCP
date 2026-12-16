@@ -534,3 +534,19 @@ def test_step4_target_hints_and_money_input() -> None:
     assert flow.user_scenario(pid)["allocation"].emergency == 4000
     app.text_input(key="plan_s4_1_goal").set_value("一千").run()
     assert any("請輸入整數金額" in e.value for e in app.error)
+
+
+def test_emergency_status_uses_summary_outflow_for_amei() -> None:
+    """預備金目標金額直接用摘要的每月支出（role_separation_plan.md 第 6 節）：阿美每月 42,000 元 × 3 個月 = 126,000 元，
+    不是用四捨五入過的月數 0.4762 反推出的 41,999 × 3 = 125,997。"""
+    from shared.plan import calc
+    from shared.plan.personas import load_persona
+    from tests.plan_helpers import rules
+    from ui.plan_page import emergency_status
+
+    summary = calc.summarize(load_persona("plan_amei").to_profile("amei_k8"), rules()).data
+    assert summary["outflow"] == 42000 and summary["liquid_assets"] == 20000
+    status = emergency_status(summary, 3.0)
+    assert status["outflow"] == 42000
+    assert status["goal_amount"] == 126000
+    assert status["gap"] == 106000 and not status["reached"]
