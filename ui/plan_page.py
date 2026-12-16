@@ -215,8 +215,8 @@ def start_page() -> None:
         for col, persona in zip(st.columns(2), personas[i:i + 2]):
             with col:
                 client_card(persona)
-    with st.expander("改用我自己的數字"):
-        st.markdown("不替客戶規劃，改成整理你本人的收支與目標。")
+    with st.expander("用我自己的數字（建議先替一位客戶練習一次）"):
+        st.markdown("不替客戶規劃，整理你本人的收支與目標，從第 1 步做到模擬一年。")
         st.caption("資料只存在這台電腦的資料庫。預設不讓 AI 教練讀取你的原始金額，只給它算好的比率。")
         if st.button("從空白開始", key="plan_start_self"):
             _start("self")

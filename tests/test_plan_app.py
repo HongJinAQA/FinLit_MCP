@@ -82,7 +82,8 @@ def test_start_page_shows_client_cards_and_self_mode_below() -> None:
                      "、".join(VALUE_LABELS[v] for v in info.values), *[r.text for r in info.requirements]):
             assert part in text, (persona.id, part)
         assert _button(app, f"替{persona.profile['display_name']}規劃").proto.type == "primary"
-    box = next(e for e in app.expander if e.label == "改用我自己的數字")
+    box = next(e for e in app.expander if e.label == "用我自己的數字（建議先替一位客戶練習一次）")
+    assert any("從第 1 步做到模擬一年" in m.value for m in box.markdown)
     assert [b.label for b in box.button] == ["從空白開始"]
     box.button[0].click().run()
     assert not app.exception and any("服務範圍" in m.value and "不含個別商品、保險與稅務規劃" in m.value for m in app.markdown)

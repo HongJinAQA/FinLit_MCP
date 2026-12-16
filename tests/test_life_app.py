@@ -48,7 +48,11 @@ def _template_review(pid: str, rerun: bool = False) -> dict:
     from shared.life import review
     from system2.agents import life_reviewer
 
-    data = life_reviewer.template(review.review_input(life.year_end(pid))).model_dump() | {"runs": 1}
+    inp = review.review_input(life.year_end(pid))
+    profile = plan_service.require_profile(pid)
+    if profile.is_client:                                   # 和 plan_answer 的範本備援相同：客戶模式加客戶名稱（K12）
+        inp["client"] = profile.display_name
+    data = life_reviewer.template(inp).model_dump() | {"runs": 1}
     life.save_ai_review(pid, data)
     return data
 
@@ -831,6 +835,35 @@ def test_year_end_shows_unknown_indicators_and_points(monkeypatch: pytest.Monkey
     assert "客戶目標與要求" in text and "17.5 分" in text and "20 分" in text
     assert "戶頭裡至少要留 30,000 元：5.2／7 分（12 個月中有 9 個月符合）" in text and "第 5 步的理由：不計分" in text
     assert "客戶目標與要求：17.5 分" in full_plan_markdown(pid) and "合計：72.5／100 分" in full_plan_markdown(pid)
+
+
+def test_client_year_end_offers_try_yourself_and_self_has_no_client_words() -> None:
+    """客戶模式年終頁最下方有「換你自己試試看」，按下後建立 self 檔案並切換；self 的年終頁沒有這個區塊，
+    也看不到「客戶」（K12，計畫第 10 節）。"""
+    from tests.plan_helpers import self_ready
+
+    pid = ready_for_life("plan_xiaochen", "year-try")
+    _finish_year_fast(pid)
+    flow.go_to(pid, LIFE_STEP)
+    app = _app(pid)
+    text = _page_text(app)
+    assert not app.exception and "換你自己試試看" in text
+    assert "你剛替小陳走完一輪。用同樣的六個步驟整理你自己的收支與目標" in text
+    labels = [b.label for b in app.button]
+    assert labels.index("用我自己的數字開始") > labels.index("重新開始模擬")
+    _button(app, "用我自己的數字開始").click().run()
+    new = app.query_params["pid"]
+    new = new[0] if isinstance(new, list) else new
+    assert not app.exception and new != pid
+    assert plan_service.require_profile(new).mode == "self" and plan_service.load_profile(pid) is not None
+
+    me = self_ready(["family"])
+    _finish_year_fast(me)
+    flow.go_to(me, LIFE_STEP)
+    own = _app(me)
+    text = _page_text(own).replace("換一位客戶或重新開始", "")     # 側欄的換人按鈕另外處理（不是 K12）
+    assert not own.exception and "換你自己試試看" not in text and "用我自己的數字開始" not in text
+    assert "我的目標與在意的事" in text and "客戶" not in text, [t for t in text.splitlines() if "客戶" in t]
 
 
 def test_version_one_run_finishes_on_screen(monkeypatch: pytest.MonkeyPatch) -> None:

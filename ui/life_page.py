@@ -1037,6 +1037,25 @@ def year_end_page(pid: str) -> None:
         life.restart(pid)
         request_scroll()
         st.rerun()
+    try_yourself(pid)
+
+
+def try_yourself(pid: str) -> None:
+    """客戶模式年終頁最下方的「換你自己試試看」（architecture_client.md 第 14.5 節）；self 模式沒有這個區塊。
+
+    按鈕建立新的 self 檔案並切換網址的 pid；客戶的檔案保留，可以從匯入或原網址回去。
+    """
+    profile = plan_service.require_profile(pid)
+    if not profile.is_client:
+        return
+    with st.container(border=True, key="life_try_yourself"):
+        st.markdown("#### 換你自己試試看")
+        st.markdown(f"你剛替{profile.display_name}走完一輪。用同樣的六個步驟整理你自己的收支與目標："
+                    "第 2 步由資料蒐集員陪你填，第 6 步的日常小事會照你在意的事處理。")
+        if st.button("用我自己的數字開始", key="life_try_yourself_go", type="primary"):
+            from ui.plan_page import _start
+
+            _start("self")
 
 
 CF_KEY = "life_cf"
