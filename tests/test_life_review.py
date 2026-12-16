@@ -212,8 +212,13 @@ def test_template_liquidity_text_only_states_facts(light: str, text: str) -> Non
     assert [s.text for s in result.suggestions if s.basis == "liquidity"][0] == text
 
 
-def test_review_prompt_config_points_to_v2() -> None:
+def test_review_prompt_config_points_to_v2(monkeypatch: pytest.MonkeyPatch) -> None:
     """設定與 life_reviewer 使用同一份提示詞（v2，決策 D-69）。"""
     from shared.config import LifeSettings, load_config
 
-    assert load_config().life.review_prompt_file == life_reviewer.PROMPT_FILE == LifeSettings().review_prompt_file
+    monkeypatch.setenv("CF_ACCOUNT_ID", "offline")     # 沒有 .env 的電腦也能跑
+    monkeypatch.setenv("CF_API_TOKEN", "offline")
+    load_config.cache_clear()
+    prompt_file = load_config().life.review_prompt_file
+    load_config.cache_clear()
+    assert prompt_file == life_reviewer.PROMPT_FILE == LifeSettings().review_prompt_file
