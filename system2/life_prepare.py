@@ -54,13 +54,16 @@ def counterfactual_enabled() -> bool:
         return True
 
 
-def coach_prompt(profile_id: str, default: str, client: str) -> str:
+def coach_prompt(profile_id: str, default: str, client: str, own: str | None = None) -> str:
     """第 6 步教練的提示詞檔（architecture_client.md 第 6 節）：客戶的模擬用 client（版本 2，或還沒開始）；
-    self 模式與版本 1 的舊存檔用 default。"""
+    self 模式的版本 2（或還沒開始）用 own（D-214 的 self 版；省略或核准前與 default 相同）；版本 1 的舊存檔用 default。"""
+    own = own or default
     if life.started(profile_id):
-        return client if life.engine_version(profile_id) >= 2 and life.profile_of(profile_id).is_client else default
+        if life.engine_version(profile_id) < 2:
+            return default
+        return client if life.profile_of(profile_id).is_client else own
     profile = plan_service.load_profile(profile_id)
-    return client if profile is not None and profile.is_client else default
+    return client if profile is not None and profile.is_client else own
 
 
 def prompt_version(profile_id: str) -> str | None:
@@ -69,7 +72,8 @@ def prompt_version(profile_id: str) -> str | None:
         from shared.config import load_config
 
         settings = load_config().life
-        file = coach_prompt(profile_id, settings.coach_prompt_file, settings.client_coach_prompt_file)
+        file = coach_prompt(profile_id, settings.coach_prompt_file, settings.client_coach_prompt_file,
+                            settings.self_coach_prompt_file)
     except Exception:  # noqa: BLE001 — 紀錄用，失敗時沿用 plan 的版本
         return None
     return PurePath(file).stem.replace("_", "-")
