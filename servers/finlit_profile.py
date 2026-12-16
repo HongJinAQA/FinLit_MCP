@@ -16,8 +16,9 @@ from typing import Literal
 from fastmcp import FastMCP
 
 from servers.common import failed, ok, register_tools, run_stdio, tool_function
-from servers.plan_common import (Capability, CapabilityError, PlanCaller, authorize, brief_summary, derived_summary,
-                                 formulas_view, has_raw, hide_amounts, log_access)
+from servers.plan_common import (CLIENT_PROFILE_REFUSED, REFUSED_PURPOSES, SELF_ONLY_MODES, Capability, CapabilityError,
+                                 PlanCaller, authorize, brief_summary, derived_summary, formulas_view, has_raw,
+                                 hide_amounts, log_access)
 from shared.plan import calc, report, service
 from shared.plan.models import Allocation, Withdrawal, WithdrawUse
 from shared.schemas import ToolResult
@@ -87,6 +88,10 @@ def get_plan_summary(amount: int = 0, amount_source: AmountSource = "none", brie
     if not 0 <= amount <= AMOUNT_MAX:
         raise ValueError(f"amount 必須介於 0 與 {AMOUNT_MAX:,}")
     profile = service.require_profile(capability.pid)
+    if capability.mode in SELF_ONLY_MODES and profile.is_client:
+        # 規則放在 Server 端（role_separation_plan.md 第 3.8 節）：依簽章內的 mode 判斷，caller 字串由呼叫端填寫不採信
+        log_access(capability, "get_plan_summary", "D", [], REFUSED_PURPOSES[capability.mode], caller)
+        return failed("get_plan_summary", SOURCE, CLIENT_PROFILE_REFUSED)
     raw = has_raw(capability) and not brief
     if view == "report":
         data = report.report_input(profile, service.rules(), raw)
