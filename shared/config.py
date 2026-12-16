@@ -269,6 +269,8 @@ class LifeSettings(BaseModel):
     counterfactual_timeout_s: float = 10.0  # 預先呼叫 replay_counterfactual 的時間預算（重跑兩條路線，D-117）
     review_prompt_file: str = "system2/prompts/life_review_v2.md"
     review_max_reruns: int = 3
+    meeting_brief_prompt_file: str = "system2/prompts/meeting_brief_v1.md"            # 客戶模式（督導）
+    meeting_brief_self_prompt_file: str = "system2/prompts/meeting_brief_self_v1.md"  # self 模式（教練）
     daily_env_file: str = "exercises/life/daily_env.yaml"
     people_file: str = "exercises/life/people.yaml"
     day_seconds: float = 2

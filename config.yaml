@@ -155,6 +155,9 @@ life:
   counterfactual_timeout_s: 10.0        # 預先呼叫 replay_counterfactual 的時間預算；重跑兩條一年的路線，plan.tool_timeout_s 的 2 秒不夠（D-117）
   review_prompt_file: "system2/prompts/life_review_v2.md"
   review_max_reruns: 3                  # 年終 AI 評等每輪最多重跑次數
+  # 季度會議摘要員（architecture_client.md 第 13 節）：客戶模式為督導、self 模式為教練的自我檢視摘要（D-192）
+  meeting_brief_prompt_file: "system2/prompts/meeting_brief_v1.md"          # 客戶模式（第 17.4 節）
+  meeting_brief_self_prompt_file: "system2/prompts/meeting_brief_self_v1.md"  # self 模式（第 17.5 節）
   # 每日人生（docs/spec/architecture_daily.md 第 12 節）
   daily_env_file: "exercises/life/daily_env.yaml"   # 台灣生活環境：城市物價、三餐、日用品、節日、發票、事件
   people_file: "exercises/life/people.yaml"         # 練習角色的職業、城市、通勤、發薪日、三節獎金
