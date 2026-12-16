@@ -8,9 +8,8 @@ from typing import Literal, Protocol
 
 from pydantic import BaseModel, Field, model_validator
 
-from shared.plan.models import MAX_MONEY, Allocation, PlanProfile, Withdrawal
+from shared.plan.models import MAX_MONEY, Allocation, ClientTag, PlanProfile, Withdrawal
 
-ClientTag = Literal["family", "friends", "health", "growth", "fun", "stability"]
 VALUE_LABELS: dict[str, str] = {
     "family": "家人", "friends": "朋友", "health": "健康", "growth": "學習與工作", "fun": "生活樂趣",
     "stability": "生活穩定",

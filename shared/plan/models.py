@@ -12,6 +12,8 @@ DebtKind = Literal["credit_card", "student_loan", "mortgage", "car", "personal",
 PriorityItem = Literal["high_interest_debt", "emergency_fund", "insurance", "goal_saving", "investing"]
 PriorityStatus = Literal["urgent", "needed", "later", "ok", "na"]
 Light = Literal["green", "yellow", "red"]
+# 在意的事的 6 個標籤（客戶的 ClientInfo.values 與 self 的 PlanProfile.values 共用；畫面文字見 client.VALUE_LABELS）
+ClientTag = Literal["family", "friends", "health", "growth", "fun", "stability"]
 
 PRIORITY_LABELS: dict[str, str] = {
     "high_interest_debt": "還清高利負債",
@@ -97,6 +99,8 @@ class PlanProfile(BaseModel):
     goals: list[GoalItem] = Field(default=[], max_length=3)
     priority_ranking: list[PriorityItem] = []
     worries: str = Field(default="", max_length=300)
+    # 我在意的事（self 模式，0–3 個、選填、不算完整度；客戶模式忽略，以 client.values 為準，D-203）
+    values: list[ClientTag] = Field(default=[], max_length=3)
     version: int = 0
 
     @property

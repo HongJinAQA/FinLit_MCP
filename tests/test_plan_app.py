@@ -219,6 +219,34 @@ def test_client_step_two_is_read_only_with_judgment() -> None:
     assert profile.worries == "負債比、目標所需" and profile.priority_ranking == ["goal_saving"]
 
 
+def test_self_step_two_values_multiselect_saves_and_client_has_none() -> None:
+    """self 第 2 步有「我在意的事」（最多 3 個、改了就存、不算完整度）；客戶模式的第 2 步沒有（第 14.1 節）。"""
+    from shared.plan.client import VALUE_LABELS
+
+    pid = xiaochen_at(2, own=True)
+    before = service.validate(service.require_profile(pid)).data["completeness"]
+    app = _plan_app(pid)
+    box = app.multiselect(key="plan_s2_values")
+    assert box.label == "我在意的事（最多 3 個）" and box.value == [] and list(box.options) == list(VALUE_LABELS.values())
+    assert any("日常小事會照這幾件事挑做法" in c.value for c in app.caption)
+    box.set_value(["family", "health"]).run()
+    assert not app.exception
+    profile = service.require_profile(pid)
+    assert profile.values == ["family", "health"]
+    assert service.validate(profile).data["completeness"] == before
+    assert _plan_app(pid).multiselect(key="plan_s2_values").value == ["family", "health"]
+    client = _plan_app(xiaochen_at(2))
+    assert not [m for m in client.multiselect if m.key == "plan_s2_values"]
+
+
+def test_client_profile_rejects_values_change() -> None:
+    """客戶檔案改 values 也會被唯讀檢查拒絕（第 14.1 節）。"""
+    pid = xiaochen_at(2)
+    profile = service.require_profile(pid)
+    with pytest.raises(service.ClientReadOnlyError):
+        service.save_profile(profile.model_copy(update={"values": ["family"]}))
+
+
 def test_steps_render_for_persona_without_llm() -> None:
     """第 4 步只有三個用途；存「我的方案」後出現 AI 的方案，選定後前往第 5 步；寫完規劃書才能開始第 6 步的模擬。"""
     pid = xiaochen_at(4)

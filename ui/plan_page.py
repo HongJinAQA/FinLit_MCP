@@ -423,6 +423,38 @@ def ranking_section(pid: str, profile: PlanProfile) -> None:
                          format_func=lambda v: v if v == RANK_BLANK else PRIORITY_LABELS[v])
 
 
+VALUES_KEY = "plan_s2_values"
+VALUES_SOURCE = "plan_s2_values_source"
+VALUES_HELP = "模擬中的日常小事會照這幾件事挑做法；年終評分的「我在意的事」也看它。"
+
+
+def _save_values(pid: str) -> None:
+    """「我在意的事」改了就存檔（self 模式，D-203）；客戶檔案不會出現這個選單。"""
+    picked = list(st.session_state.get(VALUES_KEY, []))[:3]
+    try:
+        profile = service.require_profile(pid)
+        if not profile.is_client and list(profile.values) != picked:
+            service.save_profile(profile.model_copy(update={"values": picked}))
+    except (VersionConflict, ValueError) as exc:
+        _flash("error", f"我在意的事沒有存到：{exc}")
+        return
+    st.session_state[VALUES_SOURCE] = tuple(picked)
+
+
+def values_section(pid: str, profile: PlanProfile) -> None:
+    """第 2 步（self）的「我在意的事」：6 個標籤選最多 3 個，選填、不算完整度；改了就自動存檔（第 14.1 節）。"""
+    if profile.is_client:
+        return
+    current = tuple(profile.values)
+    if st.session_state.get(VALUES_SOURCE) != current:
+        st.session_state[VALUES_KEY] = list(current)
+        st.session_state[VALUES_SOURCE] = current
+    st.multiselect("我在意的事（最多 3 個）", list(VALUE_LABELS), key=VALUES_KEY, max_selections=3,
+                   format_func=lambda v: VALUE_LABELS[v], on_change=_save_values, args=(pid,),
+                   placeholder="選填")
+    st.caption(VALUES_HELP)
+
+
 def confirmation_form(pid: str, profile: PlanProfile, draft_note: str | None = None, suffix: str = "") -> None:
     """資料確認表：量化資料、目標與擔心的事；按「確認寫入」才存檔（排序在表單外，改了就存，見 ranking_section）。
 
@@ -611,6 +643,7 @@ def step2(pid: str, profile: PlanProfile, state: flow.StepState) -> None:
     effective = intake.effective(profile, draft)
     confirmation_form(pid, effective, note, suffix)
     ranking_section(pid, effective)
+    values_section(pid, profile)
     result = service.validate(profile).data
     st.progress(result["completeness"], text=f"完整度 {result['completeness'] * 100:.0f}%")
     for item in result["missing"]:
