@@ -118,3 +118,23 @@ def test_live_counterfactual_passes_a3() -> None:
     assert reply.error is None and reply.audit is not None
     assert "A3" not in reply.audit.failed_rules and not reply.fallback
     assert not _blind_leaks(reply.text)
+
+
+def test_live_quarter_meeting_coach() -> None:
+    """真的模型（客戶模式的季度會議，docs/spec/architecture_client.md 第 4.5 節、life_coach_v3）：第 1 次會議時問教練，
+    答案卷含 get_quarter_review，回答通過查核或降級、沒有錯誤、沒有盲測詞，也不替規劃師決定維持或調整。"""
+    from shared.life import daily_service as daily
+    from shared.plan.flow import LIFE_STEP
+    from tests.life_v2_helpers import service_step
+
+    pid = ready_for_life("plan_amei")
+    daily.start_daily(pid, "0050")
+    while not (daily.today(pid).state.meeting == 1 and daily.today(pid).state.pending is None):
+        assert service_step(pid, -2)
+    reply = plan_answer.plan_reply(pid, "live-meeting", LIFE_STEP, "chat", "這次會議我該先看哪個指標？", [],
+                                   caller=InProcessCaller())
+    print("\n--- 季度會議 ---\n", reply.text, "\n", reply.audit, reply.tools, reply.latency_ms)
+    assert reply.error is None and reply.audit is not None
+    assert "get_quarter_review" in {t.tool for t in reply.tools} or reply.fallback
+    assert not _blind_leaks(reply.text)
+    assert "應該維持" not in reply.text and "應該調整" not in reply.text
