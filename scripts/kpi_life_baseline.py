@@ -27,4 +27,4 @@ def messages(point):
         data = dict(quarter_review=raw, plan_reason=point.reason, must_mention="")
     text = "\n".join(f"<{key}>\n{wrap_data(json.dumps(value, ensure_ascii=False, separators=(',', ':')))}\n</{key}>"
                      for key, value in data.items())
-    return [{"role": "system", "content": (PROJECT_ROOT / file).read_text()}, {"role": "user", "content": text}]
+    return [{"role": "system", "content": (PROJECT_ROOT / file).read_text(encoding="utf-8")}, {"role": "user", "content": text}]

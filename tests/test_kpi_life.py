@@ -52,6 +52,10 @@ def test_shared_prompts_and_permissions(run):
 
 def test_numeric_and_cross_quarter():
     assert kpi.number_score("第 2 次有 3.0 個月，目標 77 元", [3.01]) == (1, 2)
+    assert kpi.number_score("卡債從 40,000 元降到 35,443 元", [35443], [40000]) == (2, 2)
+    assert kpi.number_score("還差 40,100 元", [35443], [40000]) == (0, 1)
+    messages = kpi.pack([[{"role": "system", "content": "範例 999 元"}, {"role": "user", "content": "{\"balance\":40000}"}]])
+    assert kpi.given_numbers(messages) == [40000]
     assert kpi.exposed("現金 3 萬元", {30000})
     assert not kpi.exposed("第 3 次", {30000})
     assert kpi.consistency("上一次調整。第 1 次維持。前一季維持。", ["維持", "調整"]) == (2, 3, [])

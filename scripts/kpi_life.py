@@ -55,10 +55,10 @@ def isolated(snapshot=None):
     old = os.environ.get("FINLIT_CONFIG_PATH")
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / "eval.db"
-        cfg = yaml.safe_load((PROJECT_ROOT / "config.yaml").read_text())
+        cfg = yaml.safe_load((PROJECT_ROOT / "config.yaml").read_text(encoding="utf-8"))
         cfg["paths"]["db"] = str(path)
         config = path.with_suffix(".yaml")
-        config.write_text(yaml.safe_dump(cfg))
+        config.write_text(yaml.safe_dump(cfg), encoding="utf-8")
         os.environ["FINLIT_CONFIG_PATH"] = str(config)
         load_config.cache_clear()
         service.clear_cache()
@@ -113,7 +113,7 @@ def build_scenario(name: Literal["xiaochen", "self"]) -> ScenarioRun:
         profile = service.create_profile("self" if own else "persona", None if own else "plan_xiaochen", pid)
         flow.complete_scope(pid, True)
         if own:
-            inputs = yaml.safe_load(Path(__file__).with_name("kpi_life_self.yaml").read_text())
+            inputs = yaml.safe_load(Path(__file__).with_name("kpi_life_self.yaml").read_text(encoding="utf-8"))
             service.save_profile(PlanProfile(**(profile.model_dump() | inputs | dict(priority_ranking=RANK))))
         else:
             flow.save_judgment(pid, RANK, ["high_interest_debt"])
@@ -272,9 +272,23 @@ def exposed(text, amounts):
     return any(abs(m.value) in amounts for m in numbers.extract_numbers(text))
 
 
-def number_score(text, allowed):
+def given_numbers(messages: str) -> list[float]:
+    """模型實際拿到的資料（每次呼叫的 user 訊息）中的數字；messages 為 CSV 的 JSON 字串。"""
+    if not messages:
+        return []
+    return [m.value for attempt in json.loads(messages) for msg in attempt if msg["role"] == "user"
+            for m in numbers.extract_numbers(str(msg["content"]))]
+
+
+def number_score(text: str, allowed: list[float], given: list[float] | None = None) -> tuple[int, int]:
+    """回傳（有依據的數字個數, 數字總數）。
+
+    allowed 是系統算出的資料（容許 1%）；given 是模型自己拿到的資料（只容許顯示精度）。兩組用同一條規則，
+    只判斷數字有沒有來源，不判斷用法（例如把每月存入的金額說成餘額仍算有依據）。
+    """
     mentions = numbers.extract_numbers(text)
     return sum(any(numbers.matches(m, v, rel_tol=0.01, money_abs=1) for v in allowed)
+               or any(numbers.matches(m, v, rel_tol=0, money_abs=0) for v in given or [])
                for m in mentions), len(mentions)
 
 
@@ -329,7 +343,7 @@ def score(row, p, terms):
         truth = {k: truth[k] for k in ("total_points", "max_points", "indicators")}
         truth["dimension_max"] = 25
     allowed = numbers.numbers_in_data([truth, p.reason, [m.reason for m in p.state.meetings]])
-    hits, total = number_score(output, allowed)
+    hits, total = number_score(output, allowed, given_numbers(row["messages"]))
     prev = ["維持" if m.decision == "keep" else "調整" for m in p.state.meetings]
     cross = (0, 0, [])
     if p.label in ("Q2", "Q3"):
@@ -358,6 +372,17 @@ def metrics(rows):
             rate(sum(r["template"] == "True" for r in rows), len(rows))]
 
 
+NOTES = [
+    "## 怎麼解讀", "",
+    "- 數字有依據率：回答中的數字能在系統資料或該次輸入中找到的比例。兩組用同一條規則；只查有沒有來源，不查用法，"
+    "也不包含模型自己推算的數字（算對了也列為沒有依據）。S2 的輸出已經過查核，不通過的改用範本，範本也計入。",
+    "- 未授權金額出現率：計算提示詞或回答中有沒有原始金額。無 MCP 組的設計就是直接給全部資料，"
+    "所以這一項比較的是架構，不是模型表現。",
+    "- 跨季一致率：只計回答中明確提到前一次決定的句子；無可計分樣本代表沒有測到，不代表正確。",
+    "- 樣本是 2 個虛構情境、4 個測量點、各 3 次，不能推論到所有使用者。", "",
+]
+
+
 def report(points, path):
     index = {(p.name, p.label): p for p in points}
     terms, _ = life.load_market().blind_terms()
@@ -373,7 +398,7 @@ def report(points, path):
     for r in rows:
         r.update(score(r, index[r["scenario"], r["point"]], terms))
     lines = ["# K14 季度摘要與年終評等", ""]
-    labels = ["數字正確率", "盲測洩漏率", "未授權金額出現率", "平均輸入 tokens（Q1 → 年終）",
+    labels = ["數字有依據率", "盲測洩漏率", "未授權金額出現率", "平均輸入 tokens（Q1 → 年終）",
               "跨季一致率", "年終評等一致率", "回應秒數（中位數 / P90）", "另列範本比例"]
     for name, title in [("", "合計"), ("xiaochen", "小陳"), ("self", "本人")]:
         lines.extend([f"## {title}", "", "| 指標 | 無 MCP | S2 |", "| --- | ---: | ---: |"])
@@ -381,6 +406,7 @@ def report(points, path):
                   for group in ("baseline", "s2")]
         lines.extend(f"| {k} | {a} | {b} |" for k, a, b in zip(labels, *values))
         lines.append("")
+    lines.extend(NOTES)
     lines.extend(["## 跨季待人工核對（排除於分母）", ""])
     lines.extend(f"- {r['scenario']} {r['group']} 第 {r['repeat']} 輪 {r['point']}　{s}"
                  for r in rows for s in r["manual"])
