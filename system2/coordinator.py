@@ -136,8 +136,8 @@ class TurnSettings(BaseModel):
     max_llm_calls: int = 5
     top_k: int = 3
     max_codes: int = 3
-    tutor_prompt_file: str = "system2/prompts/tutor_v2.md"
-    coach_prompt_file: str = "system2/prompts/coach_v2.md"
+    tutor_prompt_file: str = "system2/prompts/tutor_v3.md"
+    coach_prompt_file: str = "system2/prompts/coach_v3.md"
     judge_prompt_file: str = "system2/prompts/judge_a9_v1.md"
     plan_prompt_file: str = "system2/prompts/plan_coach_v2.md"
     plan_client_prompt_file: str = "system2/prompts/plan_coach_v3.md"   # plan 模式第 1–5 步，替客戶規劃時

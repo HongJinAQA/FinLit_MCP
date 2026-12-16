@@ -50,7 +50,7 @@ def test_answer_writes_turn_and_audit_events(s2env: pytest.MonkeyPatch) -> None:
     row = db.get_turn(result.turn_id)
     assert row is not None
     assert row.system == "S2" and row.mode == "qa" and row.llm_calls == 2
-    assert row.test_case_id == "R01" and row.run_no == 1 and row.prompt_version == "s2-v2"
+    assert row.test_case_id == "R01" and row.run_no == 1 and row.prompt_version == "s2-v3"
     assert row.retrieved_chunks == ["compound-interest-01#1", "deposit-insurance-01#1"]
     assert {"ref", "tool", "status", "source", "latency_ms"} == set(row.tool_calls[0])
     tools = [t["tool"] for t in row.tool_calls]
