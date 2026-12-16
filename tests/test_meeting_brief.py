@@ -17,7 +17,7 @@ from shared.life.models import MeetingInput
 from shared.plan import capability, flow
 from shared.plan import service as plan_service
 from shared.plan.flow import LIFE_STEP
-from system2 import plan_answer
+from system2 import helper_prepare, plan_answer
 from system2.agents import meeting_brief as agent
 from system2.agents.meeting_brief import MeetingBrief
 from tests.fakes import FakeLLM
@@ -399,3 +399,29 @@ def test_self_coach_wiring_keeps_v2_until_approved(monkeypatch: pytest.MonkeyPat
     assert life_prepare.prompt_version(client) == "life-coach-v3"            # 客戶不受影響
     assert life_prepare.coach_prompt(client, "d", "c", "o") == "c" and life_prepare.coach_prompt(own, "d", "c", "o") == "o"
     assert life_prepare.coach_prompt(own, "d", "c") == "d"
+
+
+def test_brief_view_over_stdio(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """實際啟動 finlit-practice 子行程：view="brief" 的結果含 client 與 previous[*].flags，和行程內相同；
+    LLM 送來的 view 無效，存取紀錄由子行程寫入。"""
+    from system2.mcp_client import StdioCaller, close_caller, get_caller
+
+    setup_s2(monkeypatch, tmp_path, {"mcp": {"transport": "stdio", "start_timeout_s": 60, "call_timeout_s": 30}})
+    close_caller()
+    pid = _started("plan_amei")
+    _to_meeting(pid, 2)
+    try:
+        mcp = get_caller()
+        assert isinstance(mcp, StdioCaller)
+        fetched = helper_prepare.fetch(mcp, "meeting_brief", pid, LIFE_STEP)
+        assert fetched is not None
+        data = fetched.of("get_quarter_review")
+        assert data["client"] == "阿美" and data["previous"][0]["quarter"] == 1 and "flags" in data["previous"][0]
+        plain = helper_prepare.fetch(caller(), "meeting_brief", pid, LIFE_STEP)
+        assert plain is not None and plain.of("get_quarter_review") == data
+        forged = mcp.call("get_quarter_review", {"view": "brief"}, {"cap": _cap(pid, ["D"])})
+        assert forged.status == "ok" and "client" not in forged.data
+        assert db.list_plan_access(pid)[0]["caller"] == "agent"
+        assert any(r["caller"] == "meeting_brief" for r in db.list_plan_access(pid))
+    finally:
+        close_caller()

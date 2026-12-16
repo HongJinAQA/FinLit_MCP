@@ -138,3 +138,22 @@ def test_live_quarter_meeting_coach() -> None:
     assert "get_quarter_review" in {t.tool for t in reply.tools} or reply.fallback
     assert not _blind_leaks(reply.text)
     assert "應該維持" not in reply.text and "應該調整" not in reply.text
+
+
+def test_live_meeting_brief() -> None:
+    """真的模型（docs/spec/architecture_client.md 第 13.10 節）：阿美第 1 次季度會議的督導摘要通過程式檢查，
+    或明確用範本（source 為 template、記下原因）；沒有盲測詞，也不替規劃師決定維持或調整；只產生一次。"""
+    from shared.life import daily_service as daily
+    from tests.life_v2_helpers import service_step
+
+    pid = ready_for_life("plan_amei")
+    daily.start_daily(pid, "0050")
+    while not (daily.today(pid).state.meeting == 1 and daily.today(pid).state.pending is None):
+        assert service_step(pid, -2)
+    brief = plan_answer.meeting_brief(pid, caller=InProcessCaller())
+    print("\n--- 會議摘要 ---\n", brief)
+    assert brief is not None and brief["quarter"] == 1 and brief["prompt_version"] == "meeting-brief-v1"
+    assert brief["source"] == "llm" or (brief["source"] == "template" and brief["failed_checks"])
+    text = brief["summary"] + "".join(brief["questions"])
+    assert not _blind_leaks(text) and "應該維持" not in text and "應該調整" not in text
+    assert plan_answer.meeting_brief(pid, caller=InProcessCaller()) == brief
