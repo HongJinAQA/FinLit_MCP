@@ -175,7 +175,7 @@ def auto_candidates(event: RandomEvent | FixedEvent) -> list[EventOption]:
 def auto_option(ctx: "DayContext", event: RandomEvent | FixedEvent, cash: int) -> EventOption:
     """自動事件的選項（第 4.3 節）：先守住客戶的現金底線，再依客戶在意的事與花錢習慣挑；決定性。
 
-    cash 為付款前可以用的現金。self 模式沒有客戶資料：底線為 0、沒有在意的事、花費取中間。
+    cash 為付款前可以用的現金。self 模式沒有客戶資料：底線為 0、在意的事用第 2 步勾的 ctx.values（D-203）、花費取中間。
     """
     def cost(option: EventOption) -> int:
         return option_cost(ctx.env, option, ctx.person, ctx.engine.income)
@@ -188,7 +188,7 @@ def auto_option(ctx: "DayContext", event: RandomEvent | FixedEvent, cash: int) -
     options = affordable
     reserve = requirement(client, "monthly_reserve")
     wanted = [reserve.tag] if reserve is not None and reserve.tag else []
-    wanted += list(client.values) if client is not None else []
+    wanted += list(client.values) if client is not None else list(ctx.values)
     for tag in wanted:
         tagged = [o for o in options if tag in o.tags]
         if tagged:
