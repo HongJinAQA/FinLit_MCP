@@ -225,7 +225,10 @@ def test_steps_render_for_persona_without_llm() -> None:
     state = flow.load_state(pid)[1]
     assert 4 in state.completed and 5 not in state.completed
     nav = app.sidebar.radio(key="plan_page_radio")
-    assert nav.value == "5. 我的規劃書" and not any("模擬財務人生" in o for o in nav.options)
+    assert nav.value == "5. 我的規劃書" and "🔒　6. 模擬財務人生" in nav.options      # 還沒開放的步驟加鎖
+    nav.set_value("6. 模擬財務人生").run()                    # 選到加鎖的步驟時留在目前的步驟
+    assert any("⑤ 我的規劃書" in h.value for h in app.header)
+    assert app.sidebar.radio(key="plan_page_radio").value == "5. 我的規劃書"
     assert any("⑤ 我的規劃書" in h.value for h in app.header) and len(_scripts(app)) == 1
     assert not app.chat_input                                 # 不自動打開督導：先讓玩家寫自己的理由
     for page in ["3. 初步分析報告", "4. 方案試算與比較", "學習角落", "資料與隱私"]:

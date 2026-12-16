@@ -71,6 +71,47 @@ def _set_pid(pid: str | None) -> None:
 
 NAV_KEY = "plan_page_radio"
 NAV_RESET = "plan_nav_reset"
+EXTRA_ICONS = {"學習角落": "📚", "資料與隱私": "🛡️"}
+# 側欄步驟選單：隱藏圓圈，每個選項是一列可點的區塊，選到的那一列加底色；最後兩個（其他頁面）前面加分隔線
+NAV_CSS = """<style>
+.st-key-plan_page_radio div[role="radiogroup"] { gap: 2px; width: 100%; }
+.st-key-plan_page_radio div[role="radiogroup"] > label {
+  width: 100%; margin: 0; padding: 7px 10px; border-radius: 8px; cursor: pointer; transition: background .15s;
+}
+.st-key-plan_page_radio div[role="radiogroup"] > label > div:first-child { display: none; }
+.st-key-plan_page_radio div[role="radiogroup"] > label:hover { background: rgba(128, 128, 128, .12); }
+.st-key-plan_page_radio div[role="radiogroup"] > label:has(input:checked) {
+  background: rgba(255, 75, 75, .12); box-shadow: inset 3px 0 0 #ff4b4b; font-weight: 600;
+}
+.st-key-plan_page_radio div[role="radiogroup"] > label:nth-last-child(2) {
+  margin-top: 10px; position: relative;
+}
+.st-key-plan_page_radio div[role="radiogroup"] > label:nth-last-child(2)::before {
+  content: ""; position: absolute; top: -6px; left: 0; right: 0; border-top: 1px solid rgba(128, 128, 128, .25);
+}
+</style>"""
+
+
+def nav_text(option: str, step: int | None, state: flow.StepState, here: int, locked: bool) -> str:
+    """側欄選單上顯示的文字：已完成打勾、進行中加圓點、還沒開放加鎖，其他頁面（step 為 None）加圖示。"""
+    if step is None:
+        return f"{EXTRA_ICONS[option]}　{option}"
+    if step in state.completed:
+        mark = "✓"
+    elif step == here:
+        mark = "●"
+    elif locked:
+        mark = "🔒"
+    else:
+        mark = "○"
+    return f"{mark}　{option}"
+
+
+def nav_css(locked: list[int]) -> str:
+    """側欄選單的樣式；locked 是還沒開放的選項位置（從 1 起算），這些列變淡且不能點。"""
+    rules = "".join(f'.st-key-plan_page_radio div[role="radiogroup"] > label:nth-child({i}) '
+                    "{ opacity: .45; pointer-events: none; }\n" for i in locked)
+    return NAV_CSS.replace("</style>", rules + "</style>")
 
 
 def _reset_nav() -> None:
@@ -204,19 +245,24 @@ def sidebar(profile: PlanProfile, state: flow.StepState) -> int | str:
         else:
             st.subheader(f"👤 {profile.display_name}")
             st.caption("我自己的數字")
-        by_label = {step_label(n, profile.is_client): n for n in flow.VISIBLE_STEPS if n <= state.max_step}
+        # 選單列出全部步驟；還沒開放的步驟用 🔒 標示、在畫面上不能點（nav_css），被選到時也留在目前的步驟
+        by_label = {step_label(n, profile.is_client): n for n in flow.VISIBLE_STEPS}
+        locked = {label for label, n in by_label.items() if n > state.max_step}
         options = list(by_label) + PAGES_EXTRA
         here = flow.visible_step(state.step, state.completed)
-        marks = []
-        for n in flow.VISIBLE_STEPS:
-            mark = "✓" if n in state.completed else ("●" if n == here else "○")
-            marks.append(f"{mark} {flow.display_no(n)} {flow.step_title(n, profile.is_client)}")
-        st.markdown("  \n".join(marks))
+        done = sum(1 for n in flow.VISIBLE_STEPS if n in state.completed)
+        st.html(nav_css([i + 1 for i, label in enumerate(options) if label in locked]))
+        st.progress(done / len(flow.VISIBLE_STEPS), text=f"規劃進度 {done} / {len(flow.VISIBLE_STEPS)}")
         current = step_label(here, profile.is_client)
         # 在建立選單前設定 session_state，Streamlit 會把這個值送到瀏覽器，覆蓋瀏覽器記住的舊選項
-        if st.session_state.pop(NAV_RESET, False) or st.session_state.get(NAV_KEY) not in options:
+        if (st.session_state.pop(NAV_RESET, False) or st.session_state.get(NAV_KEY) not in options
+                or st.session_state.get(NAV_KEY) in locked):
             st.session_state[NAV_KEY] = current
-        page = st.radio("前往", options, key=NAV_KEY, on_change=request_scroll)
+
+        page = st.radio("規劃步驟", options, key=NAV_KEY, on_change=request_scroll, label_visibility="collapsed",
+                        format_func=lambda o: nav_text(o, by_label.get(o), state, here, o in locked))
+        if page in locked:
+            page = current
         if st.button("換一位客戶或重新開始", key="plan_restart"):
             _set_pid(None)
             request_scroll()
