@@ -55,6 +55,21 @@ System 1 已凍結（使用者於 2026-12-01 決定只開發 System 2）：S1 �
 | K6 | 四面向評分、新版提示詞、README 與報告 |
 Commit 訊息的里程碑代號為 [K0] 至 [K6]，例如 feat(life): [K5] add quarterly client meeting。
 
+## 角色分離（使用者於 2026-12-16 規劃）
+適用於里程碑 K7 至 K14，計畫見 docs/design/role_separation_plan.md（交接要讀的檔案見其第 11 節）。規則同「規劃師與客戶改版連續開發」；決策接續寫在 docs/design/s2_decisions.md（D-190 起；D-171 至 D-189 是規劃時的決定）。
+程式留在 client-revamp 分支，不合併到 main；程式碼可以推到公開 origin 的分支（使用者於 2026-12-16 同意），docs/ 不推。K7 寫規格時更新 docs/spec/architecture_client.md 的新章節。
+| 代號 | 內容 |
+| --- | --- |
+| K7 | 規格新章節、提示詞原文、決策、主文件 |
+| K8 | 小修正：預備金目標的計算錯誤、「每月支出」改名、服務範圍、阿美學習目標、模擬頁的 AI 稱呼 |
+| K9 | 第 4、5 步：對照方案不能選、提出／採用、規劃建議書 |
+| K10 | 客戶模式第 6 步：客戶來問、規劃師建議；拿掉下單與暫停並調整 |
+| K11 | 季度會議摘要員、self 季度自我檢視 |
+| K12 | self 模式：我在意的事、評分標籤、年終評等、換你自己試試看 |
+| K13 | MCP：get_plan_summary 只對 self 檔案 |
+| K14 | 模擬財務人生的有／無 MCP KPI 比較 |
+Commit 訊息的里程碑代號為 [K7] 至 [K14]，例如 feat(life): [K11] add quarterly meeting brief。
+
 ## Git 與 GitHub
 1. 遠端儲存庫在 GitHub（HongJinAQA/FinLit_MCP，2026-12-13 起公開）；main 分支必須隨時可以執行。不得提交課程講義等第三方著作或個人資料。
 2. 每個里程碑開一個短分支（名稱用「範圍-代號-英文簡述」，例如 life-y4-feedback；臨時修正用 fix-簡述）。開始前先執行 git switch main 與 git pull，再用 git switch -c 建立分支；合併後刪除該分支（本機與遠端）。
