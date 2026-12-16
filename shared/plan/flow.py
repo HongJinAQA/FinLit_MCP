@@ -151,18 +151,22 @@ def migrate_state(raw: dict) -> dict:
     }
 
 
-LinkStatus = Literal["none", "missing", "incomplete", "ready"]
+LinkStatus = Literal["none", "missing", "client", "incomplete", "ready"]
 
 
 def link_status(profile_id: str | None) -> LinkStatus:
     """知識問答與投資練習能不能讀這份規劃的財務摘要（docs/spec/architecture_profile.md 第 2.2 節）。
 
-    none：沒有 pid；missing：檔案不存在；incomplete：第 2 步「蒐集資料」還沒完成；ready：可以讀。不寫入任何資料。
+    none：沒有 pid；missing：檔案不存在；client：範例客戶的檔案（不論第 2 步，一律不連接，D-214）；
+    incomplete：第 2 步「蒐集資料」還沒完成；ready：可以讀。不寫入任何資料。
     """
     if not profile_id:
         return "none"
-    if service.load_profile(profile_id) is None:
+    profile = service.load_profile(profile_id)
+    if profile is None:
         return "missing"
+    if profile.is_client:
+        return "client"
     stored = db.get_plan_session(profile_id)
     if stored is None:
         return "incomplete"

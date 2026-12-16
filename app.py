@@ -41,6 +41,8 @@ LINK_KEY = "link_plan_summary"
 LINKED_PID_KEY = "linked_plan_pid"
 LINK_TEXTS = {
     "none": "尚未連接理財規劃。到「理財規劃練習」完成「蒐集資料」後，AI 回答投資問題時會先對照你的預備金與負債。",
+    "client": "目前網址連接的是範例客戶的規劃檔案。知識問答與投資練習只對照你自己的數字，"
+              "請到「理財規劃練習」選「用自己的數字」並完成「蒐集資料」。",
     "incomplete": "已有理財規劃檔案，但還沒完成「蒐集資料」，AI 還不能參考你的財務摘要。",
     "ready": "已連接理財規劃（第 2 步已完成）。",
 }
@@ -590,7 +592,10 @@ def linked_pid() -> str | None:
 
 
 def plan_link_sidebar(system: str) -> None:
-    """側欄「財務資料」：顯示網址 ?pid 的連接狀態；ready 且勾選時記下 pid（docs/spec/architecture_profile.md 第 2.2 節）。"""
+    """側欄「財務資料」：顯示網址 ?pid 的連接狀態；ready 且勾選時記下 pid（docs/spec/architecture_profile.md 第 2.2 節）。
+
+    範例客戶的檔案（client）先擋下並說明，不顯示勾選框、不記 pid（D-214）。
+    """
     st.session_state[LINKED_PID_KEY] = None
     st.subheader("財務資料")
     if system != "S2":

@@ -339,7 +339,8 @@ def _plan_link(run: _Run, sheet: AnswerSheet, amount: int, source: str) -> None:
     摘要讀得到時再固定查一次緊急預備金的參考範圍（D-135），讓回答能引用知識庫而不是自己下判斷。
     """
     pid = run.req.plan_pid
-    if not pid or flow.link_status(pid) != "ready":
+    # 客戶檔案側欄已先擋下；直接呼叫 entry 時仍交給 Server 拒絕並留下紀錄（D-206）
+    if not pid or flow.link_status(pid) not in ("ready", "client"):
         sheet.notes.append(NO_SUMMARY_NOTE)
         return
     run.cap = capability.issue(pid, ["D"], 0, run.settings.plan_cap_ttl_s, mode=run.req.mode)
