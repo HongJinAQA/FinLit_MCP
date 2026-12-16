@@ -45,7 +45,7 @@ def s2(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
 # ---------------------------------------------------------------- 提示詞與設定
 
 
-@pytest.mark.parametrize("name", ["meeting_brief_v1", "meeting_brief_self_v1"])
+@pytest.mark.parametrize("name", ["meeting_brief_v1", "meeting_brief_self_v1", "life_coach_self_v1"])
 def test_prompt_files_match_the_spec(name: str) -> None:
     """提示詞檔和規格第 17 節的原文完全相同（規格檔只在本機，沒有時略過；第 18 節的比對樣式）。"""
     if not SPEC.exists():
@@ -135,8 +135,11 @@ def test_brief_view_adds_client_and_previous_flags_without_amounts() -> None:
     record = daily.today(pid).state.meetings[0]
     assert data["previous"] == [{"quarter": 1, "decision": "keep", "prepaid": False,
                                  "flags": [daily.meetings.FLAG_LABELS[f] for f in record.flags]}]
+    expected = plain.copy()
+    for key in ("emergency_months_start", "emergency_months_now"):
+        expected[key] = round(plain[key], 1) if plain[key] is not None else None
     assert {k: v for k, v in data.items() if k not in ("client", "previous")} == \
-        {k: v for k, v in plain.items() if k != "previous"}
+        {k: v for k, v in expected.items() if k != "previous"}
     assert "祕密理由" not in str(data) and not AMOUNT.search(str(data)) and "cash" not in data
     row = db.list_plan_access(pid)[0]
     assert (row["tool"], row["caller"], row["level"], row["purpose"]) == \
@@ -386,16 +389,16 @@ def test_self_review_journal_and_coach_note() -> None:
         assert f"第 1 次{word}：維持原計畫" in [line.text for line in daily.today(pid).log.lines]
 
 
-def test_self_coach_wiring_keeps_v2_until_approved(monkeypatch: pytest.MonkeyPatch) -> None:
-    """self 版第 6 步教練的接線（D-214）：設定預設仍是 life_coach_v2；改設定後只影響版本 2 的 self 模式。"""
+def test_self_coach_wiring_uses_approved_prompt(monkeypatch: pytest.MonkeyPatch) -> None:
+    """self 版第 6 步教練的接線（D-214）：預設使用核准的 self 版；改設定後只影響版本 2 的 self 模式。"""
     from system2 import life_prepare
 
     cfg = load_config().life
-    assert cfg.self_coach_prompt_file == LifeSettings().self_coach_prompt_file == "system2/prompts/life_coach_v2.md"
+    assert cfg.self_coach_prompt_file == LifeSettings().self_coach_prompt_file == "system2/prompts/life_coach_self_v1.md"
     own, client = _started("self"), _started("plan_amei")
-    assert life_prepare.prompt_version(own) == "life-coach-v2"
-    monkeypatch.setattr(cfg, "self_coach_prompt_file", "system2/prompts/life_coach_self_v1.md")
     assert life_prepare.prompt_version(own) == "life-coach-self-v1"
+    monkeypatch.setattr(cfg, "self_coach_prompt_file", "system2/prompts/life_coach_v2.md")
+    assert life_prepare.prompt_version(own) == "life-coach-v2"
     assert life_prepare.prompt_version(client) == "life-coach-v4"            # 客戶不受影響
     assert life_prepare.coach_prompt(client, "d", "c", "o") == "c" and life_prepare.coach_prompt(own, "d", "c", "o") == "o"
     assert life_prepare.coach_prompt(own, "d", "c") == "d"

@@ -109,15 +109,15 @@ def _system_prompt(pid: str) -> str:
 
 
 def test_step_six_prompt_and_recorded_version(monkeypatch: pytest.MonkeyPatch) -> None:
-    """客戶（還沒開始、版本 2）用 v4；self 模式與版本 1 用 v2；turns 記實際使用的提示詞。"""
+    """客戶（還沒開始、版本 2）用 v4；self 用專屬 v1，舊存檔用 v2；turns 記實際使用的提示詞。"""
     old, new = ((PROJECT_ROOT / f).read_text(encoding="utf-8") for f in (V2, V4))
     client, own = ready_for_life(), _self_ready()
     assert _system_prompt(client).startswith(new[:200]) and life_prepare.prompt_version(client) == "life-coach-v4"
     daily.start_daily(client, "0050")
     daily.start_daily(own, "0050")
-    assert _system_prompt(client).startswith(new[:200]) and _system_prompt(own).startswith(old[:200])
+    assert _system_prompt(client).startswith(new[:200]) and _system_prompt(own).startswith((PROJECT_ROOT / load_config().life.self_coach_prompt_file).read_text()[:200])
     assert {t.prompt_version for t in db.list_plan_turns(client)} == {"life-coach-v4"}
-    assert {t.prompt_version for t in db.list_plan_turns(own)} == {"life-coach-v2"}
+    assert {t.prompt_version for t in db.list_plan_turns(own)} == {"life-coach-self-v1"}
     monkeypatch.setattr(daily, "ENGINE_VERSION", 1)
     legacy = ready_for_life()
     daily.start_daily(legacy, "0050")

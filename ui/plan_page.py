@@ -263,7 +263,7 @@ def sidebar(profile: PlanProfile, state: flow.StepState) -> int | str:
                         format_func=lambda o: nav_text(o, by_label.get(o), state, here, o in locked))
         if page in locked:
             page = current
-        if st.button("換一位客戶或重新開始", key="plan_restart"):
+        if st.button("換一位客戶或重新開始" if profile.is_client else "重新開始", key="plan_restart"):
             _set_pid(None)
             request_scroll()
             st.rerun()

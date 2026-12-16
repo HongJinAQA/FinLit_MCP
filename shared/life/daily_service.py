@@ -464,6 +464,10 @@ def quarter_brief(profile_id: str, view: dict) -> dict:
     state, _, _ = _latest(profile_id)
     ctx = context(profile_id)
     data = dict(view)
+    # 摘要與範本同為一位小數，保留引擎原值供評分。
+    for key in ("emergency_months_start", "emergency_months_now"):
+        if data.get(key) is not None:
+            data[key] = round(data[key], 1)
     if ctx.client is not None and ctx.profile is not None:
         data["client"] = ctx.profile.display_name          # 程式資料，不是玩家輸入
     data["previous"] = [{"quarter": m.quarter, "decision": m.decision,

@@ -939,7 +939,7 @@ def test_self_mode_day_page_keeps_you() -> None:
     flow.submit_reason(pid, REASON)
     flow.go_to(pid, LIFE_STEP)
     app = _app(pid)
-    text = _page_text(app).replace("換一位客戶或重新開始", "")     # 側欄的換人按鈕兩種模式都有，不是在說資料是誰的
+    text = _page_text(app)
     assert "你的計畫 v1" in text and "客戶" not in text
     assert "每一題都可以「自己寫」做法" in text                 # 只在 self 模式說明（K10）
     _button(app, "開始模擬").click().run()
@@ -1007,7 +1007,7 @@ def test_client_year_end_offers_try_yourself_and_self_has_no_client_words() -> N
     _finish_year_fast(me)
     flow.go_to(me, LIFE_STEP)
     own = _app(me)
-    text = _page_text(own).replace("換一位客戶或重新開始", "")     # 側欄的換人按鈕另外處理（不是 K12）
+    text = _page_text(own)
     assert not own.exception and "換你自己試試看" not in text and "用我自己的數字開始" not in text
     assert "我的目標與在意的事" in text and "客戶" not in text, [t for t in text.splitlines() if "客戶" in t]
 
@@ -1090,7 +1090,8 @@ def test_self_meeting_is_a_quarterly_self_review() -> None:
     assert "🪞 第 1 次季度自我檢視" in text and "🧑‍🏫 教練的自我檢視摘要" in text and "你的規劃書整理" in text
     assert "今天要做季度自我檢視，時間暫停中。完成後才會繼續前進。" in text and "問教練" in text
     assert app.text_area(key="life_meeting_reason_1").placeholder == "根據這一季的哪些數據或你在意的事做這個決定？"
-    shown = text.replace("換一位客戶或重新開始", "")       # 規劃頁共用的按鈕，不屬於第 13 節（交給其他里程碑）
+    shown = text
+    assert app.button(key="plan_restart").label == "重新開始"
     assert "客戶" not in shown and "督導" not in shown and "第 1 次季度會議" not in shown
     app.radio(key="life_meeting_decision_1").set_value("keep").run()
     app.text_area(key="life_meeting_reason_1").set_value("預備金和目標都看過了").run()
