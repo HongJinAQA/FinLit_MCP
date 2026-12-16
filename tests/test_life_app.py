@@ -101,13 +101,43 @@ def _page_text(app: AppTest) -> str:
 
 
 def _choose_first(app: AppTest, index: int = 0) -> bool:
-    """有選擇事件時選第 index 個選項（-2 是「其他（自己寫）」前的最後一個，通常不花錢）並確定；回傳是否有選擇。"""
+    """有選擇事件時選第 index 個選項（self 模式的 -2 是「其他（自己寫）」前的最後一個，通常不花錢）並確定；回傳是否有選擇。
+
+    確定的按鈕依 key 找：self 模式是「確定」，客戶模式是「給{客戶}這個建議」（第 12.1 節）。
+    """
     radios = [r for r in app.radio if r.key and r.key.startswith("life_choice_")]
     if not radios:
         return False
     radios[0].set_value(radios[0].options[index]).run()
-    _button(app, "確定").click().run()
+    next(b for b in app.button if b.key and b.key.startswith("life_choose_")).click().run()
     return True
+
+
+def _self_ui(monkeypatch: pytest.MonkeyPatch) -> None:
+    """用 self 模式的畫面與服務（自己寫、下單、暫停並調整、付款帳戶），資料仍是練習角色。
+
+    畫面依 TodayView.client 判斷，服務依 daily.client_mode；兩者都看同一個函式，改成 False 就是 self 模式（以及改版前
+    的服務，第 12.8 節）。客戶模式的畫面另見 test_client_* 測試。
+    """
+    monkeypatch.setattr(daily, "client_mode", lambda _ctx: False)
+
+
+def _self_pid(seed: str) -> str:
+    """「用我自己的數字」走完第 1–5 步並進入第 6 步，回傳 profile_id。"""
+    from tests.life_v2_helpers import self_profile
+    from tests.plan_helpers import REASON, finish_data, two_scenarios
+
+    pid = plan_service.create_profile("self", None, seed).profile_id
+    flow.complete_scope(pid, True)
+    plan_service.save_profile(self_profile(pid).model_copy(
+        update={"insurance": Insurance(medical=True, accident=False, life=False)}))
+    finish_data(pid)
+    flow.ensure_report(pid)
+    flow.confirm_report(pid, True)
+    flow.choose_scenario(pid, two_scenarios(pid))
+    flow.submit_reason(pid, REASON)
+    flow.go_to(pid, LIFE_STEP)
+    return pid
 
 
 def _move_100(app: AppTest, pid: str, quarter: int) -> None:
@@ -182,8 +212,8 @@ def test_persona_plays_year_on_screen() -> None:
 
 
 def test_start_page_shows_person_budget_and_dca() -> None:
-    """開始頁：角色細節、生活支出怎麼變成每天的花費、計畫 v1、預備金目標；定期定額不在開始頁，
-    開始後在每日頁頂端選（決策 D-142）；開始後是第 0 天。"""
+    """客戶模式的開始頁：角色細節、生活支出怎麼變成每天的花費、計畫 v1、預備金目標、客戶模式的玩法說明（第 12.3 節）；
+    定期定額是客戶自己決定的 ETF A，只顯示一行、沒有選擇框（第 12.2 節）；開始後是第 0 天，按鈕是「⏸ 暫停」。"""
     pid = ready_for_life()
     flow.go_to(pid, LIFE_STEP)
     app = _app(pid)
@@ -192,10 +222,31 @@ def test_start_page_shows_person_budget_and_dca() -> None:
     assert "固定帳單 13,000 元" in text and "計畫 v1" in text and "預備金目標**：3 個月" in text
     assert "15–20 題重要事件" in text and "3 次季度會議" in text and "自動前進" in text
     assert "小陳的計畫 v1" in text and "你的計畫" not in text and "股票" not in text and "8 檔" not in text
+    assert "小陳照計畫過日子，你在旁邊追蹤" in text and "小陳遇到時會來問你的建議" in text
+    assert "也可以建議小陳提前還一筆" in text and "你不替小陳下單" in text
+    assert "自己寫" not in text and "暫停並調整" not in text and "下單買賣" not in text
+    invest = flow.chosen_allocation(pid).invest
+    assert f"小陳的定期定額：ETF A（市值型），每月 {invest:,} 元；標的是小陳自己決定的，你只規劃每月投入多少。" in text
     assert not [s for s in app.selectbox if s.key == "life_dca"]
     _button(app, "開始模擬").click().run()
-    assert daily.is_daily(pid) and not app.exception
-    assert {"⏸ 暫停並調整", "下一天", "⏩ 快轉到下一個事件"} <= {b.label for b in app.button}
+    assert daily.is_daily(pid) and not app.exception and daily.current_dca(pid) == "0050"
+    labels = {b.label for b in app.button}
+    assert {"⏸ 暫停", "下一天", "⏩ 快轉到下一個事件"} <= labels and not {"⏸ 暫停並調整", "📈 下單買賣"} & labels
+    _button(app, "⏸ 暫停").click().run()                     # 先暫停：機器慢時自動前進可能多走幾天
+    assert daily.today(pid).state.day == 0 and not [s for s in app.selectbox if s.key == "life_dca_card_0"]
+    assert "還沒選定期定額" not in _page_text(app) and not app.tabs        # 暫停時沒有調整區
+    _button(app, "下一天").click().run()
+    assert daily.today(pid).state.day == 1 and "第 1 個月第 1 天" in _page_text(app)
+
+
+def test_self_start_page_and_dca_picker() -> None:
+    """self 模式：開始頁說明每一題都可以「自己寫」；定期定額不在開始頁，開始後在每日頁頂端選（決策 D-142）。"""
+    pid = _self_pid("dca-self")
+    app = _app(pid)
+    text = _page_text(app)
+    assert "每一題都可以「自己寫」做法" in text and "暫停並調整" in text and "定期定額要買哪一檔" in text
+    _button(app, "開始模擬").click().run()
+    assert {"⏸ 暫停並調整", "📈 下單買賣"} <= {b.label for b in app.button}
     _button(app, "⏸ 暫停並調整").click().run()               # 先暫停：機器慢時自動前進可能多走幾天
     assert daily.today(pid).state.day == 0
     picker = app.selectbox(key="life_dca_card_0")
@@ -208,8 +259,9 @@ def test_start_page_shows_person_budget_and_dca() -> None:
     assert daily.today(pid).state.day == 1 and "第 1 個月第 1 天" in _page_text(app)
 
 
-def test_free_text_choice_and_pause_adjust() -> None:
+def test_free_text_choice_and_pause_adjust(monkeypatch: pytest.MonkeyPatch) -> None:
     """選擇事件選「其他（自己寫）」；暫停後只有 3 個分頁，在「存錢與還款」多存一筆錢。"""
+    _self_ui(monkeypatch)
     pid = ready_for_life()
     flow.go_to(pid, LIFE_STEP)
     app = _app(pid)
@@ -251,8 +303,9 @@ def test_persona_can_adjust_living_conditions() -> None:
     assert person.city == "taipei" and person.festival_bonus == 5000 and person.occupation.startswith("行政助理")
 
 
-def test_pay_from_goal_for_choice_and_default() -> None:
+def test_pay_from_goal_for_choice_and_default(monkeypatch: pytest.MonkeyPatch) -> None:
     """付款帳戶（第 16.5 節）：選擇事件可以指定這一次從目標儲蓄付；「更多」的付款帳戶改預設帳戶。"""
+    _self_ui(monkeypatch)
     pid = ready_for_life()
     flow.go_to(pid, LIFE_STEP)
     app = _app(pid)
@@ -302,8 +355,11 @@ def _charts(app: AppTest) -> int:
 
 def test_trade_button_reserve_and_fill(monkeypatch: pytest.MonkeyPatch) -> None:
     """「📈 下單買賣」暫停並打開買賣：休市日送出預約單（可以取消），下一個交易日以收盤價成交；
-    交易日直接成交；預設每 2 秒一步並跳過平淡的日子（D-94）；依金額或股數下單（D-97）；捲簾與走勢圖出現（Y4）。"""
+    交易日直接成交；預設每 2 秒一步並跳過平淡的日子（D-94）；依金額或股數下單（D-97）；捲簾與走勢圖出現（Y4）。
+    下單只有 self 模式有（第 12.2 節）。"""
     from shared.life.models import OrderInput
+
+    _self_ui(monkeypatch)
 
     pid = ready_for_life("plan_amei")
     flow.go_to(pid, LIFE_STEP)
@@ -390,11 +446,13 @@ def test_what_if_panel_shows_two_curves_table_and_coach(monkeypatch: pytest.Monk
     assert asked[0]["message"].startswith(f"如果第 {day} 天我選了")
 
 
-def test_cards_trade_during_choice_summary_and_profit() -> None:
+def test_cards_trade_during_choice_summary_and_profit(monkeypatch: pytest.MonkeyPatch) -> None:
     """第 18 節（Y6）：指標卡含完整數字（不用會截斷的 st.metric）；有選擇事件時按「📈 下單買賣」可以先下單再選；
-    「📋 目前總結」暫停並顯示總結，可以關閉；買進後行情表與總結都有目前報酬。"""
+    「📋 目前總結」暫停並顯示總結，可以關閉；買進後行情表與總結都有目前報酬（self 模式；客戶模式不顯示損益，D-202）。"""
     from shared.life.days import ChoiceInput, DayAction
     from shared.life.models import OrderInput
+
+    _self_ui(monkeypatch)
 
     pid = ready_for_life("plan_amei")
     flow.go_to(pid, LIFE_STEP)
@@ -496,8 +554,9 @@ def _asks(app: AppTest, day: int) -> bool:
     return any(r.key == f"life_pay_choice_{day}" for r in app.radio)
 
 
-def test_payment_question_only_for_paid_options() -> None:
+def test_payment_question_only_for_paid_options(monkeypatch: pytest.MonkeyPatch) -> None:
     """付款帳戶只在選到要付錢的選項時才問；「其他（自己寫）」選支出才問（K2）；不問時沿用預設帳戶。"""
+    _self_ui(monkeypatch)
     pid = ready_for_life()
     flow.go_to(pid, LIFE_STEP)
     day, options = _pending_day(pid)
@@ -516,8 +575,9 @@ def test_payment_question_only_for_paid_options() -> None:
     assert not app.exception and log.event.option_id == free["id"] and log.inputs[-1].choice.pay_from is None
 
 
-def test_old_pending_without_cost_keeps_asking() -> None:
+def test_old_pending_without_cost_keeps_asking(monkeypatch: pytest.MonkeyPatch) -> None:
     """舊存檔的選項沒有 cost：沿用原本的顯示，一律問付款帳戶。"""
+    _self_ui(monkeypatch)
     pid = ready_for_life()
     flow.go_to(pid, LIFE_STEP)
     day, options = _pending_day(pid, strip_cost=True)
@@ -574,8 +634,9 @@ def test_coach_panel_survives_auto_advance() -> None:
     assert any("測試提示" in w.value for w in app.warning) and _coach_path(app) == before[1]
 
 
-def test_trade_button_scrolls_even_when_day_advances() -> None:
+def test_trade_button_scrolls_even_when_day_advances(monkeypatch: pytest.MonkeyPatch) -> None:
     """「📈 下單買賣」捲到下單區；按下時剛好到了前進的時間也不會遺失；按過一次後不再重複捲動。年終捲回頂端。"""
+    _self_ui(monkeypatch)
     pid = ready_for_life()
     flow.go_to(pid, LIFE_STEP)
     app = _app(pid)
@@ -633,7 +694,7 @@ def test_meeting_page_shows_quarter_facts_and_checks_input() -> None:
     assert all(r["text"] in text for r in quarter["requirements"]) and quarter["requirements"]
     assert all(f["label"] in text for f in quarter["flags"])
     assert app.radio(key="life_meeting_decision_1").value is None          # 不預選任何一個決定
-    assert not [t for t in app.text_input if t.key.startswith("life_meeting_")]     # 選調整才出現分配
+    assert not [t for t in app.text_input if t.key.startswith("life_meeting_") and "prepay" not in t.key]  # 選調整才出現分配
     assert _button(app, "下一天").disabled and _button(app, "⏩ 快轉到下一個事件").disabled
 
     def submit(message: str) -> None:
@@ -701,7 +762,7 @@ def test_meeting_stops_timer_and_keeps_typed_reason(monkeypatch: pytest.MonkeyPa
         assert app.text_area(key="life_meeting_reason_1").value == "預備金比上次少"
     app.button(key="life_meeting_ask_1").click().run()        # 右下角的圓形按鈕也叫「問督導」
     assert not app.exception and len(asked) == 1 and "第 1 次季度會議" in asked[0] and "預備金比上次少" not in asked[0]
-    _button(app, "⏸ 暫停並調整").click().run()
+    _button(app, "⏸ 暫停").click().run()                     # 客戶模式只停時間（第 12.3 節）
     assert app.text_area(key="life_meeting_reason_1").value == "預備金比上次少"
     assert app.radio(key="life_meeting_decision_1").value == "adjust"
     assert daily.today(pid).state.day == day and timers and set(timers) == {None}
@@ -741,6 +802,7 @@ def test_adjust_has_three_tabs_and_more(monkeypatch: pytest.MonkeyPatch, version
     """「暫停並調整」剛好 3 個分頁，其他功能都在「更多」；兩種規則版本的功能相同，
     只有版本 2 說明在季度會議之外改分配算是離開計畫。"""
     monkeypatch.setattr(daily, "ENGINE_VERSION", version)
+    _self_ui(monkeypatch)                     # 客戶模式沒有「暫停並調整」（第 12.3 節）
     pid = ready_for_life("plan_xiaochen", "three-tabs")
     flow.go_to(pid, LIFE_STEP)
     app = _app(pid)
@@ -772,19 +834,93 @@ def test_day_page_shows_client_name_and_requirements() -> None:
     app = _app(pid)
     _button(app, "開始模擬").click().run()
     captions = [c.value for c in app.caption]
-    assert "阿美的帳戶" in captions and "阿美的計畫每月投資" in _page_text(app)
+    assert "阿美的帳戶" in captions and "阿美的計畫每月投資" not in _page_text(app)     # 不選定期定額（第 12.2 節）
     line = next(c for c in captions if "阿美的要求" in c)
     assert "每月保留 2,000 元" in line and "第 1 個月底開始檢查" in line
     while not daily.today(pid).state.marks:
         service_step(pid)
     app.run()
     text = _page_text(app)
-    assert not app.exception and "你的" not in text.replace("你的選擇", "")
+    assert not app.exception and "你的" not in text.replace("你的選擇", "").replace("你的建議", "")
     assert re.search(r"阿美的要求：.*1 個月中有 [01] 個月符合", text)
-    assert [e.label for e in app.expander][-1] == "📊 行情與持股"
+    assert [e.label for e in app.expander][-1] == "📊 持股"                     # 客戶模式只有持股表（D-202）
     auto = next(x.text for log in daily.feed(pid) for x in log.lines if x.kind == "event" and "阿美" in x.text
                 and not x.text.startswith("【"))
     assert auto in text
+
+
+def test_client_is_asked_for_advice_without_free_text_or_payment() -> None:
+    """客戶模式的重要事件（第 12.1、12.4 節）：「{客戶}問你：…」、選項「你建議{客戶}…」、沒有「其他（自己寫）」、
+    不問付款帳戶；按「給{客戶}這個建議」後客戶照做；旁邊是「請督導看看我的建議」。"""
+    from ui.life_page import client_advice_message
+
+    pid = ready_for_life("plan_xiaochen", "client-asks")
+    flow.go_to(pid, LIFE_STEP)
+    app = _app(pid)
+    _button(app, "開始模擬").click().run()
+    _button(app, "⏩ 快轉到下一個事件").click().run()
+    view = daily.today(pid)
+    pending, day = view.state.pending, view.state.day
+    assert pending is not None
+    text = _page_text(app)
+    assert f"小陳問你：{pending.title}" in text and "小陳會照你的建議做。" in text
+    assert "小陳有事要問你，時間暫停中。" in text
+    radio = app.radio(key=f"life_choice_{day}")
+    assert radio.label == "你建議小陳…" and "其他（自己寫）" not in radio.options
+    for label in radio.options:
+        radio.set_value(label).run()
+        assert not [r for r in app.radio if r.key == f"life_pay_choice_{day}"]
+        assert not [t for t in app.text_input if t.key == f"life_free_text_{day}"]
+    labels = [b.label for b in app.button]
+    assert "給小陳這個建議" in labels and "請督導看看我的建議" in labels and "確定" not in labels
+    assert client_advice_message("第 1 個月第 9 天", "小陳", "牙齒痛", "先去看牙醫") == \
+        "第 1 個月第 9 天小陳問我「牙齒痛」，我打算建議：先去看牙醫"
+    _button(app, "給小陳這個建議").click().run()
+    log = daily.today(pid).log
+    assert not app.exception and log.event is not None and log.event.option_label == radio.options[-1]
+    assert log.inputs[-1].choice.pay_from is None
+
+
+def test_client_has_no_trading_adjusting_chart_or_profit() -> None:
+    """客戶模式（第 12.2、12.3 節、D-202）：沒有「📈 下單買賣」；「⏸ 暫停」只停時間、不顯示調整區；
+    行情區只有持股表（代稱、股數、市值），沒有走勢圖與損益。"""
+    pid = ready_for_life("plan_amei", "client-no-trade")
+    flow.go_to(pid, LIFE_STEP)
+    daily.start_daily(pid)
+    while not (v := daily.today(pid)).state.life.holdings or v.state.pending or v.state.meeting:   # 定期定額買進之後才有持股
+        service_step(pid)
+    app = _app(pid)
+    assert not app.exception and "📈 下單買賣" not in [b.label for b in app.button]
+    assert "下單買賣" not in _page_text(app) and "阿美遇到重要事件會來問你的建議" in _page_text(app)   # 上方的說明（plan_page）
+    _button(app, "⏸ 暫停").click().run()
+    assert not app.tabs and not [e for e in app.expander if e.label.startswith("更多")]
+    assert "⏸ 已暫停。按「▶ 自動前進」或「下一天」繼續。" in _page_text(app)
+    assert _charts(app) == 0
+    table = next(d.value for d in app.dataframe if "持股（股）" in d.value.columns)
+    assert list(table.columns) == ["標的", "持股（股）", "市值"] and table["標的"].tolist() == ["ETF A"]
+    assert "目前報酬" not in _page_text(app) and "報酬率" not in _page_text(app)
+    _button(app, "📋 目前總結").click().run()
+    assert not app.exception and "目前報酬" not in _page_text(app) and "為止的總結" in _page_text(app)
+
+
+def test_client_meeting_can_suggest_prepaying_high_interest_debt() -> None:
+    """客戶模式的季度會議（第 12.5 節）：有高利負債時可以建議客戶從現金提前還一筆（只列高利負債），客戶照做。"""
+    app, pid = _meeting_app()
+    view = daily.today(pid)
+    assert view.state.life.high_interest_left > 0
+    text = _page_text(app)
+    assert "建議小陳從現金提前還一筆高利負債（選填）" in text and "提前還款會讓現金變少，請對照小陳的要求。" in text
+    box = app.selectbox(key="life_meeting_prepay_debt_1")
+    assert box.options == ["卡債"]
+    app.text_input(key="life_meeting_prepay_1").set_value("1,000").run()
+    app.radio(key="life_meeting_decision_1").set_value("keep").run()
+    app.text_area(key="life_meeting_reason_1").set_value("卡債利息高，先建議小陳提前還一點").run()
+    _button(app, "完成會議").click().run()
+    after = daily.today(pid)
+    assert not app.exception and after.state.meeting is None
+    assert after.state.meetings[0].prepaid == 1000 and after.cash == view.cash - 1000
+    _button(app, "📋 目前總結").click().run()
+    assert "提前還「卡債」1,000 元" in _page_text(app)
 
 
 def test_self_mode_day_page_keeps_you() -> None:
@@ -805,6 +941,7 @@ def test_self_mode_day_page_keeps_you() -> None:
     app = _app(pid)
     text = _page_text(app).replace("換一位客戶或重新開始", "")     # 側欄的換人按鈕兩種模式都有，不是在說資料是誰的
     assert "你的計畫 v1" in text and "客戶" not in text
+    assert "每一題都可以「自己寫」做法" in text                 # 只在 self 模式說明（K10）
     _button(app, "開始模擬").click().run()
     assert not app.exception and "你的帳戶" in [c.value for c in app.caption]
     assert not any("的要求：" in c.value for c in app.caption)

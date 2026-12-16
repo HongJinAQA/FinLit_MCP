@@ -31,6 +31,8 @@ HIDDEN_AMOUNT = "（金額見畫面）"
 _AMOUNT = re.compile(r"[+-]?\d[\d,]*\s*元")
 _AMOUNT_NOTE = re.compile(r"（[^（）]*\d[\d,]*\s*元[^（）]*）")
 CF_LIST_MAX = 10
+CLIENT_FREE_ERROR = "替客戶規劃時，只能從選項中選一個建議"
+CLIENT_ACT_ERROR = "客戶的帳戶由客戶自己操作；計畫只能在季度會議調整"
 
 
 class DailySetup(BaseModel):
@@ -121,6 +123,7 @@ class TodayView(BaseModel):
     market: list[MarketRow]
     person: Person
     engine_version: int = 1
+    client: bool = False              # 客戶模式（DayContext.client 不是 None，architecture_client.md 第 12 節）
 
 
 def _env(version: int = 1, name: str = "你") -> DailyEnv:
@@ -187,7 +190,10 @@ def preview_setup(profile_id: str, setup: DailySetup | None = None) -> SetupPrev
 
 
 def start_daily(profile_id: str, dca_code: str | None = None, setup: DailySetup | None = None) -> LifePlan:
-    """規劃書完成後開始每日人生：鎖定計畫 v1、角色細節與三餐習慣，寫入第 0 天；重複呼叫回傳既有的計畫。"""
+    """規劃書完成後開始每日人生：鎖定計畫 v1、角色細節與三餐習慣，寫入第 0 天；重複呼叫回傳既有的計畫。
+
+    客戶模式一律用客戶資料的 dca_code（忽略參數）；self 模式用 dca_code 參數。
+    """
     existing = db.get_life_run(profile_id)
     if existing is not None:
         return LifePlan(**existing["plan"])
@@ -197,16 +203,18 @@ def start_daily(profile_id: str, dca_code: str | None = None, setup: DailySetup 
     allocation = flow.chosen_allocation(profile_id)
     if allocation is None:
         raise life.LifeError("請先在第 4 步選定一個方案")
+    profile = plan_service.require_profile(profile_id)
+    client = client_for(profile)
+    if client is not None:
+        dca_code = client.dca_code          # 客戶的標的寫在客戶資料，規劃師只決定每月投入多少（第 12.2 節）
     if dca_code is not None and dca_code not in life._market(ENGINE_VERSION).codes():
         raise life.LifeError("定期定額的標的不存在")
-    profile = plan_service.require_profile(profile_id)
     preview = preview_setup(profile_id, setup)
     withdrawal = flow.chosen_withdrawal(profile_id)
     plan = LifePlan(allocation=allocation, dca_code=dca_code, emergency_target_months=flow.target_months(state),
                     **({"withdrawal": withdrawal} if withdrawal else {}))
     stored = plan.model_dump() | {"profile": profile.model_dump(), "mode": DAILY_MODE,
                                   "person": preview.person.model_dump(), "habits": preview.habits}
-    client = client_for(profile)
     if ENGINE_VERSION >= 2:
         # 客戶的要求和檔案一樣存快照：之後修改角色檔不會影響進行中的模擬與重跑
         stored |= {"engine_version": ENGINE_VERSION, "client": client.model_dump() if client else None,
@@ -274,10 +282,23 @@ def today(profile_id: str) -> TodayView:
                               profit_rate=calc.ratio((value - cost) / cost) if shares and cost else None))
     market_value = sum(r.value for r in rows)
     lf = state.life
+    if client_mode(ctx) and state.pending is not None:
+        state.pending.options = client_options(state.pending)     # 只是畫面資料，不寫回
     return TodayView(state=state, log=log, version=version, days=ctx.days, finished=life.finished(profile_id),
                      cash=lf.cash, goal=lf.goal, market_value=market_value, debt_total=lf.debt_total,
                      net_worth=lf.cash + lf.goal + lf.other_assets + market_value - lf.debt_total,
-                     emergency_months=_emergency(state, ctx), market=rows, person=ctx.person, engine_version=ctx.version)
+                     emergency_months=_emergency(state, ctx), market=rows, person=ctx.person, engine_version=ctx.version,
+                     client=client_mode(ctx))
+
+
+def client_mode(ctx: DayContext) -> bool:
+    """這次模擬是不是客戶模式（有客戶資料的快照，規則版本 2）：規劃師不能自己寫做法、不能操作客戶的帳戶（第 12 節）。"""
+    return ctx.client is not None
+
+
+def client_options(pending: days.PendingChoice) -> list[dict]:
+    """客戶模式的待選事件選項：事件本身的選項，不含「其他（自己寫）」（architecture_client.md 第 12.1 節）。"""
+    return [o for o in pending.options if o["id"] != days.FREE_OPTION]
 
 
 def next_day(profile_id: str, expected_day: int, idem_key: str) -> DayLog | None:
@@ -341,8 +362,16 @@ def _current(profile_id: str, day: int, version: int) -> tuple[DayContext, DaySt
 
 
 def choose(profile_id: str, day: int, version: int, choice: ChoiceInput) -> DayLog:
-    """回答今天的選擇事件。"""
+    """回答今天的選擇事件。
+
+    客戶模式（ctx.client 不是 None）不能自己寫（FREE_OPTION 丟出 LifeError），付款帳戶一律用預設（pay_from 設為 None）；
+    限制放在這裡、不放在引擎，改版前的存檔重跑時照原樣套用（D-198）。
+    """
     ctx, state, log = _current(profile_id, day, version)
+    if client_mode(ctx):
+        if choice.option_id == days.FREE_OPTION:
+            raise life.LifeError(CLIENT_FREE_ERROR)
+        choice = choice.model_copy(update={"pay_from": None})
     try:
         state, log = days.resolve_choice(state, log, choice, ctx)
     except days.DayError as exc:
@@ -351,8 +380,13 @@ def choose(profile_id: str, day: int, version: int, choice: ChoiceInput) -> DayL
 
 
 def act(profile_id: str, day: int, version: int, action: DayAction) -> DayLog:
-    """暫停時的調整（買賣、存錢與領錢、還款、分配、三餐）；有待選擇的事件時也可以（D-113，記在選擇之前）。"""
+    """暫停時的調整（買賣、存錢與領錢、還款、分配、三餐）；有待選擇的事件時也可以（D-113，記在選擇之前）。
+
+    客戶模式沒有「暫停並調整」，全部的 kind 都丟出 LifeError（architecture_client.md 第 12.2、12.3 節）。
+    """
     ctx, state, log = _current(profile_id, day, version)
+    if client_mode(ctx):
+        raise life.LifeError(CLIENT_ACT_ERROR)
     try:
         state, log = days.apply_action(state, log, action, ctx)
     except days.DayError as exc:
@@ -413,7 +447,8 @@ def quarter_view(profile_id: str, quarter: int | None = None, raw: bool = False)
         "flags": [{"key": k, "label": meetings.FLAG_LABELS[k]} for k in data.flags],
         "allocation_share": {k: calc.ratio(v / total) for k, v in data.allocation.model_dump().items() if v},
         "auto_events": {"count": data.auto_count, "top": data.auto_top},
-        "previous": [{"quarter": m.quarter, "decision": m.decision} for m in state.meetings if m.quarter < n],
+        "previous": [{"quarter": m.quarter, "decision": m.decision, "prepaid": m.prepaid > 0}
+                     for m in state.meetings if m.quarter < n],
     }
     if record is not None:
         view["decision"] = record.decision
@@ -448,12 +483,14 @@ def set_dca(profile_id: str, day: int, version: int, code: str | None) -> None:
     """模擬中設定定期定額標的（決策 D-142）。
 
     第 0 天（還沒過第 1 天）直接改第 0 天的狀態，平行人生重跑時從這個狀態開始；
-    之後的日子記成當天的調整（set_dca），重跑時照順序套用。
+    之後的日子記成當天的調整（set_dca），重跑時照順序套用。客戶模式一律丟出 LifeError（第 12.3 節）。
     """
     if day > 0:
         act(profile_id, day, version, DayAction(kind="set_dca", dca_code=code))
         return
     ctx = context(profile_id)
+    if client_mode(ctx):
+        raise life.LifeError(CLIENT_ACT_ERROR)
     state, _, current = _latest(profile_id)
     if state.day != 0 or current != version:
         raise VersionConflict("畫面已過時，請重新整理")
@@ -585,8 +622,9 @@ def day_view(profile_id: str, day: int | None, raw: bool) -> dict:
                          "free_kind": e.free_kind}
     if n == state.day and day_state.pending is not None:
         p = day_state.pending
+        shown = client_options(p) if client_mode(ctx) else p.options
         data["pending"] = {"title": p.title, "text": _hide(p.text, raw),
-                           "options": [_hide(o["label"], raw) for o in p.options]}
+                           "options": [_hide(o["label"], raw) for o in shown]}
     if n == state.day and day_state.meeting is not None:
         data["meeting_pending"] = day_state.meeting
     if raw:

@@ -130,7 +130,7 @@ def test_brief_view_adds_client_and_previous_flags_without_amounts() -> None:
     _to_meeting(pid, 2, MeetingInput(decision="keep", reason="祕密理由 12,345 元"))
     plain = finlit_practice.get_quarter_review(cap=_cap(pid, ["D"])).data
     data = finlit_practice.get_quarter_review(cap=_cap(pid, ["D"]), caller="meeting_brief", view="brief").data
-    assert "client" not in plain and plain["previous"] == [{"quarter": 1, "decision": "keep"}]
+    assert "client" not in plain and plain["previous"] == [{"quarter": 1, "decision": "keep", "prepaid": False}]
     assert data["client"] == "阿美" and data["quarter"] == 2
     record = daily.today(pid).state.meetings[0]
     assert data["previous"] == [{"quarter": 1, "decision": "keep", "prepaid": False,
@@ -396,7 +396,7 @@ def test_self_coach_wiring_keeps_v2_until_approved(monkeypatch: pytest.MonkeyPat
     assert life_prepare.prompt_version(own) == "life-coach-v2"
     monkeypatch.setattr(cfg, "self_coach_prompt_file", "system2/prompts/life_coach_self_v1.md")
     assert life_prepare.prompt_version(own) == "life-coach-self-v1"
-    assert life_prepare.prompt_version(client) == "life-coach-v3"            # 客戶不受影響
+    assert life_prepare.prompt_version(client) == "life-coach-v4"            # 客戶不受影響
     assert life_prepare.coach_prompt(client, "d", "c", "o") == "c" and life_prepare.coach_prompt(own, "d", "c", "o") == "o"
     assert life_prepare.coach_prompt(own, "d", "c") == "d"
 

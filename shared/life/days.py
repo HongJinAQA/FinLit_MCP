@@ -1262,6 +1262,27 @@ def _run_orders(state: DayState, log: DayLog, ctx: DayContext) -> None:
             log.actions.append(ActionRecord(kind="order_failed", text=text))
 
 
+def _repay(state: DayState, debt_name: str | None, amount: int) -> ActionRecord:
+    """從現金額外還款給一筆負債（暫停時的「存錢與還款」與季度會議的提前還款共用，architecture_client.md 第 12.5 節）。
+
+    實際金額為 min(amount, 現金, 餘額)；找不到負債或金額不大於 0 時丟出 DayError。直接修改 state。
+    """
+    life = state.life
+    idx = next((i for i, d in enumerate(life.debts) if d.name == debt_name), None)
+    if idx is None:
+        raise DayError("找不到這筆負債")
+    paid = min(amount, life.cash, life.debts[idx].balance)
+    if paid <= 0:
+        raise DayError("還款金額要大於 0，且不能超過現金與負債餘額")
+    debt = life.debts[idx]
+    life.debts[idx] = debt.model_copy(update={"balance": debt.balance - paid})
+    life.cash -= paid
+    state.acc.repayments.append(RepaymentResult(debt_name=debt.name, requested=amount, paid=paid))
+    if debt.high_interest:
+        state.acc.high_repaid = True
+    return ActionRecord(kind="repay", text=f"額外還款給「{debt.name}」{_money(paid)}", amount=-paid)
+
+
 def apply_action(state: DayState, log: DayLog, action: DayAction, ctx: DayContext) -> tuple[DayState, DayLog]:
     """暫停時的調整（第 8.5 節）；不合法時丟出 DayError。"""
     state, log = state.model_copy(deep=True), log.model_copy(deep=True)
@@ -1297,19 +1318,7 @@ def apply_action(state: DayState, log: DayLog, action: DayAction, ctx: DayContex
             state.acc.goal_in -= action.amount
             record = ActionRecord(kind="withdraw", text=f"從目標儲蓄領出 {_money(action.amount)}", amount=action.amount)
     elif action.kind == "repay":
-        idx = next((i for i, d in enumerate(life.debts) if d.name == action.debt_name), None)
-        if idx is None:
-            raise DayError("找不到這筆負債")
-        paid = min(action.amount, life.cash, life.debts[idx].balance)
-        if paid <= 0:
-            raise DayError("還款金額要大於 0，且不能超過現金與負債餘額")
-        debt = life.debts[idx]
-        life.debts[idx] = debt.model_copy(update={"balance": debt.balance - paid})
-        life.cash -= paid
-        state.acc.repayments.append(RepaymentResult(debt_name=debt.name, requested=action.amount, paid=paid))
-        if debt.high_interest:
-            state.acc.high_repaid = True
-        record = ActionRecord(kind="repay", text=f"額外還款給「{debt.name}」{_money(paid)}", amount=-paid)
+        record = _repay(state, action.debt_name, action.amount)
     elif action.kind == "set_pay_from":
         state.pay_from = action.pay_from
         record = ActionRecord(kind="set_pay_from", text=f"之後的支出從「{PAY_FROM_LABELS[action.pay_from]}」付款")

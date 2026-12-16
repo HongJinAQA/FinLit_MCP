@@ -302,6 +302,9 @@ LIFE_HINTS: dict[str, str] = {
     # 規則版本 2：一年有 3 次季度會議（docs/spec/architecture_client.md 第 4.2 節）
     "running_v2": "時間會自動前進；遇到重要事件時做選擇，第 3、6、9 個月底開季度會議，決定維持或調整計畫；"
                   "想自己調整就按「📈 下單買賣」或「⏸ 暫停並調整」。",
+    # 客戶模式沒有下單與暫停並調整（architecture_client.md 第 12.2、12.3 節）；{name} 換成客戶的名字
+    "running_client": "時間會自動前進；{name}遇到重要事件會來問你的建議，第 3、6、9 個月底開季度會議，"
+                      "決定維持或調整計畫；想停下來看看就按「⏸ 暫停」。",
     "finished": "看年終盤點與評等，找出影響最大的決定；也可以用「🔀 如果當初…」換一個選擇重跑這一年。",
 }
 
@@ -311,6 +314,8 @@ def step_hint(pid: str, step: int) -> str:
     if step == flow.LIFE_STEP and life.started(pid):
         if life.finished(pid):
             return LIFE_HINTS["finished"]
+        if life.engine_version(pid) >= 2 and life.profile_of(pid).is_client:
+            return LIFE_HINTS["running_client"].format(name=life.profile_of(pid).owner)
         return LIFE_HINTS["running_v2" if life.engine_version(pid) >= 2 else "running"]
     profile = service.require_profile(pid)
     if profile.is_client and step in CLIENT_STEP_HINTS:

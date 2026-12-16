@@ -257,12 +257,14 @@ class MeetingInput(BaseModel):
     decision: Literal["keep", "adjust"]
     allocation: Allocation | None = None
     reason: str = ""
+    prepay: int = Field(default=0, ge=0)    # 客戶模式：建議客戶從現金提前還高利負債的金額（architecture_client.md 第 12.5 節）
+    prepay_debt: str | None = None          # 提前還款的負債名稱
 
 
 class MeetingRecord(BaseModel):
     """一次季度會議的結果。reason 只存在資料庫，不送進工具（D-74）。
 
-    flags 為會議時的落差；resolved_flags 為其中「這次調整有增加相關用途」的落差（維持時為空）；
+    flags 為會議時的落差；resolved_flags 為其中「這次調整有增加相關用途」或提前還款處理了的落差（其他情況為空）；
     data 保存當季數據，之後查看與評分不必重算。
     """
 
@@ -274,3 +276,5 @@ class MeetingRecord(BaseModel):
     flags: list[FlagKey]
     resolved_flags: list[FlagKey] = []
     data: QuarterData
+    prepaid: int = 0                        # 會議中提前還款的金額；舊紀錄沒有時為 0（第 12.5 節）
+    prepay_debt: str | None = None

@@ -31,6 +31,7 @@ client:
   opening: 家裡開銷大，我們希望手邊有足夠的現金，小孩的錢也不能斷。
   values: [family, health]
   spending: middle
+  dca_code: "0050"            # 定期定額標的（版本 2 的 ETF A，市值型；D-199）
   requirements:
     - {id: cash_floor, kind: min_cash, amount: 120000, text: "家裡的存款至少留 120,000 元"}
     - {id: education, kind: slot_min, slot: goal, amount: 5000, text: "每月至少存 5,000 元當小孩教育金"}

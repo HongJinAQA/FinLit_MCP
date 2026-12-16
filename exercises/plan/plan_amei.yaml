@@ -30,6 +30,7 @@ client:
   opening: 我不想變成都不跟朋友出門的人，但也不想每個月都月光。
   values: [friends, fun]
   spending: middle
+  dca_code: "0050"            # 定期定額標的（版本 2 的 ETF A，市值型；D-199）
   requirements:
     - {id: friends_budget, kind: monthly_reserve, amount: 2000, tag: friends, text: "每月保留 2,000 元和朋友聚會"}
     - {id: invest_cap, kind: slot_max, slot: invest, amount: 500, text: "第一次投資，每月最多投入 500 元"}

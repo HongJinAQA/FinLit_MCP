@@ -56,9 +56,13 @@ def _blind(data: object) -> None:
     assert not [t for t in terms if re.search(rf"(?<![\d.]){re.escape(t)}(?!\d)", text)]
 
 
-def test_get_life_day_layers_and_free_text() -> None:
-    """沒有 R：不含金額；自己寫的做法只顯示「自行填寫」；有 R：含現金與當天收支；盲測。"""
+def test_get_life_day_layers_and_free_text(monkeypatch: pytest.MonkeyPatch) -> None:
+    """沒有 R：不含金額；自己寫的做法只顯示「自行填寫」；有 R：含現金與當天收支；盲測。
+
+    客戶模式 K10 起不能自己寫：用改版前的服務建立（舊存檔照樣可以讀，第 12.8 節）。"""
+    monkeypatch.setattr(daily, "client_mode", lambda _ctx: False)
     pid = _at_choice(free=True)
+    monkeypatch.undo()
     day = daily.today(pid).state.day
     plain = finlit_practice.get_life_day(cap=_cap(pid, ["D"]))
     assert plain.status == "ok"
@@ -74,11 +78,15 @@ def test_get_life_day_layers_and_free_text() -> None:
     assert step["life_day"] == day
 
 
-def test_get_life_day_pending_and_not_started() -> None:
-    """今天有待選擇的事件時列出選項文字（不含效果）；還沒開始每日人生時 NOT_FOUND。"""
+def test_get_life_day_pending_and_not_started(monkeypatch: pytest.MonkeyPatch) -> None:
+    """今天有待選擇的事件時列出選項文字（不含效果）；客戶模式不含「其他（自己寫）」，self 模式有（第 12.1 節）；
+    還沒開始每日人生時 NOT_FOUND。"""
     pid = _at_choice()
     data = finlit_practice.get_life_day(cap=_cap(pid, ["D"])).data
-    assert data["pending"]["options"][-1] == "其他（自己寫）" and "effects" not in str(data) and "'cost'" not in str(data)
+    assert "其他（自己寫）" not in data["pending"]["options"] and data["pending"]["options"]
+    assert "effects" not in str(data) and "'cost'" not in str(data)
+    monkeypatch.setattr(daily, "client_mode", lambda _ctx: False)
+    assert finlit_practice.get_life_day(cap=_cap(pid, ["D"])).data["pending"]["options"][-1] == "其他（自己寫）"
     fresh = ready_for_life("plan_amei")
     assert finlit_practice.get_life_day(cap=_cap(fresh, ["D"])).error.startswith("NOT_FOUND")
 

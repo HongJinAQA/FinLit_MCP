@@ -49,6 +49,7 @@ class ClientInfo(BaseModel):
     opening: str = Field(default="", max_length=60)
     values: list[ClientTag] = Field(default=[], max_length=3)
     spending: Literal["frugal", "middle"] = "middle"
+    dca_code: str | None = None   # 定期定額標的的真實代號（畫面與工具一律用代稱；architecture_client.md 第 12.2 節）
     requirements: list[Requirement] = Field(min_length=2, max_length=2)
 
 

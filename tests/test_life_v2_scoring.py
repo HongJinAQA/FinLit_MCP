@@ -159,21 +159,36 @@ def test_debt_revolving_and_fraud_points() -> None:
     (("照計畫走", "keep", ("emergency_down",), ()), 2),
     (("預備金變少是因為看牙", "keep", ("emergency_down",), ()), 3),
     (("目標先不管", "keep", ("emergency_down",), ()), 2),           # 說的不是這一季的落差
+    (("照計畫走", "keep", ("high_interest_left",), ("high_interest_left",)), 5),   # 維持＋提前還款（K10，第 12.5 節）
 ])
 def test_meeting_decision_points(record: tuple, points: float) -> None:
-    """有沒有落差 × 維持或調整。"""
-    inp = _input()
-    inp.meetings[0] = _record(*record)
-    assert _item(inp, "revision", "meeting:1")["points"] == points
+    """有沒有落差 × 維持或調整：self 模式為原始分數；客戶模式不計偏離子項，每次會議放大 25 ÷ 15（第 12.6 節）。"""
+    own, client = _input(SELF), _input()
+    own.meetings[0] = client.meetings[0] = _record(*record)
+    assert _item(own, "revision", "meeting:1")["points"] == points
+    assert _item(client, "revision", "meeting:1")["points"] == round(points * 25 / 15, 1)
 
 
 def test_deviation_months() -> None:
-    """會議外偏離的月數：≤ 1 為 10 分、≤ 3 為 6 分、其他 2 分。"""
-    inp = _input()
+    """self 模式會議外偏離的月數：≤ 1 為 10 分、≤ 3 為 6 分、其他 2 分；客戶模式不計（第 12.6 節）。"""
+    inp, client = _input(SELF), _input()
     for months, points in ((0, 10), (1, 10), (2, 6), (3, 6), (4, 2), (12, 2)):
-        for log in inp.months:
+        for log in [*inp.months, *client.months]:
             log.deviated = log.month <= months
         assert _item(inp, "revision", "deviation")["points"] == points
+        assert _item(client, "revision", "deviation") | {"key": ""} == {
+            "key": "", "label": "會議以外照計畫執行", "points": None, "max": None, "note": "客戶模式只在季度會議調整計畫，不計"}
+
+
+def test_client_revision_is_three_meetings_rescaled_to_25() -> None:
+    """客戶模式：3 次會議都 5 分時「計畫修正」為 25 分，每次會議滿分 8.3 分；self 模式保留偏離子項（第 12.6 節）。"""
+    inp = _input()
+    inp.meetings = [m.model_copy(update={"decision": "keep", "flags": [], "resolved_flags": []}) for m in inp.meetings]
+    dim = _dim(inp, "revision")
+    assert len(inp.meetings) == 3 and dim.value == 25
+    assert [i["max"] for i in dim.detail["items"]] == [8.3, 8.3, 8.3, None]
+    own = _dim(_input(SELF), "revision").detail["items"]
+    assert own[-1]["key"] == "deviation" and own[-1]["max"] == 10
 
 
 def test_moving_money_between_uses_is_a_deviation_only_in_version_two() -> None:
@@ -237,11 +252,16 @@ def test_missing_parts_are_dropped_and_rescaled() -> None:
 
 
 def test_provisional_score_before_the_first_meeting() -> None:
-    """年度進行中：只有 1 個月、還沒開會時也能算。"""
-    inp = _input(grade=None)
-    inp.months, inp.meetings, inp.logs = inp.months[:1], [], inp.logs[:31]
-    result = scoring.score(inp, S)
-    assert [i.key for i in result.indicators] == ["client", "risk", "revision"] and result.max_points == 75
+    """年度進行中：只有 1 個月、還沒開會時也能算。客戶模式第一次會議前「計畫修正」整個不列入（第 12.6 節）。"""
+    def early(inp: scoring.ScoreInput) -> list[str]:
+        inp.months, inp.meetings, inp.logs = inp.months[:1], [], inp.logs[:31]
+        result = scoring.score(inp, S)
+        assert result.max_points == 25 * len(result.indicators)
+        return [i.key for i in result.indicators]
+
+    assert early(_input(SELF, grade=None)) == ["client", "risk", "revision"]
+    assert early(_input(grade=None)) == ["client", "risk"]
+    assert early(_input()) == ["client", "risk", "reason"]
 
 
 def test_investment_result_does_not_change_the_score() -> None:
