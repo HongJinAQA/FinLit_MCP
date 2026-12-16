@@ -20,6 +20,6 @@ scenario_min: 2                # 選定前至少要存幾個方案
 scenario_max: 3
 scenario_diff_min: 0.10        # 兩個方案至少有一個用途相差達每月結餘的 10%
 default_weights: [0.5, 0.3, 0.2]   # 滑桿起點：依使用者排序的前三個適用用途分配（示意）
-shock_outflow_months: 1        # 衝擊測試的突發支出 = 1 個月的必要支出（示意）
+shock_outflow_months: 1        # 衝擊測試的突發支出 = 1 個月的每月支出（生活支出＋最低還款）（示意）
 shock_month: 6                 # 衝擊發生在第 6 個月（示意）
 illustrative: [debt_asset_warn, debt_asset_danger, default_weights, shock_outflow_months, shock_month]

@@ -146,7 +146,7 @@ def test_client_profile_is_refused_with_note(monkeypatch: pytest.MonkeyPatch) ->
     pid = service.create_profile("persona", "plan_xiaoya").profile_id
     flow.complete_scope(pid, True)
     finish_data(pid)
-    assert flow.link_status(pid) == "ready"
+    assert flow.link_status(pid) == "client"
     outcome, llm = _run(_qa(QUESTION, pid))
     rec = _summary(outcome)
     assert rec.result.status == "failed" and rec.result.error.startswith("FORBIDDEN")
@@ -360,6 +360,42 @@ def test_sidebar_order_and_link(monkeypatch: pytest.MonkeyPatch) -> None:
     box.uncheck().run()
     app.chat_input[0].set_value("再問一次").run()
     assert calls[0] == pid and calls[-1] is None and pid not in calls[1:]
+    load_config.cache_clear()
+
+
+def test_sidebar_blocks_client_profile(monkeypatch: pytest.MonkeyPatch) -> None:
+    """D-214：網址的 pid 是範例客戶檔案時，不論第 2 步是否完成，側欄先說明要用自己的數字，沒有勾選框、不傳 pid。"""
+    import shared.entry as entry
+    from app import LINK_TEXTS
+
+    from shared.config import load_config
+
+    cfg = load_config()
+    cfg.system = "S2"
+    cfg.ui.dev_switch = False
+    pid = service.create_profile("persona", "plan_xiaoya").profile_id
+    assert flow.link_status(pid) == "client"
+    flow.complete_scope(pid, True)
+    finish_data(pid)
+    assert flow.link_status(pid) == "client"
+    assert "用自己的數字" in LINK_TEXTS["client"] and "蒐集資料" in LINK_TEXTS["client"]
+    calls: list[str | None] = []
+
+    def fake_answer(*args, plan_pid=None, **kwargs):
+        """記下 plan_pid。"""
+        from shared.schemas import AnswerResult
+
+        calls.append(plan_pid)
+        return AnswerResult(text="好", retrieved=[], market_codes=[], market_text="", latency_ms=1, error=None,
+                            system="S2", citations=[])
+
+    monkeypatch.setattr(entry, "answer", fake_answer)
+    app = _app(pid, "知識問答")
+    assert LINK_TEXTS["client"] in [c.value for c in app.sidebar.caption]
+    assert not [b for b in app.sidebar.checkbox if b.key == "link_plan_summary"]
+    assert app.query_params.get("pid") == pid
+    app.chat_input[0].set_value("我想拿 5 萬元買 0050").run()
+    assert calls == [None]
     load_config.cache_clear()
 
 

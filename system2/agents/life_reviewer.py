@@ -21,7 +21,7 @@ PROMPT_FILE = "system2/prompts/life_review_v2.md"
 ITEMS = 3
 
 STRENGTH_TEXT: dict[str, str] = {
-    "liquidity": "年底的預備金足夠應付好幾個月的必要支出，遇到突發狀況比較從容。",
+    "liquidity": "年底的預備金足夠應付好幾個月的每月支出，遇到突發狀況比較從容。",
     "savings": "這一年維持了不錯的儲蓄率，收入有穩定留下來。",
     "debt": "高利負債處理得很好，少付了不少利息。",
     "execution": "大部分月份都照著自己的計畫執行。",

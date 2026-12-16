@@ -833,7 +833,7 @@ def _assumptions(profile: PlanProfile, target: float) -> None:
         ("負債", "每月只付最低還款（已先從結餘扣除）；想多還可以在模擬財務人生中隨時額外還款"),
         ("投資", "以投入本金計算，不假設任何報酬"),
         ("衝擊測試" + mark("shock_outflow_months"),
-         f"第 {r.shock_month} 個月發生 {r.shock_outflow_months:g} 個月必要支出的突發支出"),
+         f"第 {r.shock_month} 個月發生 {r.shock_outflow_months:g} 個月每月支出（生活支出＋最低還款）的突發支出"),
         ("起點的比例" + mark("default_weights"), "、".join(f"{w * 100:g}%" for w in r.default_weights)),
         *([("保留的錢", f"每月 {money(reserved)}會花掉，不算進預備金")] if reserved else []),
         ("方案差異門檻", f"至少一個用途相差{'可分配金額' if reserved else '每月結餘'}的 {r.scenario_diff_min * 100:g}%"),
@@ -844,7 +844,7 @@ def _assumptions(profile: PlanProfile, target: float) -> None:
 
 
 def _months_value(value: float | None) -> str:
-    """覆蓋月數的顯示：小數一位；沒有必要支出時為「—」。"""
+    """覆蓋月數的顯示：小數一位；沒有每月支出時為「—」。"""
     return "—" if value is None else f"{value:.1f} 個月"
 
 
@@ -931,7 +931,7 @@ CLIENT_GOAL_HELP = "為{name}的目標（{goals}）存的錢；「預料得到�
 # 三個用途的說明（試玩回饋：預備金與目標儲蓄容易搞混，決策 D-141）
 SLOT_HELP = {
     "emergency": "應付失業、生病、機車大修這類「沒預料到」的支出；放在隨時領得到的帳戶，平常不動用。"
-                 "存多少用「可以撐幾個月的必要支出」來看。",
+                 "存多少用「可以撐幾個月的每月支出（生活支出＋最低還款）」來看。",
     "goal": "為你在第 2 步寫下的目標（例如出國旅遊）存的錢；「預料得到」、到了期限就會花掉。",
     "invest": "長期放著讓它成長的錢，短期內會漲跌；不假設任何報酬，只算投入的本金。",
     "debt_extra": "最低還款以外，額外多還的錢（舊方案）。",
@@ -960,7 +960,7 @@ def slot_cards(profile: PlanProfile) -> None:
 def _target_input(pid: str, profile: PlanProfile, state: flow.StepState, locked: bool) -> float:
     """預備金目標（第 18.7 節）：0–24 個月、間距 0.5，預設為參考下界；改了就存進步驟狀態。"""
     target = flow.target_months(state)
-    value = st.number_input(f"{_whose(profile)}預備金目標：要能撐幾個月的必要支出？", 0.0, float(flow.TARGET_MAX), float(target),
+    value = st.number_input(f"{_whose(profile)}預備金目標：要能撐幾個月的每月支出（生活支出＋最低還款）？", 0.0, float(flow.TARGET_MAX), float(target),
                             step=0.5, key="plan_s4_target", disabled=locked, help=TARGET_NOTE)
     if not locked and float(value) != float(target):
         try:
