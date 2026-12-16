@@ -9,11 +9,12 @@
 6. docs/spec/architecture_flow.md（規劃流程修訂，F0 建立；第 1–5 步的流程、評分、提示詞與允許清單以它與 docs/design/plan_flow_revision.md 為準）
 7. docs/spec/architecture_daily.md（每日人生，Y0 建立；模擬財務人生改為 365 天的範圍內以它為準）
 8. docs/spec/architecture_profile.md（財務資料連接，P0 建立；知識問答與投資練習讀取規劃的財務摘要、tutor／coach 提示詞 v2、側欄模式順序的範圍內以它為準）
-9. docs/spec/architecture_client.md（規劃師與客戶改版，K0 建立；理財規劃練習的角色、客戶要求、重要事件、季度會議、評分，以及輔助 Agent 經 MCP 讀資料的範圍內以它為準）
+9. docs/spec/architecture_client.md（規劃師與客戶改版，K0 建立；理財規劃練習的角色、客戶要求、重要事件、季度會議、評分，以及輔助 Agent 經 MCP 讀資料的範圍內以它為準。K7 新增第 9–18 節「角色分離」：客戶模式與 self 模式、會議摘要員、self 模式、K14 KPI；和同一份文件第 1–8 節衝突時以第 9 節起為準）
 
 docs/design/s2_revamp_plan.md 是 System 2 改版計畫（理財規劃練習室 × 模擬財務人生），docs/design/product_design_proposal.md 是理財規劃練習室的產品設計，docs/design/s2_decisions.md 是開發中自行做的決定。開始任何階段或里程碑前，先讀相關章節；規格沒寫到的地方先問，不要自行假設。
 
 System 1 已凍結（使用者於 2026-12-01 決定只開發 System 2）：S1 的程式與測試保留，維持可執行，但不再新增功能；第 6、15 條只在修改 S1 時適用。
+例外（使用者於 2026-12-16 同意，docs/design/role_separation_plan.md 第 3.10 節第 2 點）：K14 的「沒有 MCP 的基準組」（單一 LLM，architecture_client.md 第 16 節）可以新增，只放在 scripts/kpi_life.py 與 scripts/kpi_life_baseline.py，只在評估時手動執行（需要連線），app 不呼叫；單元測試只能用假的 LLM 測它的情境與計分函式（第 14 條）。不加入 system1/。它不是 System 1 的功能；比照第 10 條，基準組的提示詞只放原始狀態文字，不放引擎算出的指標或試算結果。
 
 ## 環境
 - 專案使用根目錄的 .venv 虛擬環境（Python 3.11 以上）。若 .venv 不存在，停下來請使用者先完成 M0，不要自行建立。
