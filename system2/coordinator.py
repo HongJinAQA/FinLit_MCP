@@ -142,7 +142,7 @@ class TurnSettings(BaseModel):
     plan_prompt_file: str = "system2/prompts/plan_coach_v2.md"
     plan_client_prompt_file: str = "system2/prompts/plan_coach_v3.md"   # plan 模式第 1–5 步，替客戶規劃時
     life_prompt_file: str = "system2/prompts/life_coach_v2.md"   # plan 模式的模擬財務人生（flow.LIFE_STEP）
-    life_client_prompt_file: str = "system2/prompts/life_coach_v3.md"   # 同上，客戶的模擬（life_prepare.coach_prompt）
+    life_client_prompt_file: str = "system2/prompts/life_coach_v4.md"   # 同上，客戶的模擬（life_prepare.coach_prompt）
     plan_audit_rules: list[str] = ["A1", "A2", "A3", "A5", "A6", "A10"]
     plan_max_llm_calls: int = 4
     plan_max_retries: int = 2

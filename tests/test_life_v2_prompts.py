@@ -25,7 +25,7 @@ from tests.plan_helpers import REASON, finish_data, ready_for_life, self_xiaoche
 from tests.s2_helpers import caller, setup_s2, teardown_s2
 
 SPEC = PROJECT_ROOT / "docs/spec/architecture_client.md"
-V2, V3 = "system2/prompts/life_coach_v2.md", "system2/prompts/life_coach_v3.md"
+V2, V3, V4 = "system2/prompts/life_coach_v2.md", "system2/prompts/life_coach_v3.md", "system2/prompts/life_coach_v4.md"
 AMOUNT = re.compile(r"\d[\d,]*\s*元")
 
 
@@ -75,10 +75,24 @@ def test_prompt_files_match_the_spec(section: str, name: str) -> None:
     assert (PROJECT_ROOT / f"system2/prompts/{name}.md").read_text(encoding="utf-8") == body
 
 
-def test_config_points_to_version_three() -> None:
-    """設定檔與預設值一致：客戶用 life_coach_v3、版本 2 年終用 life_review_v3，其他維持 v2。"""
+def test_life_coach_v4_matches_section_17() -> None:
+    """life_coach_v4 和規格第 17.3 節的原文完全相同（K10；規格檔只在本機，沒有時略過）；v3 保留。"""
+    if not SPEC.exists():
+        pytest.skip("本機沒有規格檔")
+    # 第 17.3 節標題和原文之間有一行「和 v3 的差別」，所以容許中間有說明行（第 18 節的樣式沒有這一行）
+    found = re.search(r"^### 17\.\d+ system2/prompts/life_coach_v4\.md\n(?:[^\n]*\n)*?```text\n(.*?)^```$",
+                      SPEC.read_text(encoding="utf-8"), re.S | re.M)
+    assert found is not None and (PROJECT_ROOT / V4).read_text(encoding="utf-8") == found.group(1)
+    assert (PROJECT_ROOT / V3).exists()
+
+
+def test_config_points_to_version_four() -> None:
+    """設定檔與預設值一致：客戶用 life_coach_v4（K10，第 12.7 節）、版本 2 年終用 life_review_v3，其他維持 v2。"""
+    from system2.coordinator import TurnSettings
+
     cfg = load_config().life
-    assert cfg.coach_prompt_file == V2 and cfg.client_coach_prompt_file == V3 == LifeSettings().client_coach_prompt_file
+    assert cfg.coach_prompt_file == V2 and cfg.client_coach_prompt_file == V4 == LifeSettings().client_coach_prompt_file
+    assert TurnSettings().life_client_prompt_file == V4 == TurnSettings.from_config().life_client_prompt_file
     assert cfg.review_prompt_file.endswith("life_review_v2.md")
     assert cfg.v2.review_prompt_file == LifeV2Settings().review_prompt_file == "system2/prompts/life_review_v3.md"
 
@@ -91,14 +105,14 @@ def _system_prompt(pid: str) -> str:
 
 
 def test_step_six_prompt_and_recorded_version(monkeypatch: pytest.MonkeyPatch) -> None:
-    """客戶（還沒開始、版本 2）用 v3；self 模式與版本 1 用 v2；turns 記實際使用的提示詞。"""
-    old, new = ((PROJECT_ROOT / f).read_text(encoding="utf-8") for f in (V2, V3))
+    """客戶（還沒開始、版本 2）用 v4；self 模式與版本 1 用 v2；turns 記實際使用的提示詞。"""
+    old, new = ((PROJECT_ROOT / f).read_text(encoding="utf-8") for f in (V2, V4))
     client, own = ready_for_life(), _self_ready()
-    assert _system_prompt(client).startswith(new[:200]) and life_prepare.prompt_version(client) == "life-coach-v3"
+    assert _system_prompt(client).startswith(new[:200]) and life_prepare.prompt_version(client) == "life-coach-v4"
     daily.start_daily(client, "0050")
     daily.start_daily(own, "0050")
     assert _system_prompt(client).startswith(new[:200]) and _system_prompt(own).startswith(old[:200])
-    assert {t.prompt_version for t in db.list_plan_turns(client)} == {"life-coach-v3"}
+    assert {t.prompt_version for t in db.list_plan_turns(client)} == {"life-coach-v4"}
     assert {t.prompt_version for t in db.list_plan_turns(own)} == {"life-coach-v2"}
     monkeypatch.setattr(daily, "ENGINE_VERSION", 1)
     legacy = ready_for_life()

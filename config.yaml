@@ -150,7 +150,7 @@ life:
   cards_file: "exercises/life/cards.yaml"
   rules_file: "rules/life_rules_2026.yaml"
   coach_prompt_file: "system2/prompts/life_coach_v2.md"   # C2：加上平行人生的規則 11、12（v1 保留）；self 模式與舊存檔（版本 1）用
-  client_coach_prompt_file: "system2/prompts/life_coach_v3.md"   # 客戶模式（版本 2 或還沒開始，architecture_client.md 第 6.6 節）
+  client_coach_prompt_file: "system2/prompts/life_coach_v4.md"   # 客戶模式（版本 2 或還沒開始，architecture_client.md 第 17.3 節；v3 保留不用）
   counterfactual_tool: true             # 平行人生（第 17 節）；false 時教練沒有 replay_counterfactual（只給展示腳本的 A、A′ 組）
   counterfactual_timeout_s: 10.0        # 預先呼叫 replay_counterfactual 的時間預算；重跑兩條一年的路線，plan.tool_timeout_s 的 2 秒不夠（D-117）
   review_prompt_file: "system2/prompts/life_review_v2.md"
