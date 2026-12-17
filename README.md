@@ -357,7 +357,7 @@ These call the LLM and use free quota; see [批次測試](#批次測試) and [KP
 ├── scripts/          # ingest, history import, KPI report, log export, demos
 ├── tests/            # unit tests (90 files), live tests, batch test runner
 ├── logs/             # verification logs, judgments, KPI tables, probe records
-└── docs/             # architecture diagram (PNG/SVG), KPI comparison report, presentation brief
+└── docs/             # architecture diagram (PNG/SVG), KPI comparison report
 ```
 
 ---

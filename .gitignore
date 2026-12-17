@@ -21,7 +21,6 @@ __pycache__/
 !/docs/spec/
 /docs/reports/*
 /docs/spec/*
-!/docs/reports/final_presentation_brief.md
 !/docs/reports/kpi_comparison_report.md
 !/docs/spec/s2_architecture.svg
 !/docs/spec/s2_architecture.png
