@@ -152,19 +152,15 @@ def test_quote_uses_today_close() -> None:
     assert q.price == life.load_market().close("0050", daily.today(pid).state.day)
 
 
-def test_persona_setup_can_be_adjusted() -> None:
-    """練習角色的生活條件可以調整（第 16.6 節）：沒有選的沿用角色；改城市或通勤時不顯示角色介紹；職業不變。"""
+def test_client_living_conditions_are_fixed() -> None:
+    """客戶的生活條件固定（architecture_client.md 第 20 節）：試算與開始都忽略 setup，沿用角色的值與介紹。"""
     pid = ready_for_life()
     base = daily.preview_setup(pid).person
-    assert base.city == "new_taipei" and base.intro
-    same = daily.preview_setup(pid, daily.DailySetup(city="new_taipei", commute="scooter", festival_bonus=2000)).person
-    assert same == base
-    moved = daily.preview_setup(pid, daily.DailySetup(city="taipei", commute="mrt", occupation="freelance",
-                                                      festival_bonus=0)).person
-    assert moved.city == "taipei" and moved.commute == "mrt" and moved.festival_bonus == 0
-    assert moved.intro == "" and moved.occupation == base.occupation and moved.payday == base.payday
-    daily.start_daily(pid, None, daily.DailySetup(city="taipei"))
-    assert daily.today(pid).person.city == "taipei"
+    assert base.city == "new_taipei" and base.commute == "scooter" and base.intro
+    other = daily.DailySetup(city="taipei", commute="mrt", occupation="freelance", festival_bonus=0)
+    assert daily.preview_setup(pid, other).person == base
+    daily.start_daily(pid, None, other)
+    assert daily.today(pid).person == base
 
 
 def test_advance_skips_quiet_days() -> None:

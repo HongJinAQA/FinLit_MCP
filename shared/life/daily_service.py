@@ -160,29 +160,15 @@ def person_from_setup(profile: PlanProfile, setup: DailySetup, env: DailyEnv) ->
                   festival_bonus=setup.festival_bonus or 0, eaters=daily_env.default_eaters(profile))
 
 
-def adjust_person(person: Person, setup: DailySetup | None, env: DailyEnv) -> Person:
-    """練習角色套上開始頁調整的城市、通勤與三節獎金（決策 D-91）；改了城市或通勤時不顯示角色介紹。"""
-    if setup is None:
-        return person
-    update: dict = {}
-    if setup.city and setup.city != person.city:
-        env.city(setup.city)
-        update["city"] = setup.city
-    if setup.commute and setup.commute != person.commute:
-        update["commute"] = setup.commute
-    if update:
-        update["intro"] = ""
-    if setup.festival_bonus is not None:
-        update["festival_bonus"] = setup.festival_bonus
-    return person.model_copy(update=update)
-
-
 def preview_setup(profile_id: str, setup: DailySetup | None = None) -> SetupPreview:
-    """開始頁：依檔案與選擇算出預算拆分與預設三餐。"""
+    """開始頁：依檔案與選擇算出預算拆分與預設三餐。
+
+    客戶的生活條件是客戶資料的一部分，固定用角色的值，忽略 setup（architecture_client.md 第 20 節）；setup 只給 self 模式。
+    """
     env = _env()
     profile = plan_service.require_profile(profile_id)
     persona = daily_env.person_for(profile)
-    person = adjust_person(persona, setup, env) if persona else person_from_setup(profile, setup or DailySetup(), env)
+    person = persona if persona else person_from_setup(profile, setup or DailySetup(), env)
     budget = daily_env.split_budget(profile, env, person)
     habits = daily_env.calibrate_meals(env, person, budget.food)
     return SetupPreview(person=person, budget=budget, habits=habits,
@@ -600,7 +586,8 @@ def _hide(text: str, raw: bool) -> str:
 def day_view(profile_id: str, day: int | None, raw: bool) -> dict:
     """工具用的某一天（docs/spec/architecture_daily.md 第 11 節 get_life_day）：只用代稱與「第 m 個月第 d 天」。
 
-    沒有 R 權限時不含金額；自己寫的做法只顯示「自行填寫」與類型（D-74）；待選擇的事件只列選項文字，不含效果。
+    沒有 R 權限時不含金額；自己寫的做法只顯示「自行填寫」與類型（D-74）；待選擇的事件列選項文字，
+    另以 after_options 列出各選項執行後的預備金月數（有 R 時加上現金與目標儲蓄；見 _after_options）。
     """
     ctx = context(profile_id)
     state, _, _ = _latest(profile_id)
@@ -634,7 +621,33 @@ def day_view(profile_id: str, day: int | None, raw: bool) -> dict:
     if raw:
         data |= {"spending": log.spending, "income": log.income, "cash": day_state.life.cash,
                  "goal": day_state.life.goal, "debt_total": day_state.life.debt_total}
+    if "pending" in data:
+        after = _after_options(day_state, log, ctx, raw)
+        if after:
+            data["after_options"] = after
     return data
+
+
+def _after_options(state: DayState, log: DayLog, ctx: DayContext, raw: bool) -> list[dict]:
+    """待選事件各選項執行後的狀態，由引擎試算（architecture_client.md 第 19.2 節），讓教練引用而不必自己估算。
+
+    不含機率結果；詐騙卡與「其他（自己寫）」不列。沒有 R 權限時只有預備金月數。
+    *_change 是和作答前的差額：查核不接受用這些欄位重算的數字，所以由程式直接算好。
+    """
+    assert state.pending is not None
+    now = _emergency(state, ctx)
+    out: list[dict] = []
+    for option in state.pending.options:
+        after = days.preview_choice(state, log, option["id"], ctx)
+        if after is None:
+            continue
+        months = _emergency(after, ctx)
+        row: dict = {"option": _hide(option["label"], raw), "emergency_months": months,
+                     "emergency_months_change": None if months is None or now is None else round(months - now, 4)}
+        if raw:
+            row |= {"cash": after.life.cash, "cash_change": after.life.cash - state.life.cash, "goal": after.life.goal}
+        out.append(row)
+    return out
 
 
 def year_summary(profile_id: str) -> dict:

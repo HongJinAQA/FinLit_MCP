@@ -110,6 +110,7 @@ class AnswerSheet(BaseModel):
     round_no: int | None = None            # coach：呼叫當下帳戶的回合
     allowed_tools: list[str] | None = None  # plan：依步驟開放給 LLM 的工具（None 為依 mode 的預設）
     hidden_order: list[list[str]] = []     # plan：A10 的建議順序關鍵字
+    allow_restated: bool = False           # plan：重述規劃師的建議不算越權（客戶模式的模擬財務人生）
 
 
 class TurnOutcome(BaseModel):
@@ -474,7 +475,8 @@ def prepare_plan(run: _Run, req: TurnRequest, message: str) -> AnswerSheet:
         run.event("tool_call", rule=tool, passed=False, detail={"skipped": "timeout"})
     return AnswerSheet(records=ctx.records, aux_records=ctx.aux_records, notes=ctx.notes,
                        allowed_tools=ctx.allowed_tools, hidden_order=ctx.hidden_order,
-                       blind_terms=ctx.blind_terms, blind_replacements=ctx.blind_replacements)
+                       blind_terms=ctx.blind_terms, blind_replacements=ctx.blind_replacements,
+                       allow_restated=ctx.allow_restated)
 
 
 # ---------------------------------------------------------------- DRAFT 與 AUDIT
@@ -648,6 +650,7 @@ def _run_turn(run: _Run, message: str) -> TurnOutcome:
     elif req.mode == "plan":
         sheet = prepare_plan(run, req, message)
         flags.blind_terms = sheet.blind_terms       # 模擬財務人生（盲測）才有
+        flags.allow_restated = sheet.allow_restated
     else:
         sheet = prepare_coach(run, req)
         run.round_no = sheet.round_no

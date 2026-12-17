@@ -8,6 +8,7 @@ import pytest
 
 from servers import finlit_practice
 from shared.life import daily_service as daily
+from shared.life import days
 from shared.life import service as life
 from shared.life.days import ChoiceInput
 from shared.plan import capability
@@ -16,7 +17,7 @@ from shared.plan.flow import LIFE_STEP
 from system2 import plan_answer
 from tests.fakes import FakeLLM
 from tests.life_v2_helpers import finish_year
-from tests.plan_helpers import ready_for_life
+from tests.plan_helpers import ready_for_life, self_ready
 from tests.s2_helpers import caller, setup_s2, teardown_s2
 
 
@@ -117,3 +118,99 @@ def test_year_end_chat_fits_answer_sheet() -> None:
     assert "get_life_review" in zone and "get_life_month" not in zone
     # 年終後不預先呼叫客戶資料表：它的行為紀錄和年終盤點重複，加上檢索段落會超過預算（D-146）
     assert "get_fact_sheet" not in zone
+
+
+CRASH_OPTION = "多買一些 ETF A（約 3,000 元）"
+
+
+def _at_crash(persona: str = "plan_amei") -> str:
+    """停在「股市大跌」的選擇題（直接放進今天的狀態）。"""
+    pid = ready_for_life(persona)
+    daily.start_daily(pid, "0050")
+    daily.fast_forward(pid, 0, "ff")
+    ctx = daily.context(pid)
+    state, log, version = daily._latest(pid)
+    assert log is not None
+    event = next(e for e in ctx.env.random_events if any(o.buy and o.buy_amount == 3000 for o in e.options))
+    state.pending = days._pending_from_options("random", event.id, event.title, event.text, event.options, ctx)
+    daily._update(pid, state.day, version, state, log)
+    return pid
+
+
+def test_after_options_match_the_real_choice() -> None:
+    """各選項的試算和實際作答的結果相同，且試算不改變帳面；沒有 R 時不含金額。"""
+    pid = _at_crash()
+    before = daily.today(pid)
+    plain = finlit_practice.get_life_day(cap=_cap(pid, ["D"])).data
+    raw = finlit_practice.get_life_day(cap=_cap(pid, ["D", "R"])).data
+    assert daily.today(pid).state == before.state
+    assert not re.search(r"\d[\d,]*\s*元", str(plain["after_options"]))
+    assert all(set(row) == {"option", "emergency_months", "emergency_months_change"} for row in plain["after_options"])
+    assert [row["option"] for row in raw["after_options"]] == raw["pending"]["options"]
+    _blind(raw["after_options"])
+    row = next(r for r in raw["after_options"] if r["option"].startswith("多買"))
+    option = next(o for o in before.state.pending.options if o["label"].startswith("多買"))
+    daily.choose(pid, before.state.day, before.version, ChoiceInput(option_id=option["id"]))
+    after = daily.today(pid)
+    assert (row["cash"], row["goal"], row["emergency_months"]) == (
+        after.state.life.cash, after.state.life.goal, after.emergency_months)
+    assert row["cash_change"] == row["cash"] - before.state.life.cash < 0
+
+
+def test_preview_skips_fraud_cards_free_text_and_chance() -> None:
+    """詐騙卡與「其他（自己寫）」不試算；帶機率的選項不含機率結果。"""
+    pid = _at_crash()
+    ctx = daily.context(pid)
+    state, log, _ = daily._latest(pid)
+    assert log is not None and days.preview_choice(state, log, days.FREE_OPTION, ctx) is None
+    card = next(c for c in ctx.deck.cards if c.category == "fraud")
+    fraud = state.model_copy(deep=True)
+    fraud.pending = days.PendingChoice(source="card", id=card.id, title=card.title, text="", amount=5000,
+                                       options=[{"id": o.id, "label": o.label} for o in card.options])
+    assert all(days.preview_choice(fraud, log, o.id, ctx) is None for o in card.options)
+    event, option = next((e, o) for e in ctx.env.random_events for o in e.options
+                         if o.chance and (o.chance_cost or o.chance_income))
+    risky = state.model_copy(deep=True)
+    risky.pending = days._pending_from_options("random", event.id, event.title, event.text, event.options, ctx)
+    sure = option.model_copy(update={"chance": 1.0})
+    event.options[event.options.index(option)] = sure
+    try:
+        shown = days.preview_choice(risky, log, option.id, ctx)
+        real, _ = days.resolve_choice(risky, log, ChoiceInput(option_id=option.id), ctx)
+    finally:
+        event.options[event.options.index(sure)] = option
+    assert shown is not None and (shown.life.cash, shown.life.debts) != (real.life.cash, real.life.debts)
+
+
+def _feedback(pid: str, drafts: list) -> tuple[plan_answer.PlanReply, FakeLLM]:
+    """按「請督導看看我的建議」。"""
+    llm = FakeLLM(drafts)
+    reply = plan_answer.plan_reply(pid, "s1", LIFE_STEP, "step_feedback",
+                                   f"第 1 個月阿美問我「股市大跌」，我打算建議：{CRASH_OPTION}", [], caller=caller(), llm=llm)
+    return reply, llm
+
+
+def test_supervisor_can_restate_advice_but_not_invent_numbers() -> None:
+    """2026-12-17 的實際案例：重述「你建議多買 ETF A」＋引擎試算的月數會通過；對不上的月數仍被擋；AI 自己推薦仍被擋。"""
+    pid = _at_crash()
+    data = finlit_practice.get_life_day(cap=_cap(pid, ["D", "R"])).data
+    now = data["emergency_months"]
+    after = next(r for r in data["after_options"] if r["option"].startswith("多買"))["emergency_months"]
+    text = "你建議多買 ETF A 會動用現金，預備金月數從 {a:.2f} 降到約 {b:.2f}。你打算怎麼跟她說明這個風險？"
+    good = text.format(a=now, b=after)
+    reply, llm = _feedback(pid, [good])
+    assert not reply.fallback and "你建議多買 ETF A" in reply.text, reply.text
+    assert any("after_options" in m["content"] for m in llm.calls[0]["messages"] if m["role"] == "system")
+    wrong, _ = _feedback(pid, [text.format(a=now, b=7.77)] * 3)
+    assert wrong.fallback
+    pushed, _ = _feedback(pid, ["我建議多買 ETF A。你覺得呢？"] * 3)
+    assert pushed.fallback
+
+
+def test_restated_advice_is_not_allowed_in_self_mode() -> None:
+    """self 模式沒有客戶，重述規則不開啟。"""
+    pid = self_ready()
+    daily.start_daily(pid, "0050")
+    daily.fast_forward(pid, 0, "ff")
+    reply, _ = _feedback(pid, ["你建議多買 ETF A，你覺得呢？"] * 3)
+    assert reply.fallback

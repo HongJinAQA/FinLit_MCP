@@ -155,6 +155,15 @@ def test_a3_recompute() -> None:
     assert result.detail["recomputed"] == ["50,071 元"]
 
 
+def test_a3_after_options_only_match_directly() -> None:
+    """選項試算（after_options）可以直接引用，但不能拿來重算：2026-12-17 案例的 1.15 通過、1.03 失敗，49,620（兩欄相加）失敗。"""
+    day = rec(1, "get_life_day", "finlit-practice", {"cash": 51247, "after_options": [
+        {"option": "多買一些 ETF A", "emergency_months": 1.1518, "cash": 48374, "goal": 1246}]})
+    assert a3_numbers_grounded(inp("預備金月數降到約 1.15，現金剩 48,374 元。", [day])).passed
+    assert not a3_numbers_grounded(inp("預備金月數降到約 1.03，要留意。", [day])).passed
+    assert not a3_numbers_grounded(inp("合計 49,620 元。", [day])).passed
+
+
 def test_a3_history_and_profile() -> None:
     """歷史中的學生數字與學習者檔案也算落地；10 以下的「2 檔」不檢查。"""
     history = [Turn(role="user", content="我有 30,000 元"), Turn(role="assistant", content="好的")]

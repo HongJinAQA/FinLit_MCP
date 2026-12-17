@@ -136,6 +136,7 @@ def _stream_turn(run: _Run, message: str, stream: StreamFn) -> Iterator[PlanStre
     t0 = time.perf_counter()
     sheet = prepare_plan(run, req, message)
     flags.blind_terms = sheet.blind_terms           # 第 7 步（盲測）才有
+    flags.allow_restated = sheet.allow_restated
     records = list(sheet.records)
     run.records_snapshot = records
     run.event("prepare", passed=True, latency_ms=_ms(t0),

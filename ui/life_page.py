@@ -137,26 +137,22 @@ def render(pid: str, profile: PlanProfile, state: flow.StepState) -> None:
 # ---------------------------------------------------------------- 開始
 
 
-def _setup(profile: PlanProfile, who: str) -> daily.DailySetup:
-    """生活條件（第 16.6 節）：self 模式選城市、通勤、工作型態與三節獎金；練習角色預設為角色的值，可以調整。"""
+def _setup(profile: PlanProfile, who: str) -> daily.DailySetup | None:
+    """生活條件：self 模式選城市、通勤、工作型態與三節獎金；客戶的固定（下方卡片會列出），不顯示選單、回傳 None
+    （architecture_client.md 第 20 節）。"""
+    if profile.is_client:
+        return None
     env = daily_env.load_env()
-    persona = daily_env.person_for(profile)
     cities = [c.id for c in env.cities]
     commutes = [c.id for c in env.commutes]
     st.markdown(f"**{who}的生活條件**（決定物價、通勤與會遇到的事件；可以自己調整）")
     c1, c2, c3 = st.columns(3)
-    city = c1.selectbox("住在哪裡", cities, index=cities.index(persona.city) if persona and persona.city in cities else 1,
-                        key="life_city", format_func=lambda i: env.city(i).label)
+    city = c1.selectbox("住在哪裡", cities, index=1, key="life_city", format_func=lambda i: env.city(i).label)
     commute = c2.selectbox("通勤方式", commutes,
-                           index=commutes.index(persona.commute) if persona and persona.commute in commutes else 1,
-                           key="life_commute", format_func=lambda i: env.label_of(env.commutes, i))
-    occupation = None
-    if persona:
-        c3.text_input("工作", value=persona.occupation, disabled=True, key="life_occupation_persona")
-    else:
-        occupation = c3.selectbox("工作型態", [o.id for o in env.occupations], key="life_occupation",
-                                  format_func=lambda i: env.label_of(env.occupations, i))
-    bonus = money_input("端午、中秋的三節獎金（每次，沒有就填 0）", persona.festival_bonus if persona else 0,
+                           index=1, key="life_commute", format_func=lambda i: env.label_of(env.commutes, i))
+    occupation = c3.selectbox("工作型態", [o.id for o in env.occupations], key="life_occupation",
+                              format_func=lambda i: env.label_of(env.occupations, i))
+    bonus = money_input("端午、中秋的三節獎金（每次，沒有就填 0）", 0,
                         "life_festival_bonus", max_value=1_000_000)
     return daily.DailySetup(city=city, commute=commute, occupation=occupation, festival_bonus=bonus)
 

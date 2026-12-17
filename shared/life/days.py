@@ -1102,8 +1102,8 @@ def _event_option(ctx: DayContext, pending: PendingChoice, option_id: str) -> Ev
 
 
 def _option_extras(state: DayState, log: DayLog, ctx: DayContext, pending: PendingChoice,
-                   option: EventOption) -> None:
-    """選項的其他效果（Y4）：一次性收入、轉入目標儲蓄、買進標的、機率結果。"""
+                   option: EventOption, with_chance: bool = True) -> None:
+    """選項的其他效果（Y4）：一次性收入、轉入目標儲蓄、買進標的、機率結果（試算時 with_chance 為 False，不含）。"""
     if option.income:
         _earn(state, log, option.income, f"收入 {_money(option.income)}")
     if option.save:
@@ -1120,7 +1120,7 @@ def _option_extras(state: DayState, log: DayLog, ctx: DayContext, pending: Pendi
             _trade(state, log, OrderInput(code=code, side="buy", shares=shares), ctx, "card")
         else:
             log.lines.append(DayLine(text=f"現金不夠，沒有買進 {option.buy}", kind="invest"))
-    if option.chance:
+    if option.chance and with_chance:
         if _rand(ctx, log.day, f"chance:{pending.id}:{option.id}") < option.chance:
             if option.chance_cost:
                 cost = option_scaled(ctx.env, option, option.chance_cost, ctx.person)
@@ -1147,8 +1147,9 @@ def _tags(ctx: DayContext, pending: PendingChoice, option_id: str) -> dict:
             "offered_tags": sorted({t for o in options for t in o.tags})}
 
 
-def resolve_choice(state: DayState, log: DayLog, choice: ChoiceInput, ctx: DayContext) -> tuple[DayState, DayLog]:
-    """回答今天的選擇事件；效果立即生效，之後可以繼續前進。"""
+def resolve_choice(state: DayState, log: DayLog, choice: ChoiceInput, ctx: DayContext,
+                   with_chance: bool = True) -> tuple[DayState, DayLog]:
+    """回答今天的選擇事件；效果立即生效，之後可以繼續前進。with_chance 為 False 時不套用機率結果（只給 preview_choice）。"""
     pending = state.pending
     if pending is None:
         raise DayError("今天沒有需要選擇的事件")
@@ -1206,7 +1207,7 @@ def resolve_choice(state: DayState, log: DayLog, choice: ChoiceInput, ctx: DayCo
         if option.invoice:
             state.invoices += 1
             state.stats.invoices += 1
-        _option_extras(state, log, ctx, pending, option)
+        _option_extras(state, log, ctx, pending, option, with_chance)
     log.event = EventRecord(source=pending.source, id=pending.id, title=pending.title, option_id=choice.option_id,
                             option_label=label, free_text=choice.free_text.strip() if free else None,
                             free_kind=choice.free_kind if free else None, cash=state.life.cash - before,
@@ -1220,6 +1221,20 @@ def resolve_choice(state: DayState, log: DayLog, choice: ChoiceInput, ctx: DayCo
     _settle_negative(state, log, ctx)
     log.headline = headline(log, ctx)
     return state, log
+
+
+def preview_choice(state: DayState, log: DayLog, option_id: str, ctx: DayContext) -> DayState | None:
+    """試算選了某個選項之後的狀態，不改變帳面（architecture_client.md 第 19.2 節）。
+
+    和實際作答用同一個 resolve_choice，但不含機率結果，避免提前透露。
+    「其他（自己寫）」與詐騙卡回傳 None（不提供試算）。
+    """
+    pending = state.pending
+    if pending is None or option_id == FREE_OPTION:
+        return None
+    if pending.source == "card" and ctx.deck.get(pending.id).category == "fraud":
+        return None
+    return resolve_choice(state, log, ChoiceInput(option_id=option_id), ctx, with_chance=False)[0]
 
 
 # ---------------------------------------------------------------- 調整

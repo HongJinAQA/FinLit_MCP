@@ -18,6 +18,8 @@ MONTH_NOTE = (f"使用者在第 {SHOWN_STEP} 步「模擬財務人生」的" + "
               "預備金與負債的影響，讓他自己決定。")
 DAY_NOTE = (f"使用者在第 {SHOWN_STEP} 步「模擬財務人生」的" + "第 {d} 天（{date}）。依 get_life_day 今天發生的事、"
             "待選擇的事件與他的計畫，說明各選項對現金、預備金與負債的影響，讓他自己決定。")
+OPTIONS_NOTE = ("get_life_day 的 after_options 是系統試算各選項當天執行後的狀態（emergency_months 為預備金月數，cash 為現金，"
+                "goal 為目標儲蓄，_change 為和現在的差額）。說到選項對預備金或現金的影響時，直接引用這些數字，不要自己計算或估計；沒有列出時不要寫數字。")
 MEETING_NOTE = (f"使用者在第 {SHOWN_STEP} 步「模擬財務人生」的" + "第 {d} 天，正在開第 {q} 次季度會議，要決定維持或調整計畫，"
                 "並寫下理由。依 get_quarter_review 說明哪些要求符合、哪些項目和計畫有落差，再問他打算維持還是調整、理由是什麼；"
                 "不要說應該維持或應該調整。")
@@ -146,6 +148,9 @@ def prepare_life(caller: ToolCaller, profile_id: str, message: str, trigger: str
         ctx.notes.append(DAY_NOTE.format(d=view.state.day, date=view.log.date_label if view.log else "還沒開始第 1 天"))
     else:
         ctx.notes.append(MONTH_NOTE.format(n=len(life.history(profile_id)) + 1))
+    if view is not None and view.state.pending is not None:
+        ctx.notes.append(OPTIONS_NOTE)
+    ctx.allow_restated = started and life.profile_of(profile_id).is_client
     note = _counterfactual_note(ctx.records) if asks else None
     if note:
         ctx.notes.append(note)

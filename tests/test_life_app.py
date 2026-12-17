@@ -23,7 +23,7 @@ from shared.plan.flow import LIFE_STEP
 from shared.plan.models import Insurance
 from tests.fakes import use_temp_config
 from tests.life_v2_helpers import finish_year, service_step
-from tests.plan_helpers import ready_for_life
+from tests.plan_helpers import ready_for_life, self_ready
 
 APP = str(Path(__file__).resolve().parent.parent / "app.py")
 TIMEOUT_S = 60
@@ -286,21 +286,21 @@ def test_free_text_choice_and_pause_adjust(monkeypatch: pytest.MonkeyPatch) -> N
     assert "▶ 自動前進" in [b.label for b in app.button]
 
 
-def test_persona_can_adjust_living_conditions() -> None:
-    """練習角色也有生活條件的選單（預設為角色的值，第 16.6 節）；改城市後角色介紹不顯示，開始後套用。"""
+def test_client_living_conditions_are_shown_but_not_editable() -> None:
+    """客戶的生活條件只列出、不能改（architecture_client.md 第 20 節）；self 模式仍可以選。"""
     pid = ready_for_life()
     flow.go_to(pid, LIFE_STEP)
     app = _app(pid)
-    assert app.selectbox(key="life_city").value == "new_taipei"
-    assert app.selectbox(key="life_commute").value == "scooter"
-    assert app.text_input(key="life_festival_bonus").value == "2,000"
-    assert "**客戶**：小陳" in _page_text(app)
-    app.selectbox(key="life_city").set_value("taipei").run()
-    app.text_input(key="life_festival_bonus").set_value("5,000").run()
-    assert not app.exception and "**客戶**：" not in _page_text(app) and "台北市" in _page_text(app)
+    keys = {w.key for w in [*app.selectbox, *app.text_input]}
+    assert not keys & {"life_city", "life_commute", "life_occupation", "life_festival_bonus"}
+    text = _page_text(app)
+    assert "**客戶**：小陳" in text and "城市：新北市" in text and "三節獎金每次 2,000 元" in text
     _button(app, "開始模擬").click().run()
-    person = daily.today(pid).person
-    assert person.city == "taipei" and person.festival_bonus == 5000 and person.occupation.startswith("行政助理")
+    assert not app.exception and daily.today(pid).person.city == "new_taipei"
+    own = self_ready()
+    flow.go_to(own, LIFE_STEP)
+    keys = {w.key for w in _app(own).selectbox}
+    assert {"life_city", "life_commute", "life_occupation"} <= keys
 
 
 def test_pay_from_goal_for_choice_and_default(monkeypatch: pytest.MonkeyPatch) -> None:

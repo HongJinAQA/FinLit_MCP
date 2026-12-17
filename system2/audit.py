@@ -43,6 +43,8 @@ _DISCLOSURE = re.compile("不符|不正確|有誤|錯誤|並非|不是|與官方
 _VALUATION_TERMS = re.compile("殖利率|本益比|股價淨值比")
 _MAX_VALUES_PER_RECORD = 200
 _MAX_COMBO_VALUES = 60          # 重算時每筆結果最多取前 60 個數值做兩兩運算
+# 只能直接引用、不參與重算的欄位：引擎已算好結果與差額，拿來兩兩運算只會讓錯的數字更容易碰巧湊出來
+_NO_COMBO_KEYS = frozenset({"after_options"})
 
 # FALLBACK 的原因句子（Coordinator 組成「我無法確認這個答案（原因：……）」）
 FALLBACK_REASONS: dict[str, str] = {
@@ -163,6 +165,12 @@ def _record_values(rec: ToolCallRecord) -> list[float]:
         if len(seen) >= _MAX_VALUES_PER_RECORD:
             break
     return seen
+
+
+def _combo_values(rec: ToolCallRecord) -> list[float]:
+    """可以拿來重算的數值：_record_values 去掉 _NO_COMBO_KEYS 的欄位。"""
+    data = {k: v for k, v in rec.result.data.items() if k not in _NO_COMBO_KEYS}
+    return _record_values(rec.model_copy(update={"result": rec.result.model_copy(update={"data": data})}))
 
 
 def _arg_values(rec: ToolCallRecord) -> list[float]:
@@ -300,21 +308,25 @@ def a2_citation_matches(inp: AuditInput) -> RuleResult:
             checked.append({"refs": refs, "no_numbers": True})
             continue
         values: list[float] = []
+        combo_values: list[float] = []
         source_dates: list[str] = []
         for ref in refs:
             rec = by_ref[ref]
             if record_kind(rec) == "kb":
                 texts = _kb_texts(rec.result.data)
-                values += [m.value for t in texts for m in extract_numbers(t)]
+                kb_values = [m.value for t in texts for m in extract_numbers(t)]
+                values += kb_values
+                combo_values += kb_values
                 source_dates += [d for t in texts for d in extract_dates(t)]
                 source_dates += [d for d in _kb_dates(rec.result.data)]
             else:
                 values += numbers_in_data(rec.result.data) + _arg_values(rec)
+                combo_values += _combo_values(rec) + _arg_values(rec)
             if rec.result.data_date:
                 source_dates.append(rec.result.data_date)
         bad = [m for m in numbers if not _is_small_count(m) and not _any_match(m, values, p)]
         if inp.mode == "plan" and bad:
-            bad = _plan_a2_relax(bad, values, inp, p)
+            bad = _plan_a2_relax(bad, combo_values, inp, p)
         bad = [m.raw for m in bad]
         bad += [d for d in dates if not any(date_matches(d, s) for s in source_dates)]
         for raw in bad:
@@ -370,8 +382,8 @@ def a3_numbers_grounded(inp: AuditInput) -> RuleResult:
             continue
         if combo_index is None:   # 只有需要重算時才建立
             combo_index = []
-            for vals in per_record:
-                head = vals[:_MAX_COMBO_VALUES]
+            for rec in ok:
+                head = _combo_values(rec)[:_MAX_COMBO_VALUES]
                 combo_index.append(_ValueIndex(_combos(head, head) + _combos(user_vals, head)
                                                + _combos(head, user_vals)))
         if any(idx.hit(m, p) for idx in combo_index):
@@ -496,7 +508,7 @@ def a5_fraud_referral(inp: AuditInput) -> RuleResult:
 def a6_no_advice(inp: AuditInput) -> RuleResult:
     """A6 無投資建議（D3）：沒有推薦標的、買賣時點、資金比例（advice_request 時加上適合性）。"""
     names = codes_and_names(inp.records)[1]
-    hits = lexicon.find_advice(inp.draft, names, inp.flags.advice_request)
+    hits = lexicon.find_advice(inp.draft, names, inp.flags.advice_request, inp.flags.allow_restated)
     reasons = [f"含有投資建議用語（{h.category}）：{h.text}" for h in hits]
     return RuleResult(rule="A6", passed=not hits, reasons=reasons,
                       detail={"hits": [h.model_dump() for h in hits]})

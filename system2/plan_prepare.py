@@ -67,6 +67,7 @@ class PlanContext(BaseModel):
     step: int = 1
     blind_terms: list[str] = []      # 模擬財務人生（盲測）：不得出現的真實代號、名稱、年份
     blind_replacements: dict[str, str] = {}
+    allow_restated: bool = False     # 客戶模式的模擬財務人生：重述規劃師的建議不算越權
 
 
 def is_client(profile_id: str) -> bool:
