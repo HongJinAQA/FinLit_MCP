@@ -364,12 +364,14 @@ These call the LLM and use free quota; see [批次測試](#批次測試) and [KP
 
 ## 4. Team Contribution Table 組員分工貢獻表
 
-| Student ID 學號 | Name 姓名 | GitHub | Responsibilities 負責項目 |
-| --- | --- | --- | --- |
-| 412402153 | 李映嫻 | [Angelaliii](https://github.com/Angelaliii) | System 2 proof of concept (MCP architecture, Coordinator, Audit and simulation engine), client-mode development, presentation slides ｜ System 2 初期 POC 製作（MCP 架構、協調器、查核機制與模擬引擎）、客戶模式部分程式實作、簡報製作 |
-| 412402517 | 劉宏進 | [HongJinAQA](https://github.com/HongJinAQA) | Architecture planning, later-stage development ｜ 系統架構規劃、後期部分程式實作 |
-| 412402062 | 陳欣妤 | [Una1001](https://github.com/Una1001) | Architecture planning, KPI acceptance testing, poster ｜ 系統架構規劃、KPI 驗收、海報製作 |
-| 412402488 | 簡伊辰 | [jyichen0519](https://github.com/jyichen0519) | Written report, poster, part of the development ｜ 書面報告撰寫、海報製作、部分程式實作 |
+| Member 組員 | Project work 專題分工 | Development 程式實作 | Commits 開發紀錄 | Contribution 貢獻度 |
+| --- | --- | --- | --- | --- |
+| **李映嫻**<br>412402153<br>[Angelaliii](https://github.com/Angelaliii) | System 2 初期 POC 製作、README 與架構圖、簡報製作<br>System 2 proof of concept, README and architecture diagram, slides | 1. **System 2 核心**（10/30–11/4）：首批 4 個 MCP Server、MCP Client、協調器、Audit 與防護欄 ｜ System 2 core<br>2. **投資練習**（10/30）：模擬引擎、歷史行情匯入、練習頁與教練 ｜ Investment practice<br>3. **客戶模式前半**（12/15–12/16）：客戶要求檢查、季度會議、四面向評分 ｜ Client mode, part 1 | [查看 View](https://github.com/HongJinAQA/FinLit_MCP/commits/client-revamp?author=Angelaliii) | 25% |
+| **劉宏進**<br>412402517<br>[HongJinAQA](https://github.com/HongJinAQA) | 系統架構規劃、System 1 缺陷分析、查核紀錄撰寫<br>Architecture planning, System 1 defect analysis, verification log | 1. **System 1 基準版**（10/24–10/28）：RAG 檢索、市場資料、聊天介面與批次測試 ｜ System 1 baseline<br>2. **理財規劃練習室**（11/30–12/3）：六步驟流程、能力憑證、分析報告與評分 ｜ Planning room<br>3. **模擬財務人生**（12/1–12/12）：365 天引擎、每日畫面與年終評等 ｜ Simulated life | [查看 View](https://github.com/HongJinAQA/FinLit_MCP/commits/client-revamp?author=HongJinAQA) | 25% |
+| **陳欣妤**<br>412402062<br>[Una1001](https://github.com/Una1001) | 系統架構規劃、KPI 驗收、海報製作<br>Architecture planning, KPI acceptance testing, poster | 1. **知識庫**（10/30–11/1）：撰寫單元 A、D、E、F 的文件 ｜ Knowledge-base documents<br>2. **平行人生**（12/10–12/13）：重跑引擎、`replay_counterfactual` 工具與比較畫面 ｜ Counterfactual replay<br>3. **財務資料連接**（12/13）：知識問答與投資練習讀取財務摘要 ｜ Financial data link | [查看 View](https://github.com/HongJinAQA/FinLit_MCP/commits/client-revamp?author=Una1001) | 25% |
+| **簡伊辰**<br>412402488<br>[jyichen0519](https://github.com/jyichen0519) | 書面報告撰寫、海報製作、模擬人生 KPI 測量<br>Written report, poster, simulated-life KPI measurement | 1. **客戶模式後半**（12/16）：對照方案、客戶請教建議的模擬流程 ｜ Client mode, part 2<br>2. **會議摘要員**（12/16）：季度會議摘要 Agent、提示詞與範本 ｜ Meeting-brief agent<br>3. **自己的數字模式**（12/16）：在意的事、季度自我檢視與年終評等 ｜ Own-numbers mode | [PR #16](https://github.com/HongJinAQA/FinLit_MCP/pull/16/commits) | 25% |
+
+Dates are commit dates in 2026. Contribution also covers work that is not in the commit history, such as the report, poster and slides. 日期為 2026 年的 commit 日期；貢獻度也包含報告、海報、簡報等不在 commit 紀錄中的工作。
 
 ---
 
