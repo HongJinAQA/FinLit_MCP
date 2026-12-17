@@ -366,7 +366,7 @@ These call the LLM and use free quota; see [批次測試](#批次測試) and [KP
 
 | Student ID 學號 | Name 姓名 | GitHub | Responsibilities 負責項目 |
 | --- | --- | --- | --- |
-| 412402153 | 李映嫻 | [Angelaliii](https://github.com/Angelaliii) | Early system proof of concept, later-stage development, presentation slides ｜ 系統初期 POC 製作、後期部分程式實作、簡報製作 |
+| 412402153 | 李映嫻 | [Angelaliii](https://github.com/Angelaliii) | System 2 proof of concept (MCP architecture, Coordinator, Audit and simulation engine), client-mode development, presentation slides ｜ System 2 初期 POC 製作（MCP 架構、協調器、查核機制與模擬引擎）、客戶模式部分程式實作、簡報製作 |
 | 412402517 | 劉宏進 | [HongJinAQA](https://github.com/HongJinAQA) | Architecture planning, later-stage development ｜ 系統架構規劃、後期部分程式實作 |
 | 412402062 | 陳欣妤 | [Una1001](https://github.com/Una1001) | Architecture planning, KPI acceptance testing, poster ｜ 系統架構規劃、KPI 驗收、海報製作 |
 | 412402488 | 簡伊辰 | [jyichen0519](https://github.com/jyichen0519) | Written report, poster, part of the development ｜ 書面報告撰寫、海報製作、部分程式實作 |
