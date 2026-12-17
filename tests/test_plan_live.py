@@ -172,6 +172,7 @@ def test_live_alt_scenario_and_tradeoff_draft() -> None:
     assert items[1]["allocation"].total() == surplus and not items[1]["errors"]
     assert not lexicon.find_advice(alt["note"])
     flow.choose_scenario(pid, items[0]["id"])
+    flow.submit_reason(pid, REASON)                 # 取捨草擬員只在送出理由之後執行（K4，D-148）
     draft = plan_answer.plan_tradeoff_draft(pid)
     print("\n--- tradeoff ---\n", draft)
     assert draft is not None and draft["by"] in ("llm", "rule") and draft["text"]

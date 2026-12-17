@@ -1,0 +1,73 @@
+{
+  "persona_id": "plan_xiaoya",
+  "rule_version": "plan-rules-2026.2",
+  "generated_by": "llm+reviewed",
+  "overview": "小雅的結餘率 14.3%，落在黃燈；預備金可撐 1.0 個月，落在紅燈；負債比 50.0%，落在黃燈。沒有高利負債，也沒有保障缺口。",
+  "items": [
+    {
+      "key": "savings_rate",
+      "text": "結餘率 14.3%，介於 10% 到 20% 之間，落在黃燈。"
+    },
+    {
+      "key": "emergency_months",
+      "text": "預備金可撐 1.0 個月，低於一般常見的 3 到 6 個月，落在紅燈。"
+    },
+    {
+      "key": "debt_service",
+      "text": "每月最低還款佔收入 4.8%，落在綠燈。"
+    },
+    {
+      "key": "debt_to_asset",
+      "text": "負債比是 50.0%，剛好到黃燈的門檻。"
+    },
+    {
+      "key": "high_interest_debt",
+      "text": "沒有年利率 10% 以上的高利負債。"
+    },
+    {
+      "key": "protection_gap",
+      "text": "醫療險與意外險都已具備，沒有保障缺口。"
+    },
+    {
+      "key": "goals",
+      "text": "目標每月需要 2,000 元，佔每月結餘 66.7%。"
+    }
+  ],
+  "metrics": [
+    {
+      "key": "savings_rate",
+      "display": "14.3%",
+      "light": "yellow"
+    },
+    {
+      "key": "emergency_months",
+      "display": "1.0 個月",
+      "light": "red"
+    },
+    {
+      "key": "debt_service",
+      "display": "4.8%",
+      "light": "green"
+    },
+    {
+      "key": "debt_to_asset",
+      "display": "50.0%",
+      "light": "yellow"
+    },
+    {
+      "key": "high_interest_debt",
+      "display": "沒有",
+      "light": "green"
+    },
+    {
+      "key": "protection_gap",
+      "display": "沒有缺口",
+      "light": "green"
+    },
+    {
+      "key": "goals",
+      "display": "每月需要 2,000 元，佔結餘 66.7%",
+      "light": null
+    }
+  ]
+}

@@ -80,7 +80,7 @@ def test_live_year_end_review() -> None:
 def test_live_daily_coach_and_year_end() -> None:
     """真的模型（每日人生，docs/spec/architecture_daily.md Y3）：第一個選擇事件的教練回覆、過完 365 天後的年終評等。"""
     from shared.life import daily_service as daily
-    from shared.life.days import ChoiceInput
+    from tests.life_v2_helpers import finish_year
 
     pid = ready_for_life()
     daily.start_daily(pid, "0050")
@@ -93,14 +93,7 @@ def test_live_daily_coach_and_year_end() -> None:
     print("\n--- 每日人生：選擇事件 ---\n", reply.text, "\n", reply.audit, reply.latency_ms)
     assert reply.error is None and reply.audit is not None
     assert not _blind_leaks(reply.text)
-    while not life.finished(pid):
-        view = daily.today(pid)
-        if view.state.pending is not None:
-            daily.choose(pid, view.state.day, view.version, ChoiceInput(option_id=view.state.pending.options[-2]["id"]))
-        elif view.state.day >= view.days:
-            daily.finish(pid)
-        else:
-            daily.fast_forward(pid, view.state.day, f"live-{view.state.day}")
+    finish_year(pid, -2)
     review = plan_answer.life_review(pid)
     print("\n--- 每日人生：年終評等 ---\n", review)
     assert review is not None and review["grade"] in life.year_end(pid).allowed_grades
@@ -125,3 +118,42 @@ def test_live_counterfactual_passes_a3() -> None:
     assert reply.error is None and reply.audit is not None
     assert "A3" not in reply.audit.failed_rules and not reply.fallback
     assert not _blind_leaks(reply.text)
+
+
+def test_live_quarter_meeting_coach() -> None:
+    """真的模型（客戶模式的季度會議，docs/spec/architecture_client.md 第 4.5 節、life_coach_v3）：第 1 次會議時問教練，
+    答案卷含 get_quarter_review，回答通過查核或降級、沒有錯誤、沒有盲測詞，也不替規劃師決定維持或調整。"""
+    from shared.life import daily_service as daily
+    from shared.plan.flow import LIFE_STEP
+    from tests.life_v2_helpers import service_step
+
+    pid = ready_for_life("plan_amei")
+    daily.start_daily(pid, "0050")
+    while not (daily.today(pid).state.meeting == 1 and daily.today(pid).state.pending is None):
+        assert service_step(pid, -2)
+    reply = plan_answer.plan_reply(pid, "live-meeting", LIFE_STEP, "chat", "這次會議我該先看哪個指標？", [],
+                                   caller=InProcessCaller())
+    print("\n--- 季度會議 ---\n", reply.text, "\n", reply.audit, reply.tools, reply.latency_ms)
+    assert reply.error is None and reply.audit is not None
+    assert "get_quarter_review" in {t.tool for t in reply.tools} or reply.fallback
+    assert not _blind_leaks(reply.text)
+    assert "應該維持" not in reply.text and "應該調整" not in reply.text
+
+
+def test_live_meeting_brief() -> None:
+    """真的模型（docs/spec/architecture_client.md 第 13.10 節）：阿美第 1 次季度會議的督導摘要通過程式檢查，
+    或明確用範本（source 為 template、記下原因）；沒有盲測詞，也不替規劃師決定維持或調整；只產生一次。"""
+    from shared.life import daily_service as daily
+    from tests.life_v2_helpers import service_step
+
+    pid = ready_for_life("plan_amei")
+    daily.start_daily(pid, "0050")
+    while not (daily.today(pid).state.meeting == 1 and daily.today(pid).state.pending is None):
+        assert service_step(pid, -2)
+    brief = plan_answer.meeting_brief(pid, caller=InProcessCaller())
+    print("\n--- 會議摘要 ---\n", brief)
+    assert brief is not None and brief["quarter"] == 1 and brief["prompt_version"] == "meeting-brief-v1"
+    assert brief["source"] == "llm" or (brief["source"] == "template" and brief["failed_checks"])
+    text = brief["summary"] + "".join(brief["questions"])
+    assert not _blind_leaks(text) and "應該維持" not in text and "應該調整" not in text
+    assert plan_answer.meeting_brief(pid, caller=InProcessCaller()) == brief

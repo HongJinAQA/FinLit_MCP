@@ -3,19 +3,25 @@
 - money_input：顯示千分位的金額輸入框。st.number_input 不支援千分位格式，所以改用 st.text_input（決策 D-90）。
 - stat_cards：數字一定完整顯示的指標卡（第 18.1 節，決策 D-114）。st.metric 在欄位變窄時會把數字截成「52,623…」。
 - run_with_progress：等待 AI 時的進度條與文字說明（試玩回饋，決策 D-144）。
-- scroll_to_top：換頁後捲回頂端（決策 D-145）。
+- scroll_to_top、scroll_to：換頁後捲回頂端、捲到指定的容器（決策 D-145；architecture_client.md 第 7 節第 4 點）。
+  按鈕處理完通常馬上 st.rerun()，所以先用 request_scroll 記下來，下一次畫面再由 run_scroll_top／run_scroll_to 執行。
 - info_cards：初步分析報告的卡片（決策 D-138）。
+- ai_name：AI 在畫面上的稱呼，客戶模式「督導」、self「教練」（architecture_client.md 第 9.2 節）。
 """
 
 import html
+import json
 import math
 import re
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from typing import TypeVar
+from typing import TYPE_CHECKING, TypeVar
 
 import streamlit as st
+
+if TYPE_CHECKING:
+    from shared.plan.models import PlanProfile
 
 T = TypeVar("T")
 
@@ -54,6 +60,14 @@ def money_input(label: str, value: int, key: str, min_value: int = 0, max_value:
         st.error(f"「{label}」{bound}")
         return int(value)
     return parsed
+
+
+_MARKDOWN_CHARS = re.compile(r"([\\`*_{}\[\]()#+!$~|<>:-])")
+
+
+def plain_text(text: str) -> str:
+    """使用者自己寫的文字放進 Markdown 之前先跳脫，並把換行併成一行（避免變成格式、公式或連結）。"""
+    return _MARKDOWN_CHARS.sub(r"\\\1", " ".join(text.split()))
 
 
 STAT_CSS = """<style>
@@ -122,6 +136,49 @@ def run_with_progress(call: Callable[[], T], stages: list[str], expected: float 
             box.empty()
 
 
+SCROLL_TOP = "plan_scroll_top"
+SCROLL_TO = "plan_scroll_to"
+
+
+def request_scroll(key: str | None = None) -> None:
+    """記下「下一次畫面要捲動」：key 為 None 時捲回頂端，否則捲到 st.container(key=key)。"""
+    if key is None:
+        st.session_state[SCROLL_TOP] = True
+    else:
+        st.session_state[SCROLL_TO] = key
+
+
+def run_scroll_top() -> None:
+    """有人要求捲回頂端時執行一次。"""
+    if st.session_state.pop(SCROLL_TOP, False):
+        scroll_to_top()
+
+
+def run_scroll_to(key: str) -> None:
+    """有人要求捲到 key 這個容器時執行一次（畫完那個容器之後呼叫）。"""
+    if st.session_state.get(SCROLL_TO) == key:
+        del st.session_state[SCROLL_TO]
+        scroll_to(key)
+
+
+def scroll_to(key: str) -> None:
+    """把畫面捲到 st.container(key=key) 的位置；容器還沒畫好時每 0.1 秒再找一次，最多 3 秒。"""
+    nonce = time.time_ns()
+    selector = json.dumps(f".st-key-{key}")
+    st.html(f"""<script>/* {nonce} */
+(() => {{
+  let left = 30;
+  const go = () => {{
+    const el = document.querySelector({selector});
+    if (!el) {{ if (left-- > 0) setTimeout(go, 100); return; }}
+    el.style.scrollMarginTop = "4.5rem";
+    el.scrollIntoView({{block: "start"}});
+  }};
+  go();
+}})();
+</script>""", unsafe_allow_javascript=True)
+
+
 def scroll_to_top() -> None:
     """把頁面捲回頂端（換步驟後呼叫）；Streamlit 沒有內建的捲動功能，所以用一小段 JavaScript。"""
     nonce = time.time_ns()   # 每次內容都不同，重跑時才會重新執行
@@ -144,7 +201,7 @@ CARD_CSS = """<style>
                          flex-wrap: wrap; }
 .fl-card .fl-card-title { font-weight: 600; }
 .fl-card .fl-card-value { font-size: 1.35rem; font-weight: 700; overflow-wrap: anywhere; }
-.fl-card .fl-card-text { margin-top: 0.35rem; line-height: 1.55; }
+.fl-card .fl-card-text { margin-top: 0.35rem; line-height: 1.55; white-space: pre-line; }
 .fl-card .fl-card-ref { margin-top: 0.35rem; font-size: 0.8rem; opacity: 0.7; }
 </style>"""
 
@@ -167,3 +224,8 @@ def info_cards(cards: list[dict]) -> None:
     """一組自動換列的資訊卡；每張卡為 info_card_html 的參數（title、text、value、tone、ref）。"""
     body = "".join(info_card_html(**c) for c in cards)
     st.markdown(f'{CARD_CSS}<div class="fl-cards">{body}</div>', unsafe_allow_html=True)
+
+
+def ai_name(profile: "PlanProfile") -> str:
+    """AI 在畫面上的稱呼：替客戶規劃（profile.is_client）時是「督導」，self 模式是「教練」。"""
+    return "督導" if profile.is_client else "教練"

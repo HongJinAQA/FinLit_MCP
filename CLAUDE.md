@@ -9,10 +9,12 @@
 6. docs/spec/architecture_flow.md（規劃流程修訂，F0 建立；第 1–5 步的流程、評分、提示詞與允許清單以它與 docs/design/plan_flow_revision.md 為準）
 7. docs/spec/architecture_daily.md（每日人生，Y0 建立；模擬財務人生改為 365 天的範圍內以它為準）
 8. docs/spec/architecture_profile.md（財務資料連接，P0 建立；知識問答與投資練習讀取規劃的財務摘要、tutor／coach 提示詞 v2、側欄模式順序的範圍內以它為準）
+9. docs/spec/architecture_client.md（規劃師與客戶改版，K0 建立；理財規劃練習的角色、客戶要求、重要事件、季度會議、評分，以及輔助 Agent 經 MCP 讀資料的範圍內以它為準。K7 新增第 9–18 節「角色分離」：客戶模式與 self 模式、會議摘要員、self 模式、K14 KPI；和同一份文件第 1–8 節衝突時以第 9 節起為準）
 
 docs/design/s2_revamp_plan.md 是 System 2 改版計畫（理財規劃練習室 × 模擬財務人生），docs/design/product_design_proposal.md 是理財規劃練習室的產品設計，docs/design/s2_decisions.md 是開發中自行做的決定。開始任何階段或里程碑前，先讀相關章節；規格沒寫到的地方先問，不要自行假設。
 
 System 1 已凍結（使用者於 2026-12-01 決定只開發 System 2）：S1 的程式與測試保留，維持可執行，但不再新增功能；第 6、15 條只在修改 S1 時適用。
+例外（使用者於 2026-12-16 同意，docs/design/role_separation_plan.md 第 3.10 節第 2 點）：K14 的「沒有 MCP 的基準組」（單一 LLM，architecture_client.md 第 16 節）可以新增，只放在 scripts/kpi_life.py 與 scripts/kpi_life_baseline.py，只在評估時手動執行（需要連線），app 不呼叫；單元測試只能用假的 LLM 測它的情境與計分函式（第 14 條）。不加入 system1/。它不是 System 1 的功能；比照第 10 條，基準組的提示詞只放原始狀態文字，不放引擎算出的指標或試算結果。
 
 ## 環境
 - 專案使用根目錄的 .venv 虛擬環境（Python 3.11 以上）。若 .venv 不存在，停下來請使用者先完成 M0，不要自行建立。
@@ -39,6 +41,35 @@ System 1 已凍結（使用者於 2026-12-01 決定只開發 System 2）：S1 �
 14. 單元測試不得呼叫 Cloudflare 或任何外部網站；需要連線的測試標記 @pytest.mark.live。
 15. 指南的第一部分（檢查）是唯讀的：除了建立 docs/reports/s1_audit_report.md，不得修改任何檔案，也不得 commit。
 16. MCP 一律使用 2026-07-28 修訂版（無狀態），依架構書 v3 第 2 節：建立 Client 時都傳入 `mode=MCP_PROTOCOL`（system2/mcp_client.py 的常數），不得使用 `"auto"` 或 `"legacy"`；Server 不得保存跨請求的狀態；不得使用 `ping`、logging capability 等 2026-07-28 已移除或棄用的功能。測試中直接建立的 `fastmcp.Client` 也一樣。
+
+## 規劃師與客戶改版連續開發（使用者於 2026-12-15 授權）
+適用於里程碑 K0 至 K6（docs/spec/architecture_client.md 第 0.3 節）。規則同「S2 改版連續開發」第 2–5 條；決策接續寫在 docs/design/s2_decisions.md（D-147 起）。
+全部留在 client-revamp 分支：不合併到 main、不 push、不開 PR，由使用者之後決定。
+| 代號 | 內容 |
+| --- | --- |
+| K0 | 施工規格、決策、提示詞原文、主文件改定位 |
+| K1 | 6 個輔助 Agent 改經 MCP 讀資料 |
+| K2 | 教練圓形按鈕、查看依據、步驟說明、捲動、付款方式 |
+| K3 | 客戶資料唯讀與第 1–3 步 |
+| K4 | 方案的客戶要求檢查、恢復規劃書 |
+| K5 | 重要事件、自動事件、季度會議、規則版本 |
+| K6 | 四面向評分、新版提示詞、README 與報告 |
+Commit 訊息的里程碑代號為 [K0] 至 [K6]，例如 feat(life): [K5] add quarterly client meeting。
+
+## 角色分離（使用者於 2026-12-16 規劃）
+適用於里程碑 K7 至 K14，計畫見 docs/design/role_separation_plan.md（交接要讀的檔案見其第 11 節）。規則同「規劃師與客戶改版連續開發」；決策接續寫在 docs/design/s2_decisions.md（D-190 起；D-171 至 D-189 是規劃時的決定）。
+程式留在 client-revamp 分支，不合併到 main；程式碼可以推到公開 origin 的分支（使用者於 2026-12-16 同意），docs/ 不推。K7 寫規格時更新 docs/spec/architecture_client.md 的新章節。
+| 代號 | 內容 |
+| --- | --- |
+| K7 | 規格新章節、提示詞原文、決策、主文件 |
+| K8 | 小修正：預備金目標的計算錯誤、「每月支出」改名、服務範圍、阿美學習目標、模擬頁的 AI 稱呼 |
+| K9 | 第 4、5 步：對照方案不能選、提出／採用、規劃建議書 |
+| K10 | 客戶模式第 6 步：客戶來問、規劃師建議；拿掉下單與暫停並調整 |
+| K11 | 季度會議摘要員、self 季度自我檢視 |
+| K12 | self 模式：我在意的事、評分標籤、年終評等、換你自己試試看 |
+| K13 | MCP：get_plan_summary 只對 self 檔案 |
+| K14 | 模擬財務人生的有／無 MCP KPI 比較 |
+Commit 訊息的里程碑代號為 [K7] 至 [K14]，例如 feat(life): [K11] add quarterly meeting brief。
 
 ## Git 與 GitHub
 1. 遠端儲存庫在 GitHub（HongJinAQA/FinLit_MCP，2026-12-13 起公開）；main 分支必須隨時可以執行。不得提交課程講義等第三方著作或個人資料。

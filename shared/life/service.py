@@ -6,6 +6,7 @@
 from pydantic import BaseModel
 
 from shared import db
+from shared.config import LifeV2Settings, load_config
 from shared.db import VersionConflict
 from shared.life import cards, engine, review
 from shared.life.market import LifeMarket, load_market
@@ -21,6 +22,7 @@ from shared.life.models import (
 )
 from shared.life.rules import LifeRules, load_rules
 from shared.plan import calc, flow
+from shared.plan import client as client_info
 from shared.plan import service as plan_service
 from shared.plan.models import PlanProfile
 from shared.sim import costs
@@ -63,19 +65,58 @@ class MonthPreview(BaseModel):
     last: MonthLog | None = None
 
 
-def _market() -> LifeMarket:
-    """行情與代稱。"""
-    return load_market()
+def v2_files() -> LifeV2Settings:
+    """規則版本 2 的檔案（config 的 life.v2；讀不到設定時用預設值）。"""
+    try:
+        return load_config().life.v2
+    except Exception:  # noqa: BLE001 — 純計算的測試不需要 .env
+        return LifeV2Settings()
 
 
-def _rules() -> LifeRules:
-    """規則檔。"""
-    return load_rules()
+def engine_version(profile_id: str) -> int:
+    """這次模擬的規則版本；還沒開始或沒有記錄的舊存檔為 1（docs/spec/architecture_client.md 第 4.1 節）。"""
+    run = db.get_life_run(profile_id)
+    return 1 if run is None else version_of(run["plan"])
 
 
-def _context(profile: PlanProfile) -> engine.EngineContext:
+def version_of(stored: dict) -> int:
+    """life_runs.plan_json 的規則版本。"""
+    return int(stored.get("engine_version", 1))
+
+
+def _market(version: int = 1) -> LifeMarket:
+    """某個規則版本的行情與代稱（盲測詞一律用版本 1，見 load_market().blind_terms()）。"""
+    return load_market(v2_files().market_file) if version >= 2 else load_market()
+
+
+def _rules(version: int = 1) -> LifeRules:
+    """某個規則版本的規則檔。"""
+    return load_rules(v2_files().rules_file) if version >= 2 else load_rules()
+
+
+def _deck(version: int = 1, name: str = "你") -> cards.Deck:
+    """某個規則版本的卡片；name 為版本 2 文字中對客戶的稱呼。"""
+    return cards.load_deck(v2_files().cards_file, name) if version >= 2 else cards.load_deck()
+
+
+def market_for(profile_id: str) -> LifeMarket:
+    """這次模擬用的行情（依規則版本）。"""
+    return _market(engine_version(profile_id))
+
+
+def rules_for(profile_id: str) -> LifeRules:
+    """這次模擬用的規則檔（依規則版本）。"""
+    return _rules(engine_version(profile_id))
+
+
+def name_for(profile: PlanProfile) -> str:
+    """版本 2 的文字中對客戶的稱呼；self 模式為「你」。"""
+    return profile.display_name if profile.mode == "persona" else "你"
+
+
+def _context(profile: PlanProfile, version: int = 1) -> engine.EngineContext:
     """引擎需要的外部資料。"""
-    return engine.context_for(profile, _market(), _rules(), plan_service.rules(), costs.cost_params())
+    return engine.context_for(profile, _market(version), _rules(version), plan_service.rules(), costs.cost_params())
 
 
 def _run(profile_id: str) -> dict:
@@ -103,8 +144,7 @@ def start(profile_id: str, dca_code: str | None = None) -> LifePlan:
         return LifePlan(**existing["plan"])
     _, state = flow.load_state(profile_id)
     if flow.LIFE_STEP - 1 not in state.completed:
-        # 第 5 步的規劃書不再顯示，選定方案時一併完成（決策 D-140）
-        raise LifeError("請先在第 4 步「方案試算與比較」選定一個方案")
+        raise LifeError("請先選定一個方案，並完成第 5 步的規劃書")
     allocation = flow.chosen_allocation(profile_id)
     if allocation is None:
         raise LifeError("請先在第 4 步選定一個方案")
@@ -167,13 +207,14 @@ def history(profile_id: str) -> list[MonthLog]:
 
 def finished(profile_id: str) -> bool:
     """是否已完成全部月份。"""
-    return started(profile_id) and len(_months(profile_id)) >= _rules().months
+    return started(profile_id) and len(_months(profile_id)) >= rules_for(profile_id).months
 
 
 def card_for(profile_id: str, month: int, profile: PlanProfile) -> tuple[cards.Card, int]:
     """第 month 個月的卡片與縮放後的金額。"""
-    ctx = _context(profile)
-    card = cards.draw(cards.load_deck(), profile_id, month)
+    version = engine_version(profile_id)
+    ctx = _context(profile, version)
+    card = cards.draw(_deck(version, name_for(profile)), profile_id, month)
     return card, cards.scaled_amount(card, ctx.income, ctx.living)
 
 
@@ -258,9 +299,16 @@ def _finish(profile_id: str) -> None:
 
 
 def build_year_end(profile_id: str) -> review.YearEndReview:
-    """由月份紀錄計算年終盤點。"""
+    """由月份紀錄計算年終盤點；規則檔有 scoring 時（版本 2）用四個評分面向。"""
     start_state = LifeState(**_run(profile_id)["start"])
-    return review.build_review(history(profile_id), start_state, current_state(profile_id), _market(), _rules())
+    rules = rules_for(profile_id)
+    score = None
+    if rules.scoring is not None:
+        from shared.life import daily_service   # 延遲匯入：daily_service 匯入了本模組
+
+        score = daily_service.score(profile_id)
+    return review.build_review(history(profile_id), start_state, current_state(profile_id), market_for(profile_id),
+                               rules, score)
 
 
 def year_end(profile_id: str) -> review.YearEndReview:
@@ -287,9 +335,13 @@ def _ratio(part: float, whole: float) -> float | None:
 
 
 def fact_sheet(profile_id: str, raw: bool) -> dict:
-    """客戶資料表（規格第 12.2 節）：預設只有衍生數值；raw 為 True（使用者同意）時加上金額。"""
+    """客戶資料表（規格第 12.2 節）：預設只有衍生數值；raw 為 True（使用者同意）時加上金額。
+
+    客戶模式另有 client（背景、在意的事、要求與目標；architecture_client.md 第 2.2 節），模擬開始後用開始時的快照；
+    文字中的金額由 MCP Server 依權限遮蔽。self 模式沒有這個欄位。
+    """
     profile = profile_of(profile_id) if started(profile_id) else plan_service.require_profile(profile_id)
-    ctx = _context(profile)
+    ctx = _context(profile, engine_version(profile_id))
     state = current_state(profile_id) if started(profile_id) else engine.start_state(profile, plan_service.rules())
     logs = history(profile_id) if started(profile_id) else []
     last = logs[-1] if logs else None
@@ -317,6 +369,11 @@ def fact_sheet(profile_id: str, raw: bool) -> dict:
         "deviated_last_month": bool(last and last.deviated),
         "behaviors": [{"id": b.id, "month": b.month} for log in logs for b in log.behaviors],
     }
+    run = db.get_life_run(profile_id)
+    snapshot = run["plan"].get("client") if run else None
+    client = client_info.ClientInfo(**snapshot) if snapshot else client_info.client_for(profile)
+    if client is not None:
+        data["client"] = client_info.fact_view(client, profile)
     if raw:
         bonus = 0
         if started(profile_id):
@@ -335,7 +392,7 @@ def month_view(profile_id: str, month: int | None, raw: bool) -> dict:
     month 省略時為目前要處理的月份（還沒月結）；全部完成時為最後一個月。只用代稱，不含真實代號、名稱與年份。
     """
     profile = profile_of(profile_id)
-    ctx = _context(profile)
+    ctx = _context(profile, engine_version(profile_id))
     logs = history(profile_id)
     current = len(logs) + 1 if len(logs) < ctx.rules.months else ctx.rules.months
     n = current if month is None else month
@@ -381,6 +438,21 @@ def behaviors_view(profile_id: str) -> list[dict]:
 def save_ai_review(profile_id: str, ai: dict) -> None:
     """寫入年終 AI 評等（年終盤點本身不變）。"""
     db.save_life_review(profile_id, year_end(profile_id).model_dump(), ai)
+
+
+def meeting_brief(profile_id: str, quarter: int) -> dict | None:
+    """已存的第 quarter 次季度會議摘要（architecture_client.md 第 13.6 節）；沒有時為 None。"""
+    return db.get_meeting_brief(profile_id, quarter)
+
+
+def save_meeting_brief(profile_id: str, quarter: int, data: dict) -> None:
+    """保存季度會議摘要；同一季已經有時不覆寫（只產生一次，D-195）。"""
+    db.save_meeting_brief(profile_id, quarter, data)
+
+
+def meeting_briefs(profile_id: str) -> dict[int, dict]:
+    """全部已存的季度會議摘要：季度 → 摘要。"""
+    return {int(b["quarter"]): b for b in db.list_meeting_briefs(profile_id)}
 
 
 def restart(profile_id: str) -> None:

@@ -154,11 +154,23 @@ def _negated(text: str, start: int, end: int) -> bool:
     return any(neg in window for neg in NEGATIONS)
 
 
+# 重述規劃師自己的建議（「你建議…」「你打算建議…」「你的建議是…」）：主詞是使用者，不是 AI 在推薦。
+# 「給你的建議」「向你建議」是 AI 的建議，不算重述
+_RESTATED = re.compile(r"(?<![給向跟和與對替幫為])你(的|剛才|剛剛|原本|目前|這次|正在|打算|準備|想要|想){0,2}$")
+
+
+def _restated(text: str, start: int) -> bool:
+    """比對位置是否為「你（打算）建議」的「建議」。"""
+    return text.startswith("建議", start) and _RESTATED.search(text[max(0, start - 8):start]) is not None
+
+
 def find_advice(text: str, names: list[str] | None = None,
-                advice_request: bool = False) -> list[AdviceHit]:
+                advice_request: bool = False, allow_restated: bool = False) -> list[AdviceHit]:
     """找出越權用語（推薦、標的、時點、比例、配置；advice_request 時加上適合性）。
 
     先遮蔽引述，再比對；比對位置前 4 個字內或命中片段內有否定詞時不算。names 為本輪工具結果中的證券名稱。
+    allow_restated：客戶模式的模擬財務人生才用，重述規劃師的建議（「你建議多買 ETF A」）在「推薦」「配置」兩類不算
+    （architecture_client.md 第 19.1 節）；同一句後面 AI 自己的推薦仍會找到。
     """
     masked = mask_quotes(text)
     alt = _names_alt(names or [])
@@ -168,7 +180,12 @@ def find_advice(text: str, names: list[str] | None = None,
     hits: list[AdviceHit] = []
     for category, patterns in groups.items():
         for pattern in patterns:
-            for m in re.finditer(pattern, masked):
+            regex, pos = re.compile(pattern), 0
+            while (m := regex.search(masked, pos)) is not None:
+                if allow_restated and category in ("推薦", "配置") and _restated(masked, m.start()):
+                    pos = m.start() + 1        # 只跳過這個「建議」，片段裡面可能還有 AI 自己的推薦
+                    continue
+                pos = m.end()
                 if _negated(masked, m.start(), m.end()):
                     continue
                 hits.append(AdviceHit(category=category, text=text[m.start():m.end()],

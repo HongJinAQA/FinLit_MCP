@@ -1,0 +1,10 @@
+# 規則版本 2 的行情與盲測代稱（docs/spec/architecture_client.md 第 4.1 節）：只有 3 檔 ETF，不含個股。
+# 代稱和版本 1（market.yaml）相同，所以債券 ETF 仍是 ETF D；盲測詞一律用版本 1 的檔案，涵蓋全部標的。
+period_label: "2022 年 1 月至 12 月"
+start_month: "2022-01"
+base_month: "2021-12"
+benchmark: "0050"
+instruments:
+  - {code: "0050",   alias: "ETF A",  kind_label: "市值型 ETF"}
+  - {code: "00878",  alias: "ETF B",  kind_label: "高股息 ETF（季配息）"}
+  - {code: "00679B", alias: "ETF D",  kind_label: "債券 ETF"}

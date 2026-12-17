@@ -10,25 +10,29 @@ from pydantic import BaseModel, Field
 
 from shared import db
 from shared.db import VersionConflict
-from shared.life import cards, daily_env, days, replay
+from shared.life import daily_env, days, meetings, replay
 from shared.life import review as life_review
 from shared.life import service as life
 from shared.life.daily_env import Budget, DailyEnv, Person
 from shared.life.days import ChoiceInput, DayAction, DayContext, DayLog, DayState
-from shared.life.models import LifePlan, LifeState, OrderInput, TradeResult
+from shared.life.models import LifePlan, LifeState, MeetingInput, OrderInput, QuarterData, TradeResult
 from shared.plan import calc, flow
 from shared.plan import service as plan_service
+from shared.plan.client import ClientInfo, client_for
 from shared.plan.models import PlanProfile
 
-__all__ = ["VersionConflict", "DailySetup", "start_daily", "today", "next_day", "choose", "act", "fast_forward",
-           "feed", "is_daily"]
+__all__ = ["VersionConflict", "DailySetup", "start_daily", "today", "next_day", "choose", "act", "meet",
+           "quarter_view", "fast_forward", "feed", "is_daily"]
 
 DAILY_MODE = "daily"
+ENGINE_VERSION = 2               # 新的模擬用的規則版本（docs/spec/architecture_client.md 第 4.1 節）
 TREND_DAYS = 30
 HIDDEN_AMOUNT = "（金額見畫面）"
 _AMOUNT = re.compile(r"[+-]?\d[\d,]*\s*元")
 _AMOUNT_NOTE = re.compile(r"（[^（）]*\d[\d,]*\s*元[^（）]*）")
 CF_LIST_MAX = 10
+CLIENT_FREE_ERROR = "替客戶規劃時，只能從選項中選一個建議"
+CLIENT_ACT_ERROR = "客戶的帳戶由客戶自己操作；計畫只能在季度會議調整"
 
 
 class DailySetup(BaseModel):
@@ -94,6 +98,8 @@ class LifeSummary(BaseModel):
     holdings: list[MarketRow]
     indicators: list[life_review.Indicator]
     reference_grade: str | None
+    total_points: float | None = None      # 規則版本 2 的暫定合計
+    max_points: float | None = None
     behaviors: list[tuple[int, str]]
     choices: int
     free_choices: int
@@ -116,11 +122,13 @@ class TodayView(BaseModel):
     emergency_months: float | None
     market: list[MarketRow]
     person: Person
+    engine_version: int = 1
+    client: bool = False              # 客戶模式（DayContext.client 不是 None，architecture_client.md 第 12 節）
 
 
-def _env() -> DailyEnv:
-    """生活環境。"""
-    return daily_env.load_env()
+def _env(version: int = 1, name: str = "你") -> DailyEnv:
+    """某個規則版本的生活環境；版本 2 的事件文字用 name 稱呼客戶。城市、三餐等兩個版本相同。"""
+    return daily_env.load_env_v2(life.v2_files().events_file, name) if version >= 2 else daily_env.load_env()
 
 
 def _settings():  # noqa: ANN202 — LifeSettings
@@ -147,33 +155,20 @@ def person_from_setup(profile: PlanProfile, setup: DailySetup, env: DailyEnv) ->
     city = setup.city or "new_taipei"
     env.city(city)
     return Person(occupation=occupation.label, overtime=occupation.overtime, city=city,
+                  renter=any("租" in e.name for e in profile.expenses), employed=occupation.id != "freelance",
                   commute=setup.commute or "mrt", payday=env.schedule.default_payday,
                   festival_bonus=setup.festival_bonus or 0, eaters=daily_env.default_eaters(profile))
 
 
-def adjust_person(person: Person, setup: DailySetup | None, env: DailyEnv) -> Person:
-    """練習角色套上開始頁調整的城市、通勤與三節獎金（決策 D-91）；改了城市或通勤時不顯示角色介紹。"""
-    if setup is None:
-        return person
-    update: dict = {}
-    if setup.city and setup.city != person.city:
-        env.city(setup.city)
-        update["city"] = setup.city
-    if setup.commute and setup.commute != person.commute:
-        update["commute"] = setup.commute
-    if update:
-        update["intro"] = ""
-    if setup.festival_bonus is not None:
-        update["festival_bonus"] = setup.festival_bonus
-    return person.model_copy(update=update)
-
-
 def preview_setup(profile_id: str, setup: DailySetup | None = None) -> SetupPreview:
-    """開始頁：依檔案與選擇算出預算拆分與預設三餐。"""
+    """開始頁：依檔案與選擇算出預算拆分與預設三餐。
+
+    客戶的生活條件是客戶資料的一部分，固定用角色的值，忽略 setup（architecture_client.md 第 20 節）；setup 只給 self 模式。
+    """
     env = _env()
     profile = plan_service.require_profile(profile_id)
     persona = daily_env.person_for(profile)
-    person = adjust_person(persona, setup, env) if persona else person_from_setup(profile, setup or DailySetup(), env)
+    person = persona if persona else person_from_setup(profile, setup or DailySetup(), env)
     budget = daily_env.split_budget(profile, env, person)
     habits = daily_env.calibrate_meals(env, person, budget.food)
     return SetupPreview(person=person, budget=budget, habits=habits,
@@ -181,26 +176,35 @@ def preview_setup(profile_id: str, setup: DailySetup | None = None) -> SetupPrev
 
 
 def start_daily(profile_id: str, dca_code: str | None = None, setup: DailySetup | None = None) -> LifePlan:
-    """規劃書完成後開始每日人生：鎖定計畫 v1、角色細節與三餐習慣，寫入第 0 天；重複呼叫回傳既有的計畫。"""
+    """規劃書完成後開始每日人生：鎖定計畫 v1、角色細節與三餐習慣，寫入第 0 天；重複呼叫回傳既有的計畫。
+
+    客戶模式一律用客戶資料的 dca_code（忽略參數）；self 模式用 dca_code 參數。
+    """
     existing = db.get_life_run(profile_id)
     if existing is not None:
         return LifePlan(**existing["plan"])
     _, state = flow.load_state(profile_id)
     if flow.LIFE_STEP - 1 not in state.completed:
-        # 第 5 步的規劃書不再顯示，選定方案時一併完成（決策 D-140）
-        raise life.LifeError("請先在第 4 步「方案試算與比較」選定一個方案")
+        raise life.LifeError("請先選定一個方案，並完成第 5 步的規劃書")
     allocation = flow.chosen_allocation(profile_id)
     if allocation is None:
         raise life.LifeError("請先在第 4 步選定一個方案")
-    if dca_code is not None and dca_code not in life.load_market().codes():
-        raise life.LifeError("定期定額的標的不存在")
     profile = plan_service.require_profile(profile_id)
+    client = client_for(profile)
+    if client is not None:
+        dca_code = client.dca_code          # 客戶的標的寫在客戶資料，規劃師只決定每月投入多少（第 12.2 節）
+    if dca_code is not None and dca_code not in life._market(ENGINE_VERSION).codes():
+        raise life.LifeError("定期定額的標的不存在")
     preview = preview_setup(profile_id, setup)
     withdrawal = flow.chosen_withdrawal(profile_id)
     plan = LifePlan(allocation=allocation, dca_code=dca_code, emergency_target_months=flow.target_months(state),
                     **({"withdrawal": withdrawal} if withdrawal else {}))
     stored = plan.model_dump() | {"profile": profile.model_dump(), "mode": DAILY_MODE,
                                   "person": preview.person.model_dump(), "habits": preview.habits}
+    if ENGINE_VERSION >= 2:
+        # 客戶的要求和檔案一樣存快照：之後修改角色檔不會影響進行中的模擬與重跑
+        stored |= {"engine_version": ENGINE_VERSION, "client": client.model_dump() if client else None,
+                   "values": list(profile.values) if client is None else []}   # self 的「我在意的事」快照（D-203）
     ctx = _context_for(profile_id, stored)
     day0 = days.start(profile, ctx, preview.habits)
     db.create_life_run(profile_id, stored, day0.life.model_dump())
@@ -211,12 +215,15 @@ def start_daily(profile_id: str, dca_code: str | None = None, setup: DailySetup 
 def _context_for(profile_id: str, stored: dict) -> DayContext:
     """由 life_runs 的 plan_json 建立每日引擎的環境。"""
     profile = PlanProfile(**stored["profile"])
-    env = _env()
+    version = life.version_of(stored)
+    env = _env(version, life.name_for(profile))
     person = Person(**stored["person"])
     settings = _settings()
-    return DayContext(engine=life._context(profile), env=env, person=person,
+    client = stored.get("client")
+    return DayContext(engine=life._context(profile, version), env=env, person=person, version=version, profile=profile,
+                      client=ClientInfo(**client) if client else None, values=stored.get("values", []),
                       budget=daily_env.split_budget(profile, env, person), plan=LifePlan(**stored),
-                      profile_id=profile_id, deck=cards.load_deck(),
+                      profile_id=profile_id, deck=life._deck(version, life.name_for(profile)),
                       salary=profile.incomes[0].monthly if profile.incomes else 0,
                       event_rate=settings.daily_event_rate)
 
@@ -261,10 +268,23 @@ def today(profile_id: str) -> TodayView:
                               profit_rate=calc.ratio((value - cost) / cost) if shares and cost else None))
     market_value = sum(r.value for r in rows)
     lf = state.life
+    if client_mode(ctx) and state.pending is not None:
+        state.pending.options = client_options(state.pending)     # 只是畫面資料，不寫回
     return TodayView(state=state, log=log, version=version, days=ctx.days, finished=life.finished(profile_id),
                      cash=lf.cash, goal=lf.goal, market_value=market_value, debt_total=lf.debt_total,
                      net_worth=lf.cash + lf.goal + lf.other_assets + market_value - lf.debt_total,
-                     emergency_months=_emergency(state, ctx), market=rows, person=ctx.person)
+                     emergency_months=_emergency(state, ctx), market=rows, person=ctx.person, engine_version=ctx.version,
+                     client=client_mode(ctx))
+
+
+def client_mode(ctx: DayContext) -> bool:
+    """這次模擬是不是客戶模式（有客戶資料的快照，規則版本 2）：規劃師不能自己寫做法、不能操作客戶的帳戶（第 12 節）。"""
+    return ctx.client is not None
+
+
+def client_options(pending: days.PendingChoice) -> list[dict]:
+    """客戶模式的待選事件選項：事件本身的選項，不含「其他（自己寫）」（architecture_client.md 第 12.1 節）。"""
+    return [o for o in pending.options if o["id"] != days.FREE_OPTION]
 
 
 def next_day(profile_id: str, expected_day: int, idem_key: str) -> DayLog | None:
@@ -278,6 +298,8 @@ def next_day(profile_id: str, expected_day: int, idem_key: str) -> DayLog | None
         raise VersionConflict(f"畫面已過時：目前是第 {state.day} 天")
     if state.pending is not None:
         raise life.LifeError("請先完成今天的選擇")
+    if state.meeting is not None:
+        raise life.LifeError("請先完成季度會議")
     if state.day >= ctx.days:
         finish(profile_id)
         return None
@@ -301,7 +323,7 @@ def finish(profile_id: str) -> None:
         return
     ctx = context(profile_id)
     state, log, version = _latest(profile_id)
-    if state.day < ctx.days or state.pending is not None:
+    if state.day < ctx.days or state.pending is not None or state.meeting is not None:
         raise life.LifeError("還沒過完全部的天數")
     closed, month_log, card = days.close_month(state, ctx)
     db.insert_life_month(profile_id, month_log.month, f"finish-{profile_id}", {"daily": True}, card,
@@ -326,8 +348,16 @@ def _current(profile_id: str, day: int, version: int) -> tuple[DayContext, DaySt
 
 
 def choose(profile_id: str, day: int, version: int, choice: ChoiceInput) -> DayLog:
-    """回答今天的選擇事件。"""
+    """回答今天的選擇事件。
+
+    客戶模式（ctx.client 不是 None）不能自己寫（FREE_OPTION 丟出 LifeError），付款帳戶一律用預設（pay_from 設為 None）；
+    限制放在這裡、不放在引擎，改版前的存檔重跑時照原樣套用（D-198）。
+    """
     ctx, state, log = _current(profile_id, day, version)
+    if client_mode(ctx):
+        if choice.option_id == days.FREE_OPTION:
+            raise life.LifeError(CLIENT_FREE_ERROR)
+        choice = choice.model_copy(update={"pay_from": None})
     try:
         state, log = days.resolve_choice(state, log, choice, ctx)
     except days.DayError as exc:
@@ -336,13 +366,101 @@ def choose(profile_id: str, day: int, version: int, choice: ChoiceInput) -> DayL
 
 
 def act(profile_id: str, day: int, version: int, action: DayAction) -> DayLog:
-    """暫停時的調整（買賣、存錢與領錢、還款、分配、三餐）；有待選擇的事件時也可以（D-113，記在選擇之前）。"""
+    """暫停時的調整（買賣、存錢與領錢、還款、分配、三餐）；有待選擇的事件時也可以（D-113，記在選擇之前）。
+
+    客戶模式沒有「暫停並調整」，全部的 kind 都丟出 LifeError（architecture_client.md 第 12.2、12.3 節）。
+    """
     ctx, state, log = _current(profile_id, day, version)
+    if client_mode(ctx):
+        raise life.LifeError(CLIENT_ACT_ERROR)
     try:
         state, log = days.apply_action(state, log, action, ctx)
     except days.DayError as exc:
         raise life.LifeError(str(exc)) from exc
     return _update(profile_id, day, version, state, log)
+
+
+def meet(profile_id: str, day: int, version: int, data: MeetingInput) -> DayLog:
+    """完成今天的季度會議（docs/spec/architecture_client.md 第 4.5 節）：維持或調整計畫，並寫下理由。
+
+    理由長度不符、分配和目前相同或超過目前每月結餘時丟出 LifeError；畫面過時丟出 VersionConflict。
+    """
+    ctx, state, log = _current(profile_id, day, version)
+    try:
+        state, log = meetings.resolve_meeting(state, log, data, ctx)
+    except days.DayError as exc:
+        raise life.LifeError(str(exc)) from exc
+    return _update(profile_id, day, version, state, log)
+
+
+def meeting_due(profile_id: str) -> bool:
+    """是否已經有到期的季度會議（待完成或已完成）；版本 1 與還沒開始時為 False。"""
+    if not is_daily(profile_id):
+        return False
+    state, _, _ = _latest(profile_id)
+    return state.meeting is not None or bool(state.meetings)
+
+
+def meeting_limit(profile_id: str) -> int:
+    """季度會議調整時，每月分配合計的上限（目前每月結餘，最少為 0）。"""
+    state, _, _ = _latest(profile_id)
+    return max(0, days.current_surplus(state, context(profile_id)))
+
+
+def quarter_view(profile_id: str, quarter: int | None = None, raw: bool = False) -> dict:
+    """季度會議的當季摘要（docs/spec/architecture_client.md 第 2.5 節）；省略 quarter 時為最近一次到期的會議。
+
+    沒有 R 權限時不含金額（要求文字中的金額也換掉）；玩家寫的理由與投資漲跌都不放進結果。
+    還沒到會議、舊規則的模擬或沒有這一季時丟出 LifeError。
+    """
+    if not is_daily(profile_id) or not meeting_due(profile_id):
+        raise life.LifeError("還沒到季度會議")
+    ctx = context(profile_id)
+    state, _, _ = _latest(profile_id)
+    done = {m.quarter: m for m in state.meetings}
+    n = quarter if quarter is not None else (state.meeting or max(done))
+    record = done.get(n)
+    if record is None and n != state.meeting:
+        raise life.LifeError(f"沒有第 {n} 次季度會議的資料")
+    data: QuarterData = record.data if record is not None else meetings.quarter_data(state, ctx, n)
+    total = data.allocation.total()
+    view: dict = {
+        "quarter": data.quarter, "month": data.month, "status": "done" if record is not None else "pending",
+        "emergency_months_start": data.emergency_months_start, "emergency_months_now": data.emergency_months_now,
+        "emergency_target_months": data.emergency_target_months, "savings_rate_avg": data.savings_rate_avg,
+        "high_interest": data.high_interest,
+        "requirements": [{**r, "text": _hide(r["text"], raw)} for r in data.requirements], "goals": data.goals,
+        "flags": [{"key": k, "label": meetings.FLAG_LABELS[k]} for k in data.flags],
+        "allocation_share": {k: calc.ratio(v / total) for k, v in data.allocation.model_dump().items() if v},
+        "auto_events": {"count": data.auto_count, "top": data.auto_top},
+        "previous": [{"quarter": m.quarter, "decision": m.decision, "prepaid": m.prepaid > 0}
+                     for m in state.meetings if m.quarter < n],
+    }
+    if record is not None:
+        view["decision"] = record.decision
+    if raw:
+        view |= {"cash": data.cash, "goal": data.goal, "debt_total": data.debt_total,
+                 "allocation": data.allocation.model_dump()}
+    return view
+
+
+def quarter_brief(profile_id: str, view: dict) -> dict:
+    """會議摘要員的 brief view（architecture_client.md 第 13.1 節）：在 quarter_view 的結果上加客戶名稱（self 沒有），
+    previous 每項改為 {quarter, decision, flags: [落差文字], prepaid}。不含玩家寫的理由；不會加入金額。"""
+    state, _, _ = _latest(profile_id)
+    ctx = context(profile_id)
+    data = dict(view)
+    # 摘要與範本同為一位小數，保留引擎原值供評分。
+    for key in ("emergency_months_start", "emergency_months_now"):
+        if data.get(key) is not None:
+            data[key] = round(data[key], 1)
+    if ctx.client is not None and ctx.profile is not None:
+        data["client"] = ctx.profile.display_name          # 程式資料，不是玩家輸入
+    data["previous"] = [{"quarter": m.quarter, "decision": m.decision,
+                         "flags": [meetings.FLAG_LABELS[f] for f in m.flags],
+                         "prepaid": int(getattr(m, "prepaid", 0) or 0) > 0}        # K10 的提前還款；沒有欄位時為 False
+                        for m in state.meetings if m.quarter < view["quarter"]]
+    return data
 
 
 def current_dca(profile_id: str) -> str | None:
@@ -355,12 +473,14 @@ def set_dca(profile_id: str, day: int, version: int, code: str | None) -> None:
     """模擬中設定定期定額標的（決策 D-142）。
 
     第 0 天（還沒過第 1 天）直接改第 0 天的狀態，平行人生重跑時從這個狀態開始；
-    之後的日子記成當天的調整（set_dca），重跑時照順序套用。
+    之後的日子記成當天的調整（set_dca），重跑時照順序套用。客戶模式一律丟出 LifeError（第 12.3 節）。
     """
     if day > 0:
         act(profile_id, day, version, DayAction(kind="set_dca", dca_code=code))
         return
     ctx = context(profile_id)
+    if client_mode(ctx):
+        raise life.LifeError(CLIENT_ACT_ERROR)
     state, _, current = _latest(profile_id)
     if state.day != 0 or current != version:
         raise VersionConflict("畫面已過時，請重新整理")
@@ -372,9 +492,10 @@ def set_dca(profile_id: str, day: int, version: int, code: str | None) -> None:
 
 
 def fast_forward(profile_id: str, expected_day: int, idem_key: str, max_days: int | None = None) -> int:
-    """連續前進，直到出現選擇事件、過完全部天數或前進 max_days 天；回傳前進的天數。"""
-    limit = max_days if max_days is not None else _settings().fast_forward_max_days
+    """連續前進，直到出現選擇事件或季度會議、過完全部天數或前進 max_days 天；回傳前進的天數。"""
     ctx = context(profile_id)
+    # 版本 2 的題目間隔可能超過一個月；每季的會議本來就會停下來，不另外設上限
+    limit = max_days if max_days is not None else (ctx.days if ctx.version >= 2 else _settings().fast_forward_max_days)
     moved = 0
     day = expected_day
     while moved < limit:
@@ -384,14 +505,14 @@ def fast_forward(profile_id: str, expected_day: int, idem_key: str, max_days: in
         moved += 1
         day += 1
         state, _, _ = _latest(profile_id)
-        if state.pending is not None or state.day >= ctx.days:
+        if state.pending is not None or state.meeting is not None or state.day >= ctx.days:
             break
     return moved
 
 
 def advance(profile_id: str, expected_day: int, idem_key: str, skip_quiet: bool | None = None) -> int:
     """自動前進的一步（D-94）：前進一天；skip_quiet 時連續帶過平淡的日子，停在有事的日子、
-    出現選擇事件、過完全部天數或帶過 quiet_max_days 天；回傳前進的天數。"""
+    出現選擇事件或季度會議、過完全部天數或帶過 quiet_max_days 天；回傳前進的天數。"""
     settings = _settings()
     skip = settings.skip_quiet_days if skip_quiet is None else skip_quiet
     limit = settings.quiet_max_days if skip else 1
@@ -405,7 +526,7 @@ def advance(profile_id: str, expected_day: int, idem_key: str, skip_quiet: bool 
         moved += 1
         day += 1
         state, _, _ = _latest(profile_id)
-        if state.day >= ctx.days or days.is_notable(log, state):
+        if state.day >= ctx.days or days.is_notable(log, state, ctx):
             break
     return moved
 
@@ -465,7 +586,8 @@ def _hide(text: str, raw: bool) -> str:
 def day_view(profile_id: str, day: int | None, raw: bool) -> dict:
     """工具用的某一天（docs/spec/architecture_daily.md 第 11 節 get_life_day）：只用代稱與「第 m 個月第 d 天」。
 
-    沒有 R 權限時不含金額；自己寫的做法只顯示「自行填寫」與類型（D-74）；待選擇的事件只列選項文字，不含效果。
+    沒有 R 權限時不含金額；自己寫的做法只顯示「自行填寫」與類型（D-74）；待選擇的事件列選項文字，
+    另以 after_options 列出各選項執行後的預備金月數（有 R 時加上現金與目標儲蓄；見 _after_options）。
     """
     ctx = context(profile_id)
     state, _, _ = _latest(profile_id)
@@ -491,26 +613,73 @@ def day_view(profile_id: str, day: int | None, raw: bool) -> dict:
                          "free_kind": e.free_kind}
     if n == state.day and day_state.pending is not None:
         p = day_state.pending
+        shown = client_options(p) if client_mode(ctx) else p.options
         data["pending"] = {"title": p.title, "text": _hide(p.text, raw),
-                           "options": [_hide(o["label"], raw) for o in p.options]}
+                           "options": [_hide(o["label"], raw) for o in shown]}
+    if n == state.day and day_state.meeting is not None:
+        data["meeting_pending"] = day_state.meeting
     if raw:
         data |= {"spending": log.spending, "income": log.income, "cash": day_state.life.cash,
                  "goal": day_state.life.goal, "debt_total": day_state.life.debt_total}
+    if "pending" in data:
+        after = _after_options(day_state, log, ctx, raw)
+        if after:
+            data["after_options"] = after
     return data
 
 
+def _after_options(state: DayState, log: DayLog, ctx: DayContext, raw: bool) -> list[dict]:
+    """待選事件各選項執行後的狀態，由引擎試算（architecture_client.md 第 19.2 節），讓教練引用而不必自己估算。
+
+    不含機率結果；詐騙卡與「其他（自己寫）」不列。沒有 R 權限時只有預備金月數。
+    *_change 是和作答前的差額：查核不接受用這些欄位重算的數字，所以由程式直接算好。
+    """
+    assert state.pending is not None
+    now = _emergency(state, ctx)
+    out: list[dict] = []
+    for option in state.pending.options:
+        after = days.preview_choice(state, log, option["id"], ctx)
+        if after is None:
+            continue
+        months = _emergency(after, ctx)
+        row: dict = {"option": _hide(option["label"], raw), "emergency_months": months,
+                     "emergency_months_change": None if months is None or now is None else round(months - now, 4)}
+        if raw:
+            row |= {"cash": after.life.cash, "cash_change": after.life.cash - state.life.cash, "goal": after.life.goal}
+        out.append(row)
+    return out
+
+
 def year_summary(profile_id: str) -> dict:
-    """年終的「這一年」回顧：三餐、發票、選擇與最常見的事件。"""
+    """年終的「這一年」回顧：三餐、發票、選擇、自動事件的次數與最常見的事件（含自動事件）。"""
     ctx = context(profile_id)
     state, _, _ = _latest(profile_id)
     s = state.stats
     titles = ({e.id: e.title for e in ctx.env.random_events + ctx.env.fixed_events} | {"goods": "日用品補貨"}
               | {c.id: c.title for c in ctx.deck.cards})
-    top = sorted(s.events.items(), key=lambda kv: (-kv[1], kv[0]))[:3]
+    top = sorted((s.events | s.auto_events).items(), key=lambda kv: (-kv[1], kv[0]))[:3]
     return {"meals_cost": s.meals_cost, "meals_out": s.meals_out, "meals_total": 3 * state.day,
             "invoices": s.invoices, "invoice_wins": s.invoice_wins, "invoice_prizes": s.invoice_prizes,
             "choices": s.choices, "free_choices": s.free_choices,
+            "auto_events": sum(s.auto_events.values()),
             "top_events": [{"title": titles.get(k, k), "count": v} for k, v in top]}
+
+
+def _reason_grade(profile_id: str) -> dict | None:
+    """第 5 步的理由評分；舊規劃沒有時為 None。"""
+    return flow.load_state(profile_id)[1].reason_grade
+
+
+def score(profile_id: str) -> life_review.Score:
+    """到目前為止的評分：規則版本 2 為四個面向（docs/spec/architecture_client.md 第 5 節），版本 1 為五項燈號。
+
+    只用已經月結的月份、已經開過的會議與做過的選擇；還沒有任何月份過完時丟出 LifeError。
+    """
+    months = life.history(profile_id)
+    if not months:
+        raise life.LifeError("第 1 個月還沒過完")
+    ctx, day0, logs, state = replay_inputs(profile_id)
+    return replay.score_route(ctx, day0.life, state, logs, months, _reason_grade(profile_id))
 
 
 def summary(profile_id: str) -> LifeSummary:
@@ -524,7 +693,7 @@ def summary(profile_id: str) -> LifeSummary:
     day0 = DayState(**rows[0]["state"]).life
     logs = [DayLog(**r["log"]) for r in rows[1:] if r["log"]]
     months = life.history(profile_id)
-    items = life_review.indicators(months, day0, view.state.life, ctx.engine.rules) if months else []
+    result = replay.score_route(ctx, day0, view.state, logs, months, _reason_grade(profile_id)) if months else None
     held = [r for r in view.market if r.shares]
     cost = sum(r.cost for r in held)
     profit = sum(r.profit for r in held)
@@ -537,8 +706,9 @@ def summary(profile_id: str) -> LifeSummary:
         income_total=sum(log.income for log in logs), spending_total=sum(log.spending for log in logs),
         emergency_months=view.emergency_months, emergency_target=days.target_months(ctx),
         invest_cost=cost, invest_profit=profit, invest_rate=calc.ratio(profit / cost) if cost else None,
-        dividends=view.state.life.cum_dividends, holdings=held, indicators=items,
-        reference_grade=life_review.reference_grade(items, ctx.engine.rules) if items else None,
+        dividends=view.state.life.cum_dividends, holdings=held, indicators=result.indicators if result else [],
+        reference_grade=result.reference_grade if result else None,
+        total_points=result.total_points if result else None, max_points=result.max_points if result else None,
         behaviors=[(b.month, b.id) for m in months for b in m.behaviors],
         choices=year["choices"], free_choices=year["free_choices"], top_events=year["top_events"])
 
@@ -562,7 +732,7 @@ def counterfactual(profile_id: str, day: int, option_id: str) -> replay.Counterf
         raise life.LifeError("還沒過完一年，不能比較")
     ctx, day0, logs, stored_end = replay_inputs(profile_id)
     try:
-        return replay.counterfactual(ctx, day0, logs, stored_end, day, option_id)
+        return replay.counterfactual(ctx, day0, logs, stored_end, day, option_id, _reason_grade(profile_id))
     except replay.ReplayError as exc:
         raise life.LifeError(str(exc)) from exc
 
@@ -576,33 +746,46 @@ def _route_view(route: replay.RouteEnd, raw: bool) -> dict:
     """一條路線的年終指標（review_input 的格式；沒有 R 時負債健康寫成文字）。"""
     review = life_review.YearEndReview.model_construct(indicators=route.indicators, behaviors=[],
                                                        reference_grade=route.reference_grade, allowed_grades=[])
-    data: dict = {"indicators": life_review.review_input(review, raw)["indicators"],
-                  "reference_grade": route.reference_grade}
+    indicators = life_review.review_input(review, raw)["indicators"]
+    if route.total_points is not None:
+        # 版本 2 的子項說明很長，兩條路線一起放會超過答案卷的預算（D-110）；對照用的數字在 compare
+        indicators = [{k: i[k] for k in ("key", "label", "value", "light")} for i in indicators]
+    data: dict = {"indicators": indicators, "reference_grade": route.reference_grade}
+    if route.total_points is not None:
+        data["total_points"] = route.total_points
     if raw:
         data |= {"net_worth": route.net_worth, "cash": route.cash, "goal": route.goal,
                  "market_value": route.market_value, "debt_total": route.debt_total}
     return data
 
 
-def _compare(cf: replay.Counterfactual) -> list[dict]:
+def _compare(cf: replay.Counterfactual, raw: bool) -> list[dict]:
     """教練直接照寫的對照（D-112）：月數與百分比已換算成畫面上的單位，差額一律是「如果當初 − 原本」。
 
     連線展示時模型把儲蓄率的比例（−1.0196）寫成「−1.02%」；給換算好的數字與單位，模型不必自己換算。
+    規則版本 2 另有每項客戶要求符合的月數、四個面向與合計的分數；沒有 R 時要求文字中的金額換掉。
     """
-    def value(route: replay.RouteEnd, key: str) -> float | int | None:
-        v = next(i.value for i in route.indicators if i.key == key)
-        return v if isinstance(v, (int, float)) else None
+    def row(item: str, unit: str, original: float | int | None, alternative: float | int | None, digits: int) -> dict:
+        def conv(v: float | int | None) -> float | int | None:
+            return None if v is None else round(v, digits) if digits else int(v)
 
-    rows = []
-    for key, label, unit, scale, digits in (("liquidity", "預備金月數", "個月", 1, 1),
-                                            ("savings", "平均儲蓄率", "%（差額為百分點）", 100, 1),
-                                            ("execution", "偏離計畫的月數", "個月", 1, 0)):
-        o, a = value(cf.original, key), value(cf.alternative, key)
-        conv = (lambda v: None if v is None else round(v * scale, digits) if digits else int(v))
-        oc, ac = conv(o), conv(a)
-        rows.append({"item": label, "original": oc, "alternative": ac,
-                     "difference": None if oc is None or ac is None else round(ac - oc, digits) if digits else ac - oc,
-                     "unit": unit})
+        o, a = conv(original), conv(alternative)
+        return {"item": item, "original": o, "alternative": a,
+                "difference": None if o is None or a is None else round(a - o, digits) if digits else a - o, "unit": unit}
+
+    def percent(v: float | None) -> float | None:
+        return None if v is None else v * 100
+
+    o, a = cf.original, cf.alternative
+    rows = [row("預備金月數", "個月", o.emergency_months, a.emergency_months, 1),
+            row("平均儲蓄率", "%（差額為百分點）", percent(o.savings_rate), percent(a.savings_rate), 1),
+            row("偏離計畫的月數", "個月", o.deviated_months, a.deviated_months, 0)]
+    rows += [row(f"符合要求「{_hide(x['text'], raw)}」的月數", "個月", x["months_met"], y["months_met"], 0)
+             for x, y in zip(o.requirements, a.requirements, strict=True)]
+    if o.total_points is not None:
+        rows += [row(f"{x.label}的分數", "分", x.value, y.value, 1)
+                 for x, y in zip(o.indicators, a.indicators, strict=True)]
+        rows.append(row("合計分數", "分", o.total_points, a.total_points, 1))
     return rows
 
 
@@ -615,11 +798,11 @@ def counterfactual_view(profile_id: str, day: int, option_id: str, raw: bool) ->
     cf = counterfactual(profile_id, day, option_id)
     label = (lambda t: t) if raw else plain_label
     keep = {"emergency_months", "savings_rate", "execution_months", "net_worth_ratio", "lights_changed",
-            "grade_changed"} | ({"high_interest_left", "net_worth"} if raw else set())
+            "grade_changed", "points"} | ({"high_interest_left", "net_worth"} if raw else set())
     return {
         "day": cf.day, "date": cf.date, "event": cf.event_title,
         "original_choice": label(cf.original_option["label"]), "new_choice": label(cf.new_option["label"]),
-        "compare": _compare(cf),
+        "compare": _compare(cf, raw),
         "diff": {k: v for k, v in cf.diff.items() if k in keep},
         "original": _route_view(cf.original, raw), "alternative": _route_view(cf.alternative, raw),
         "diverged_days": len(cf.diverged_days), "first_diverged_day": min(cf.diverged_days, default=None),

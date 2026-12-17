@@ -12,6 +12,7 @@ import pytest
 
 from servers import finlit_plan, finlit_practice, finlit_profile
 from servers.common import BOUND_PARAMS
+from servers.plan_common import CLIENT_PROFILE_REFUSED, REFUSED_PURPOSES
 from shared import db
 from shared.config import load_config
 from shared.plan import capability, flow, service
@@ -20,7 +21,7 @@ from shared.schemas import ToolResult
 from system2 import plan_prepare
 from system2.mcp_client import MCP_PROTOCOL, InProcessCaller, StdioCaller
 from tests.fakes import use_temp_config
-from tests.plan_helpers import xiaochen_at
+from tests.plan_helpers import self_xiaochen, xiaochen_at
 
 PLAN_SERVERS = ["finlit-profile", "finlit-plan", "finlit-practice"]
 RAW_FIELDS = ("income_total", "living_expenses", "liquid_assets", "asset_total", "debt_total", "net_worth")
@@ -77,9 +78,45 @@ def test_tool_reads_only_the_profile_in_the_token() -> None:
     b = service.create_profile("persona", "plan_amei").profile_id
     data = finlit_profile.get_plan_summary(cap=_cap(a, ["D"])).data
     assert data["surplus"] == 8000
-    assert finlit_profile.get_plan_summary(cap=_cap(b, ["D"])).data["surplus"] == 1000
+    assert finlit_profile.get_plan_summary(cap=_cap(b, ["D"])).data["surplus"] == 3000
     assert "profile_id" not in InProcessCaller(PLAN_SERVERS).openai_tools(["get_plan_summary"])[0]["function"][
         "parameters"].get("properties", {})
+
+
+# ---------------------------------------------------------------- 知識問答、投資練習只讀自己的數字（K13）
+
+
+@pytest.mark.parametrize("mode", ["qa", "coach"])
+def test_summary_refuses_client_profile_for_qa_and_coach(mode: str) -> None:
+    """role_separation_plan.md 第 3.8 節：憑證 mode 為 qa、coach 且檔案是客戶時拒絕，並寫一筆拒絕的存取紀錄；
+    判斷依簽章內的 mode，呼叫端填的 caller 不影響；四位範例客戶都一樣。"""
+    for persona in ("plan_xiaochen", "plan_amei", "plan_xiaoya", "plan_zhiming"):
+        pid = service.create_profile("persona", persona).profile_id
+        token = capability.issue(pid, ["D"], 0, 60, mode=mode)
+        for caller in ("coordinator", "agent", "report_writer"):
+            result = finlit_profile.get_plan_summary(amount=50000, amount_source="message", brief=True, cap=token,
+                                                     caller=caller)
+            assert result.status == "failed" and result.error == CLIENT_PROFILE_REFUSED and result.data == {}
+        logs = db.list_plan_access(pid)
+        assert len(logs) == 3
+        assert {(a["tool"], a["level"], a["purpose"]) for a in logs} == {
+            ("get_plan_summary", "D", REFUSED_PURPOSES[mode])}
+        assert all(a["fields"] == [] for a in logs)
+        assert {a["caller"] for a in logs} == {"coordinator", "agent", "report_writer"}
+
+
+def test_summary_allows_self_profile_for_qa_and_client_for_plan() -> None:
+    """自己的數字：qa、coach 照常讀到摘要；客戶的檔案：規劃練習的憑證（教練與輔助 Agent）照常讀得到。"""
+    own = self_xiaochen()
+    for mode in ("qa", "coach"):
+        result = finlit_profile.get_plan_summary(brief=True, cap=capability.issue(own, ["D"], 0, 60, mode=mode),
+                                                 caller="coordinator")
+        assert result.status == "ok" and "savings_rate" in result.data
+    client = service.create_profile("persona", "plan_xiaochen").profile_id
+    plan = _cap(client, ["D"], step=3)
+    assert finlit_profile.get_plan_summary(cap=plan, caller="agent").data["surplus"] == 8000
+    assert finlit_profile.get_plan_summary(cap=plan, caller="report_writer", view="report").status == "ok"
+    assert all(a["purpose"] not in REFUSED_PURPOSES.values() for a in db.list_plan_access(client))
 
 
 # ---------------------------------------------------------------- 隱私分層
@@ -111,23 +148,28 @@ def test_get_plan_raw_requires_purpose_and_is_logged() -> None:
 
 
 def test_propose_update_needs_w_and_only_creates_pending() -> None:
-    """W：只建立待確認的變更；不存在的項目為 BAD_ARGS。"""
-    pid = service.create_profile("persona", "plan_xiaochen").profile_id
+    """W：只建立待確認的變更；不存在的項目為 BAD_ARGS；客戶的資料一律不能提出變更。"""
+    pid = self_xiaochen()
     token = _cap(pid, ["D", "W"])
     result = finlit_profile.propose_plan_update("debt:卡債:annual_rate", 0.12, "使用者說利率降了", cap=token)
     assert result.status == "ok" and result.data["status"] == "pending"
     assert service.require_profile(pid).debts[0].annual_rate == 0.15
     assert _code(finlit_profile.propose_plan_update("expense:不存在", 1, "測試一下", cap=token)) == "BAD_ARGS"
+    client = service.create_profile("persona", "plan_xiaochen").profile_id
+    denied = finlit_profile.propose_plan_update("expense:餐飲", 6000, "少吃外食", cap=_cap(client, ["D", "W"]))
+    assert _code(denied) == "BAD_ARGS" and service.CLIENT_READ_ONLY in denied.error
+    assert not service.pending_changes(client)
 
 
 def test_consent_change_takes_effect_on_next_turn() -> None:
     """使用者關掉原始金額的同意後，下一輪的憑證就沒有 R，get_plan_raw 也不在允許清單。"""
     pid = service.create_profile("persona", "plan_xiaochen").profile_id
-    assert "R" in plan_prepare.levels_for(pid, 3)
+    assert "R" in plan_prepare.levels_for(pid, 4)
     service.set_consent(pid, service.CONSENT_RAW, False)
-    levels = plan_prepare.levels_for(pid, 3)
+    levels = plan_prepare.levels_for(pid, 4)
     assert levels == ["D", "W"]
-    assert "get_plan_raw" not in plan_prepare.allowed_tools(3, levels)
+    assert "get_plan_raw" not in plan_prepare.allowed_tools(4, levels)
+    assert "get_plan_raw" not in plan_prepare.allowed_tools(4, levels, client=True)
     assert "propose_plan_update" not in plan_prepare.allowed_tools(1, plan_prepare.levels_for(pid, 1))
     assert "W" not in plan_prepare.levels_for(pid, 2)          # 第 2 步由資料蒐集員處理
 
@@ -216,6 +258,19 @@ def test_stdio_matches_plain_functions(stdio: StdioCaller) -> None:
     expired = capability.issue(pid, ["D"], 3, ttl_s=-1)
     assert _code(stdio.call("get_plan_step", {}, {"cap": expired})) == "FORBIDDEN"
     assert {name: s.protocol_version for name, s in stdio._sessions.items()} == {n: MCP_PROTOCOL for n in PLAN_SERVERS}
+
+
+def test_stdio_refuses_client_profile_for_qa(stdio: StdioCaller) -> None:
+    """stdio 子行程同樣依憑證的 mode 拒絕客戶檔案（K13），自己的數字照常；拒絕紀錄寫進同一個資料庫。"""
+    client = service.create_profile("persona", "plan_amei").profile_id
+    refused = stdio.call("get_plan_summary", {"brief": True},
+                         {"cap": capability.issue(client, ["D"], 0, 60, mode="qa"), "caller": "coordinator"})
+    assert refused.status == "failed" and refused.error == CLIENT_PROFILE_REFUSED
+    assert db.list_plan_access(client)[0]["purpose"] == REFUSED_PURPOSES["qa"]
+    own = self_xiaochen()
+    allowed = stdio.call("get_plan_summary", {"brief": True},
+                         {"cap": capability.issue(own, ["D"], 0, 60, mode="coach"), "caller": "coordinator"})
+    assert allowed.status == "ok" and "savings_rate" in allowed.data
 
 
 def test_stdio_parallel_calls_across_servers(stdio: StdioCaller) -> None:

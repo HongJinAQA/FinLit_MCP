@@ -91,7 +91,7 @@ def plan_reply_stream(profile_id: str, session_id: str, step: int, trigger: Plan
     except Exception as exc:  # noqa: BLE001
         error = f"{type(exc).__name__}: {exc}"
     yield PlanStreamEvent(type="done", reply=finish(profile_id, session_id, trigger, outcome, error, start,
-                                                    gate.token, gate.masked_question))
+                                                    gate.token, gate.masked_question, step=step))
 
 
 def _mask(sentence: str, sheet) -> str:
@@ -136,6 +136,7 @@ def _stream_turn(run: _Run, message: str, stream: StreamFn) -> Iterator[PlanStre
     t0 = time.perf_counter()
     sheet = prepare_plan(run, req, message)
     flags.blind_terms = sheet.blind_terms           # 第 7 步（盲測）才有
+    flags.allow_restated = sheet.allow_restated
     records = list(sheet.records)
     run.records_snapshot = records
     run.event("prepare", passed=True, latency_ms=_ms(t0),

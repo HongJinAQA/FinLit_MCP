@@ -49,7 +49,7 @@ def test_wrong_number_is_rewritten_then_passes() -> None:
     assert (result.checked, result.numbers) == (2, 2)
     assert any(f.name == "每月結餘" for f in result.formulas)
     turns = db.list_plan_turns(pid)
-    assert len(turns) == 1 and turns[0].mode == "plan" and turns[0].prompt_version == "plan-v2"
+    assert len(turns) == 1 and turns[0].mode == "plan" and turns[0].prompt_version == "plan-v4"
 
 
 def test_coordinator_prefetches_by_step_and_numbers_in_fixed_order() -> None:
@@ -101,7 +101,7 @@ def test_tool_outside_allowlist_is_not_allowed() -> None:
 
 def test_agent_update_only_creates_pending_change() -> None:
     """LLM 呼叫 propose_plan_update 只建立待確認的變更；資料不變，存取紀錄的 caller 為 agent。"""
-    pid = xiaochen_at(3)
+    pid = xiaochen_at(3, own=True)
     call = llm_reply(tool_calls=[tool_call("propose_plan_update",
                                            {"field": "expense:餐飲", "value": 6000, "reason": "想少吃外食"})])
     result = reply(pid, 3, "我想把餐飲改成 6,000 元", FakeLLM([call, "已經幫你提出變更，請在畫面上按確認。"]))

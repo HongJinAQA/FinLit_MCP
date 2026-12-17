@@ -12,6 +12,7 @@ import math
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Literal
 
+from shared.plan.client import client_for, plan_checks, reserve_amount
 from shared.plan.models import (
     ALLOCATION_LABELS,
     PRIORITY_LABELS,
@@ -33,6 +34,7 @@ MISSING_LABELS: dict[str, str] = {
     "debts": "負債清單，或勾選「我沒有負債」", "insurance": "醫療、意外、壽險三題都要回答",
     "goals": "至少一個目標（金額與期限）", "worries": "你最擔心的事",
 }
+CLIENT_MISSING_LABELS: dict[str, str] = {"worries": "你判斷的最大風險"}      # 客戶模式只缺規劃師的判斷
 SCHEDULE_PREVIEW_MONTHS = 24
 _STATUS_RANK = {"urgent": 0, "needed": 0, "later": 1, "ok": 2, "na": 3}
 
@@ -114,18 +116,18 @@ def cashflow(income: int, living: int, min_payments: int, rules: PlanRules) -> C
 
 
 def emergency_fund(liquid: int, outflow: int, rules: PlanRules) -> CalcResult:
-    """緊急預備金月數，以及距離最低與建議月數的差額（outflow 為每月必要流出：生活支出 + 最低還款）。"""
+    """緊急預備金月數，以及距離最低與建議月數的差額（outflow 為每月支出（生活支出＋最低還款））。"""
     months = ratio(liquid / outflow) if outflow > 0 else None
     gap_min = max(0, money(outflow * rules.emergency_months_min - liquid))
     gap_target = max(0, money(outflow * rules.emergency_months_target - liquid))
     formulas = [
-        FormulaStep(name="預備金月數", formula="流動資產 ÷ 每月必要流出",
+        FormulaStep(name="預備金月數", formula="流動資產 ÷ 每月支出（生活支出＋最低還款）",
                     substituted=f"{fmt(liquid)} ÷ {fmt(outflow)}", value=months if months is not None else 0.0),
         FormulaStep(name=f"距 {rules.emergency_months_min:g} 個月的差額",
-                    formula=f"每月必要流出 × {rules.emergency_months_min:g} − 流動資產",
+                    formula=f"每月支出 × {rules.emergency_months_min:g} − 流動資產",
                     substituted=f"{fmt(outflow)} × {rules.emergency_months_min:g} − {fmt(liquid)}", value=gap_min),
         FormulaStep(name=f"距 {rules.emergency_months_target:g} 個月的差額",
-                    formula=f"每月必要流出 × {rules.emergency_months_target:g} − 流動資產",
+                    formula=f"每月支出 × {rules.emergency_months_target:g} − 流動資產",
                     substituted=f"{fmt(outflow)} × {rules.emergency_months_target:g} − {fmt(liquid)}",
                     value=gap_target),
     ]
@@ -268,7 +270,7 @@ def investment_check(profile: PlanProfile, amount: int, rules: PlanRules) -> Cal
                     substituted=f"{fmt(amount)} ÷ {fmt(assets)}", value=share_assets or 0.0),
         FormulaStep(name="相當於幾個月結餘", formula="投入金額 ÷ 每月結餘",
                     substituted=f"{fmt(amount)} ÷ {fmt(surplus)}", value=surplus_months or 0.0),
-        FormulaStep(name="投入後預備金月數", formula="（流動資產 − 投入金額）÷ 每月必要流出",
+        FormulaStep(name="投入後預備金月數", formula="（流動資產 − 投入金額）÷ 每月支出（生活支出＋最低還款）",
                     substituted=f"({fmt(liquid)} − {fmt(amount)}) ÷ {fmt(outflow)}", value=after or 0.0),
     ]
     return _result("investment_check", {"profile": _profile_payload(profile), "amount": amount}, rules, data, formulas)
@@ -445,10 +447,21 @@ class MonthState:
         return interest
 
 
+def reserved_amount(profile: PlanProfile) -> int:
+    """客戶要求每月保留、實際會花掉的錢（例如和朋友聚會）；self 模式與沒有這種要求的客戶為 0。"""
+    return reserve_amount(client_for(profile))
+
+
+def reserved_spent(surplus: int, allocation: Allocation, reserved: int) -> int:
+    """未分配的結餘中，每月實際花在保留用途的金額：min(reserved, 未分配)；結餘已分完時為 0。"""
+    return max(0, min(reserved, surplus - allocation.total()))
+
+
 def simulate(profile: PlanProfile, allocation: Allocation, months: int, rules: PlanRules,
-             strategy: Strategy = "avalanche", withdrawal: Withdrawal | None = None) -> CalcResult:
+             strategy: Strategy = "avalanche", withdrawal: Withdrawal | None = None, reserved: int = 0) -> CalcResult:
     """方案試算：第 1 個月月初先動用存款（withdrawal），再依每月分配模擬 months 個月。
 
+    reserved 為客戶要求每月保留、實際會花掉的錢（reserved_amount）：不會留在現金。
     分配合計超過每月結餘，或動用超過硬限制（withdrawal_errors）時丟出 ValueError。
     """
     if not 1 <= months <= 120:
@@ -463,7 +476,8 @@ def simulate(profile: PlanProfile, allocation: Allocation, months: int, rules: P
     state = MonthState(profile)
     state.withdraw(withdrawal)
     coverage_after = state.coverage()
-    free_cash = surplus - allocation.total()
+    spent = reserved_spent(surplus, allocation, reserved)
+    free_cash = surplus - allocation.total() - spent
     rows = []
     high_free = 0 if state.high_interest_left(rules) == 0 else None
     debt_free = 0 if state.debt_total == 0 else None
@@ -485,7 +499,7 @@ def simulate(profile: PlanProfile, allocation: Allocation, months: int, rules: P
         "net_worth_end": last["net_worth"], "cash_end": last["cash"], "invest_end": last["invest"],
         "goal_end": last["goal"], "debt_total_end": last["debt_total"],
         "emergency_months_end": last["emergency_months"], "high_interest_free_month": high_free,
-        "debt_free_month": debt_free, "unallocated": free_cash,
+        "debt_free_month": debt_free, "unallocated": free_cash, "reserved": spent,
     }
     formulas = [
         FormulaStep(name=f"{months} 個月後淨資產", formula="現金 + 非流動資產 + 投資本金 + 目標儲蓄 − 負債",
@@ -495,7 +509,7 @@ def simulate(profile: PlanProfile, allocation: Allocation, months: int, rules: P
                     value=state.cum_interest),
     ]
     payload = [_profile_payload(profile), allocation.model_dump(), months, strategy,
-               (withdrawal or Withdrawal()).model_dump()]
+               (withdrawal or Withdrawal()).model_dump(), *([reserved] if reserved else [])]
     return _result("simulate", payload, rules, data, formulas)
 
 
@@ -609,7 +623,7 @@ def validate_profile(profile: PlanProfile, rules: PlanRules) -> CalcResult:
         "goals": bool(profile.goals),
         "worries": len(profile.worries.strip()) >= 2,
     }
-    labels = MISSING_LABELS
+    labels = {**MISSING_LABELS, **(CLIENT_MISSING_LABELS if profile.is_client else {})}
     missing = [labels[k] for k, ok in checks.items() if not ok]
     anomalies: list[str] = []
     income = sum(i.monthly for i in profile.incomes)
@@ -703,6 +717,16 @@ def applicable_slots(profile: PlanProfile) -> set[str]:
     return {"emergency", "goal", "invest"}
 
 
+def allocatable(profile: PlanProfile, rules: PlanRules) -> int:
+    """可以分配的每月結餘：結餘扣掉客戶要求每月保留、實際會花掉的錢（architecture_client.md 第 1.2 節）。
+
+    分配的百分比都以它為底。結餘不夠保留時（改版前調整過數字的舊檔案），沒有東西可以扣，等於每月結餘。
+    """
+    surplus = summarize(profile, rules).data["surplus"]
+    reserved = reserved_amount(profile)
+    return surplus - reserved if surplus > reserved else surplus
+
+
 def default_allocation(profile: PlanProfile, rules: PlanRules) -> Allocation:
     """滑桿起點：依使用者的排序，把每月結餘依 default_weights 分給前幾個適用的用途（決策 D-38）。
 
@@ -717,7 +741,7 @@ def allocation_for_ranking(profile: PlanProfile, rules: PlanRules, ranking: list
 
     排到的適用用途在前，沒排到的依 Allocation 欄位順序接在後面；一個適用用途都沒排到時平均分配。
     """
-    surplus = summarize(profile, rules).data["surplus"]
+    surplus = allocatable(profile, rules)
     values = {k: 0 for k in Allocation.model_fields}
     if surplus <= 0:
         return Allocation(**values)
@@ -741,7 +765,10 @@ def allocation_for_ranking(profile: PlanProfile, rules: PlanRules, ranking: list
 
 
 def allocation_shares(allocation: Allocation, surplus: int) -> dict[str, int]:
-    """各用途佔每月結餘的百分比（四捨五入到整數；結餘 ≤ 0 時全部為 0）。"""
+    """各用途佔可分配金額的百分比（四捨五入到整數；surplus 為 allocatable 的值，≤ 0 時全部為 0）。
+
+    玩家分掉客戶要保留的錢時，合計會超過 100。
+    """
     if surplus <= 0:
         return {k: 0 for k in Allocation.model_fields}
     return {k: money(v * 100 / surplus) for k, v in allocation.model_dump().items()}
@@ -775,10 +802,11 @@ def shares_note(alt: Allocation, user: Allocation, surplus: int) -> str:
 def alt_allocation(profile: PlanProfile, rules: PlanRules, user: Allocation) -> tuple[str, Allocation] | None:
     """程式配的第二個方案（決策 D-84）：依序試「一般順序」「反過來的排序」「使用者配最少的用途優先」。
 
-    回傳第一個可行且和使用者方案有差異的（名稱, 分配）；都不行時回傳 None。
+    候選要可行、和使用者方案有差異；替客戶規劃時優先挑符合最多要求的，一樣多時取順序在前的。
+    回傳（名稱, 分配）；都不行時回傳 None。
     """
-    surplus = summarize(profile, rules).data["surplus"]
-    if surplus <= 0:
+    share_base = allocatable(profile, rules)
+    if share_base <= 0:
         return None
     usable = [s for s in Allocation.model_fields if s in applicable_slots(profile)]
     reverse = list(reversed(profile.priority_ranking)) if profile.priority_ranking else []
@@ -787,13 +815,31 @@ def alt_allocation(profile: PlanProfile, rules: PlanRules, user: Allocation) -> 
         ("反過來的排序", allocation_for_ranking(profile, rules, reverse)),
     ]
     least = min(usable, key=lambda k: (getattr(user, k), usable.index(k)))
-    candidates.append((f"{ALLOCATION_LABELS[least]}優先", Allocation(**{k: (surplus if k == least else 0)
+    candidates.append((f"{ALLOCATION_LABELS[least]}優先", Allocation(**{k: (share_base if k == least else 0)
                                                                          for k in Allocation.model_fields})))
-    for name, allocation in candidates:
-        feasible = allocation.total() == surplus and not validate_allocation(profile, allocation, rules)
-        if feasible and scenario_distinct(allocation, user, surplus, rules):
-            return name, allocation
-    return None
+    usable_ones = [c for c in candidates if c[1].total() == share_base
+                   and not validate_allocation(profile, c[1], rules)
+                   and scenario_distinct(c[1], user, share_base, rules)]
+    if not usable_ones:
+        return None
+    return max(usable_ones, key=lambda c: sum(r["met"] for r in requirement_checks(profile, c[1], rules)))
+
+
+def requirement_checks(profile: PlanProfile, allocation: Allocation, rules: PlanRules,
+                       withdrawal: Withdrawal | None = None, goals: list[dict] | None = None,
+                       horizon: int = 60) -> list[dict]:
+    """這個方案是否符合客戶的每一項要求（{"id", "text", "met"}）；self 模式為空清單，不排名、不加總。
+
+    goals 為 scenario_metrics 的目標清單；沒有給時重新試算 horizon 個月。分配超過每月結餘時丟出 ValueError。
+    """
+    client = client_for(profile)
+    if client is None:
+        return []
+    if goals is None:
+        goals = scenario_metrics(profile, allocation, rules, horizon, withdrawal,
+                                 reserved=reserved_amount(profile)).data["goals"]
+    surplus = summarize(profile, rules).data["surplus"]
+    return plan_checks(client, profile, surplus, allocation, withdrawal, goals)
 
 
 def liquid_total(profile: PlanProfile) -> int:
@@ -808,12 +854,12 @@ def withdrawal_errors(profile: PlanProfile, withdrawal: Withdrawal | None) -> li
     errors = []
     liquid = liquid_total(profile)
     if withdrawal.amount > liquid:
-        errors.append(f"動用 {fmt(withdrawal.amount)} 元超過你的流動存款 {fmt(liquid)} 元；"
+        errors.append(f"動用 {fmt(withdrawal.amount)} 元超過{profile.owner}的流動存款 {fmt(liquid)} 元；"
                       f"最多只能動用 {fmt(liquid)} 元。")
     if withdrawal.use == "debt_extra":
         debt_total = sum(d.balance for d in profile.debts if d.balance > 0)
         if debt_total == 0:
-            errors.append("你沒有負債，動用存款的用途請選目標儲蓄或投資。")
+            errors.append(f"{profile.owner}沒有負債，動用存款的用途請選目標儲蓄或投資。")
         elif withdrawal.amount > debt_total:
             errors.append(f"動用 {fmt(withdrawal.amount)} 元超過負債合計 {fmt(debt_total)} 元；"
                           f"還債最多只需要 {fmt(debt_total)} 元。")
@@ -829,17 +875,20 @@ def validate_allocation(profile: PlanProfile, allocation: Allocation, rules: Pla
     """
     surplus = summarize(profile, rules).data["surplus"]
     if surplus <= 0:
-        return [f"每月結餘是 {fmt(surplus)} 元，沒有可以分配的錢；請回第 2 步確認收支。"]
+        hint = "" if profile.is_client else "；請回第 2 步確認收支"      # 客戶的收支不能改
+        return [f"每月結餘是 {fmt(surplus)} 元，沒有可以分配的錢{hint}。"]
     errors = []
     total = allocation.total()
-    if total < surplus:
-        errors.append(f"分配合計 {fmt(total)} 元，比每月結餘 {fmt(surplus)} 元少 {fmt(surplus - total)} 元；"
-                      f"請把 {fmt(surplus - total)} 元分到任一個用途（例如預備金）。")
+    floor = allocatable(profile, rules)      # 客戶要求每月保留的錢可以不分配；分配掉時只會標示不符合要求
+    if total < floor:
+        base = "每月結餘" if floor == surplus else "扣掉客戶要保留的錢之後，可分配的"
+        errors.append(f"分配合計 {fmt(total)} 元，比{base} {fmt(floor)} 元少 {fmt(floor - total)} 元；"
+                      f"請把 {fmt(floor - total)} 元分到任一個用途（例如預備金）。")
     elif total > surplus:
         errors.append(f"分配合計 {fmt(total)} 元，比每月結餘 {fmt(surplus)} 元多 {fmt(total - surplus)} 元；"
                       f"請從任一個用途減少 {fmt(total - surplus)} 元。")
     if allocation.debt_extra > 0 and not any(d.balance > 0 for d in profile.debts):
-        errors.append("你沒有負債，額外還債請填 0。")
+        errors.append(f"{profile.owner}沒有負債，額外還債請填 0。")
     return errors + withdrawal_errors(profile, withdrawal)
 
 
@@ -872,18 +921,18 @@ def _goal_targets(profile: PlanProfile) -> list[int]:
 
 
 def _run_plan(profile: PlanProfile, allocation: Allocation, rules: PlanRules, horizon: int,
-              shock: tuple[int, int] | None = None, withdrawal: Withdrawal | None = None) -> dict:
+              shock: tuple[int, int] | None = None, withdrawal: Withdrawal | None = None, reserved: int = 0) -> dict:
     """依方案逐月試算 horizon 個月（與 simulate 同一套每月步驟），可加上一次突發支出 (月份, 金額)。
 
     突發支出在該月月底發生：先從現金支付，不夠的部分從目標儲蓄池扣除，再不夠記為現金缺口（現金不為負）。
-    第 1 個月月初先動用存款（withdrawal）。
+    第 1 個月月初先動用存款（withdrawal）；reserved 為客戶每月保留、實際會花掉的錢。
     回傳動用後（第 0 個月）與逐月的預備金覆蓋月數、目標達成月份、前 12 個月利息、還清月份與衝擊後的狀態。
     """
     surplus = summarize(profile, rules).data["surplus"]
     state = MonthState(profile)
     state.withdraw(withdrawal)
     coverage_after = state.coverage()
-    free_cash = surplus - allocation.total()
+    free_cash = surplus - allocation.total() - reserved_spent(surplus, allocation, reserved)
     targets = _goal_targets(profile)
     reach: list[int | None] = [None for _ in targets]
     for i, target in enumerate(targets):
@@ -930,8 +979,8 @@ def _first_month(start: float | None, rows: list[float | None], threshold: float
 
 
 def assess_shock(profile: PlanProfile, allocation: Allocation, rules: PlanRules, horizon: int = 60,
-                 withdrawal: Withdrawal | None = None) -> CalcResult:
-    """衝擊測試（決策 D-48）：第 shock_month 個月月底發生「每月必要支出 × shock_outflow_months」的突發支出。
+                 withdrawal: Withdrawal | None = None, reserved: int = 0) -> CalcResult:
+    """衝擊測試（決策 D-48）：第 shock_month 個月月底發生「每月支出（生活支出＋最低還款） × shock_outflow_months」的突發支出。
 
     回傳 amount、month、emergency_months_after、cash_shortfall，以及每個目標的 delay_months
     （有衝擊與沒有衝擊的達成月份差；任一個為 None 時為 None）。衝擊的月份與金額不因動用存款而改變（決策 D-60）。
@@ -940,17 +989,18 @@ def assess_shock(profile: PlanProfile, allocation: Allocation, rules: PlanRules,
     s = summarize(profile, rules).data
     amount = money(s["outflow"] * rules.shock_outflow_months)
     month = min(rules.shock_month, horizon)
-    base = _run_plan(profile, allocation, rules, horizon, withdrawal=withdrawal)
-    hit = _run_plan(profile, allocation, rules, horizon, (month, amount), withdrawal)
+    base = _run_plan(profile, allocation, rules, horizon, withdrawal=withdrawal, reserved=reserved)
+    hit = _run_plan(profile, allocation, rules, horizon, (month, amount), withdrawal, reserved)
     goals = []
     for g, before, after in zip(profile.goals, base["goal_reach"], hit["goal_reach"]):
         goals.append({"name": g.name, "reach_month": after,
                       "delay_months": None if before is None or after is None else after - before})
     data = {"amount": amount, "month": month, "emergency_months_after": hit["emergency_months_after"],
             "cash_shortfall": hit["cash_shortfall"], "goals": goals}
-    formulas = [FormulaStep(name="突發支出（示意）", formula=f"每月必要支出 × {rules.shock_outflow_months:g}",
+    formulas = [FormulaStep(name="突發支出（示意）", formula=f"每月支出（生活支出＋最低還款） × {rules.shock_outflow_months:g}",
                             substituted=f"{fmt(s['outflow'])} × {rules.shock_outflow_months:g}", value=amount)]
-    payload = [_profile_payload(profile), allocation.model_dump(), horizon, (withdrawal or Withdrawal()).model_dump()]
+    payload = [_profile_payload(profile), allocation.model_dump(), horizon, (withdrawal or Withdrawal()).model_dump(),
+               *([reserved] if reserved else [])]
     return _result("shock", payload, rules, data, formulas)
 
 
@@ -962,11 +1012,13 @@ def _recovery_month(start: float | None, rows: list[float | None]) -> int | None
 
 
 def scenario_metrics(profile: PlanProfile, allocation: Allocation, rules: PlanRules, horizon: int = 60,
-                     withdrawal: Withdrawal | None = None, target_months: float | None = None) -> CalcResult:
+                     withdrawal: Withdrawal | None = None, target_months: float | None = None,
+                     reserved: int = 0) -> CalcResult:
     """方案比較的同一組指標（設計原則 5、第 18.5 節，全由程式計算）。
 
     含動用存款後的覆蓋月數、最低點、回補到動用前的月份、達到目標月數的月份、目標達成月份、前 12 個月利息、
-    還清月份與衝擊測試。target_months 為 None 時用參考下界（emergency_months_min）。
+    還清月份與衝擊測試。target_months 為 None 時用參考下界（emergency_months_min）；
+    reserved 為客戶每月保留、實際會花掉的錢，不算成留在現金的結餘。
     分配合計超過每月結餘或動用超過硬限制時丟出 ValueError（同 simulate）。
     """
     horizon = max(1, min(120, horizon))
@@ -978,7 +1030,7 @@ def scenario_metrics(profile: PlanProfile, allocation: Allocation, rules: PlanRu
         raise ValueError(errors[0])
     w = withdrawal or Withdrawal()
     target = rules.emergency_months_min if target_months is None else target_months
-    run = _run_plan(profile, allocation, rules, horizon, withdrawal=w)
+    run = _run_plan(profile, allocation, rules, horizon, withdrawal=w, reserved=reserved)
     start = s["emergency_months"]
     after = run["coverage_after"]
     series = [after, *run["emergency_months"]]
@@ -989,7 +1041,7 @@ def scenario_metrics(profile: PlanProfile, allocation: Allocation, rules: PlanRu
     goals = [{"name": g.name, "amount": g.amount, "deadline": g.months, "reach_month": r,
               "within_deadline": r is not None and r <= g.months}
              for g, r in zip(profile.goals, run["goal_reach"])]
-    shock = assess_shock(profile, allocation, rules, horizon, w).data
+    shock = assess_shock(profile, allocation, rules, horizon, w, reserved).data
     data = {
         "allocation": allocation.model_dump(), "horizon": horizon, "withdrawal": w.model_dump(),
         "target_months": target, "coverage_start": start, "coverage_after": after,
@@ -1000,21 +1052,23 @@ def scenario_metrics(profile: PlanProfile, allocation: Allocation, rules: PlanRu
         "high_interest_free_month": run["high_interest_free_month"], "debt_free_month": run["debt_free_month"],
         "shock": shock,
     }
-    payload = [_profile_payload(profile), allocation.model_dump(), horizon, w.model_dump(), target]
+    payload = [_profile_payload(profile), allocation.model_dump(), horizon, w.model_dump(), target,
+               *([reserved] if reserved else [])]
     return _result("scenario", payload, rules, data, [])
 
 
 def emergency_hints(coverage_after: float | None, target_months: float, rules: PlanRules, user_set: bool,
-                    withdrew: bool = True) -> list[str]:
+                    withdrew: bool = True, owner: str = "") -> list[str]:
     """預備金的中性提示（第 18.5 節）：不阻擋、不給建議，只描述覆蓋月數與目標、參考範圍的關係。
 
-    withdrew 為 False（方案沒有動用存款）時寫「目前」，不寫「動用後」。
+    withdrew 為 False（方案沒有動用存款）時寫「目前」，不寫「動用後」。owner 為客戶的名字（空字串代表使用者自己）；目標月數是使用者設定的。
     """
     hints = []
     lo, hi = rules.emergency_months_min, rules.emergency_months_target
     if coverage_after is not None and coverage_after < target_months:
         whose = f"你設定的 {target_months:g} 個月" if user_set else f"一般常見的 {target_months:g} 個月"
-        hints.append(f"{'動用後' if withdrew else '目前'}預備金可撐 {coverage_after:.1f} 個月，低於{whose}。")
+        whom = f"{owner}的" if owner else ""
+        hints.append(f"{'動用後' if withdrew else '目前'}{whom}預備金可撐 {coverage_after:.1f} 個月，低於{whose}。")
     if user_set and target_months < lo:
         hints.append(f"你設定的目標 {target_months:g} 個月低於一般常見的 {lo:g} 到 {hi:g} 個月；"
                      "合理的月數會因收入穩定度、家人支援與保險而不同。")

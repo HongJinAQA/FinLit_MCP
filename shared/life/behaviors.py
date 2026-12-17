@@ -13,7 +13,7 @@ if TYPE_CHECKING:
 
 INVEST_BEHAVIORS = ("invest_unprepared", "panic_sell", "concentration")
 BEHAVIOR_LABELS: dict[str, str] = {
-    "invest_unprepared": "預備金低於你的目標或有高利負債時投資",
+    "invest_unprepared": "預備金低於目標或有高利負債時投資",
     "panic_sell": "大跌時賠錢賣出",
     "concentration": "投資集中在單一個股",
     "revolving": "現金不足，動用信用卡循環",

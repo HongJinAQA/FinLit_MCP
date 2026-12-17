@@ -30,7 +30,8 @@ DEFAULT_TZ = "Asia/Taipei"
 # - caller：finlit-learner 的 update_profile 用來分辨 Coordinator 與 Agent（預設 agent，Agent 不能寫 completed_exercises）；
 #   finlit-profile、finlit-practice 用來記錄存取者
 # - cap：理財規劃的短效能力憑證（docs/spec/architecture_plan.md 第 6.3 節），profile 類工具只從憑證取得 profile_id
-BOUND_PARAMS: frozenset[str] = frozenset({"user_id", "account_id", "caller", "cap"})
+# - view：輔助 Agent 的檢視方式，只決定回傳內容的格式，不放寬權限（docs/spec/architecture_client.md 第 2.1 節）
+BOUND_PARAMS: frozenset[str] = frozenset({"user_id", "account_id", "caller", "cap", "view"})
 
 # 只能由 Coordinator 呼叫、不提供給 LLM 的工具（MCP Client 的 openai_tools() 一律排除）
 COORDINATOR_ONLY: frozenset[str] = frozenset({"compare_strategies", "log_attempt"})

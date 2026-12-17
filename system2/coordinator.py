@@ -15,6 +15,7 @@ from typing import Callable, Literal
 
 from pydantic import BaseModel
 
+from servers.plan_common import CLIENT_PROFILE_REFUSED
 from shared.config import PROJECT_ROOT
 from shared.db import AuditEventRecord
 from shared.llm_client import LLMError, LLMFn, LLMUsage, QuotaExceededError
@@ -58,6 +59,11 @@ SUMMARY_NOTE = ("財務摘要：get_plan_summary 的工具結果是這位使用�
                 "②high_interest_first 為 true 時一定要寫「你有 N 筆高利負債 [n]」，N 照抄 high_interest_count；"
                 "③引用知識庫中緊急預備金的常見參考範圍並標 [n]（「知識庫的常見參考範圍是 X 至 Y 個月的生活費 [n]」）；"
                 "④最後用一個問題請使用者自己判斷（例如「對照這個範圍，你覺得這筆錢現在投入適合你嗎？」）。")
+# finlit-profile 拒絕讀取範例客戶的檔案時（docs/design/role_separation_plan.md 第 3.8 節）：取代 NO_SUMMARY_NOTE
+CLIENT_PROFILE_NOTE = ("財務摘要：連接的是範例客戶（小陳、阿美、小雅或志明）的規劃檔案，get_plan_summary 拒絕讀取："
+                       "知識問答與投資練習只對照使用者自己的財務狀況，客戶的數字不是使用者的錢。本輪沒有財務摘要。"
+                       "如果問題與投資或下單有關，請說明目前連接的是範例客戶的檔案，"
+                       "並請使用者先到「理財規劃練習」選「用自己的數字」完成「蒐集資料」，之後回答才能對照他的預備金與負債。")
 EMERGENCY_QUERY = "緊急預備金的建議金額 幾個月生活費"   # 財務摘要已連接時固定查一次，讓回答能引用參考範圍
 ASK_AMOUNT_NOTE = ("財務摘要沒有 invest_check：訊息中沒有、或有不只一個打算投入的金額。"
                    "如果問題與投資或下單有關，請只對照預備金月數與高利負債，並請使用者說明打算投入多少錢。")
@@ -104,6 +110,7 @@ class AnswerSheet(BaseModel):
     round_no: int | None = None            # coach：呼叫當下帳戶的回合
     allowed_tools: list[str] | None = None  # plan：依步驟開放給 LLM 的工具（None 為依 mode 的預設）
     hidden_order: list[list[str]] = []     # plan：A10 的建議順序關鍵字
+    allow_restated: bool = False           # plan：重述規劃師的建議不算越權（客戶模式的模擬財務人生）
 
 
 class TurnOutcome(BaseModel):
@@ -130,11 +137,14 @@ class TurnSettings(BaseModel):
     max_llm_calls: int = 5
     top_k: int = 3
     max_codes: int = 3
-    tutor_prompt_file: str = "system2/prompts/tutor_v2.md"
-    coach_prompt_file: str = "system2/prompts/coach_v2.md"
+    tutor_prompt_file: str = "system2/prompts/tutor_v3.md"
+    coach_prompt_file: str = "system2/prompts/coach_v3.md"
     judge_prompt_file: str = "system2/prompts/judge_a9_v1.md"
     plan_prompt_file: str = "system2/prompts/plan_coach_v2.md"
+    plan_client_prompt_file: str = "system2/prompts/plan_coach_v3.md"   # plan 模式第 1–5 步，替客戶規劃時
     life_prompt_file: str = "system2/prompts/life_coach_v2.md"   # plan 模式的模擬財務人生（flow.LIFE_STEP）
+    life_client_prompt_file: str = "system2/prompts/life_coach_v4.md"   # 同上，客戶的模擬（life_prepare.coach_prompt）
+    life_self_prompt_file: str = "system2/prompts/life_coach_self_v1.md"   # 版本 2 的 self 模式（D-214）
     plan_audit_rules: list[str] = ["A1", "A2", "A3", "A5", "A6", "A10"]
     plan_max_llm_calls: int = 4
     plan_max_retries: int = 2
@@ -164,9 +174,15 @@ class TurnSettings(BaseModel):
                            ("cap_ttl_s", "plan_cap_ttl_s")):
             if key in plan:
                 values[field] = plan[key]
+        if "coach" in (plan.get("client_prompts") or {}):
+            values["plan_client_prompt_file"] = plan["client_prompts"]["coach"]
         life = config_section("life")
         if "coach_prompt_file" in life:
             values["life_prompt_file"] = life["coach_prompt_file"]
+        if "client_coach_prompt_file" in life:
+            values["life_client_prompt_file"] = life["client_coach_prompt_file"]
+        if "self_coach_prompt_file" in life:
+            values["life_self_prompt_file"] = life["self_coach_prompt_file"]
         return cls(**values, audit=AuditParams.from_config(), guard=GuardParams.from_config(),
                    context=ContextParams.from_config())
 
@@ -321,11 +337,14 @@ def prepare_qa(run: _Run, message: str) -> AnswerSheet:
 def _plan_link(run: _Run, sheet: AnswerSheet, amount: int, source: str) -> None:
     """有連接的規劃檔案時，簽發只有 D 的憑證並呼叫 get_plan_summary（編號放進答案卷）；沒有時加 NO_SUMMARY_NOTE。
 
+    檔案是範例客戶時 Server 端拒絕（role_separation_plan.md 第 3.8 節），改加 CLIENT_PROFILE_NOTE 請使用者用自己的數字。
+
     docs/spec/architecture_profile.md 第 3.1 節；呼叫完把憑證收回，Agent 之後的工具呼叫拿不到。
     摘要讀得到時再固定查一次緊急預備金的參考範圍（D-135），讓回答能引用知識庫而不是自己下判斷。
     """
     pid = run.req.plan_pid
-    if not pid or flow.link_status(pid) != "ready":
+    # 客戶檔案側欄已先擋下；直接呼叫 entry 時仍交給 Server 拒絕並留下紀錄（D-206）
+    if not pid or flow.link_status(pid) not in ("ready", "client"):
         sheet.notes.append(NO_SUMMARY_NOTE)
         return
     run.cap = capability.issue(pid, ["D"], 0, run.settings.plan_cap_ttl_s, mode=run.req.mode)
@@ -335,7 +354,8 @@ def _plan_link(run: _Run, sheet: AnswerSheet, amount: int, source: str) -> None:
         run.cap = None
     sheet.records.append(rec)
     if rec.result.status == "failed":
-        sheet.notes.append(NO_SUMMARY_NOTE)
+        refused = (rec.result.error or "").startswith(CLIENT_PROFILE_REFUSED)
+        sheet.notes.append(CLIENT_PROFILE_NOTE if refused else NO_SUMMARY_NOTE)
         return
     sheet.records.append(run.tool("search_docs", {"query": EMERGENCY_QUERY, "k": 1}))
     sheet.notes.append(SUMMARY_NOTE)
@@ -455,7 +475,8 @@ def prepare_plan(run: _Run, req: TurnRequest, message: str) -> AnswerSheet:
         run.event("tool_call", rule=tool, passed=False, detail={"skipped": "timeout"})
     return AnswerSheet(records=ctx.records, aux_records=ctx.aux_records, notes=ctx.notes,
                        allowed_tools=ctx.allowed_tools, hidden_order=ctx.hidden_order,
-                       blind_terms=ctx.blind_terms, blind_replacements=ctx.blind_replacements)
+                       blind_terms=ctx.blind_terms, blind_replacements=ctx.blind_replacements,
+                       allow_restated=ctx.allow_restated)
 
 
 # ---------------------------------------------------------------- DRAFT 與 AUDIT
@@ -464,8 +485,13 @@ def prepare_plan(run: _Run, req: TurnRequest, message: str) -> AnswerSheet:
 def _messages(run: _Run, sheet: AnswerSheet, flags: GuardFlags, message: str) -> list[dict]:
     """組出第一版草稿的訊息；觸發方式以額外的系統區訊息放在資料區之後。"""
     req = run.req
-    plan_prompt = (run.settings.life_prompt_file if (req.plan_step or 0) >= plan_prepare.LIFE_STEP
+    plan_prompt = (run.settings.plan_client_prompt_file if req.mode == "plan" and plan_prepare.is_client(req.user_id)
                    else run.settings.plan_prompt_file)
+    if req.mode == "plan" and (req.plan_step or 0) >= plan_prepare.LIFE_STEP:
+        from system2.life_prepare import coach_prompt   # 延遲匯入：life_prepare 匯入了 plan_prepare
+
+        plan_prompt = coach_prompt(req.user_id, run.settings.life_prompt_file, run.settings.life_client_prompt_file,
+                                   run.settings.life_self_prompt_file)
     prompt_file = {"coach": run.settings.coach_prompt_file, "plan": plan_prompt}.get(
         req.mode, run.settings.tutor_prompt_file)
     messages = build_messages(req.mode, load_prompt(prompt_file), sheet.records, message, req.history, flags,
@@ -624,6 +650,7 @@ def _run_turn(run: _Run, message: str) -> TurnOutcome:
     elif req.mode == "plan":
         sheet = prepare_plan(run, req, message)
         flags.blind_terms = sheet.blind_terms       # 模擬財務人生（盲測）才有
+        flags.allow_restated = sheet.allow_restated
     else:
         sheet = prepare_coach(run, req)
         run.round_no = sheet.round_no

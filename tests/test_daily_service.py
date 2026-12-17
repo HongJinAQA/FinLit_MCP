@@ -16,13 +16,15 @@ from shared.plan import calc
 from shared.plan import service as plan_service
 from shared.plan.models import PlanProfile
 from tests.fakes import use_temp_config
+from tests.life_v2_helpers import finish_year
 from tests.plan_helpers import ready_for_life
 
 
-@pytest.fixture(autouse=True)
-def temp_db(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
-    """暫存資料庫。"""
+@pytest.fixture(autouse=True, params=[1, 2], ids=["v1", "v2"])
+def temp_db(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
+    """暫存資料庫；每個測試都用規則版本 1（舊存檔）與 2 各跑一次。"""
     use_temp_config(monkeypatch, tmp_path)
+    monkeypatch.setattr(daily, "ENGINE_VERSION", request.param)
     plan_service.clear_cache()
     yield
     load_config.cache_clear()
@@ -37,14 +39,7 @@ def _started(persona: str = "plan_xiaochen") -> str:
 
 def _play_to_end(pid: str) -> None:
     """快轉並選第一個選項，直到過完全部天數。"""
-    while not life.finished(pid):
-        view = daily.today(pid)
-        if view.state.pending is not None:
-            daily.choose(pid, view.state.day, view.version, ChoiceInput(option_id=view.state.pending.options[0]["id"]))
-        elif view.state.day >= view.days:
-            daily.finish(pid)
-        else:
-            daily.fast_forward(pid, view.state.day, f"ff-{view.state.day}")
+    finish_year(pid)
 
 
 def test_start_requires_plan_and_writes_day_zero() -> None:
@@ -57,7 +52,7 @@ def test_start_requires_plan_and_writes_day_zero() -> None:
     assert run["plan"]["mode"] == "daily" and run["plan"]["person"]["occupation"].startswith("行政助理")
     assert daily.is_daily(pid) and not daily.legacy_unfinished(pid)
     view = daily.today(pid)
-    assert view.state.day == 0 and view.log is None and view.cash == 50000 and len(view.market) == 8
+    assert view.state.day == 0 and view.log is None and view.cash == 50000 and len(view.market) == (8 if view.engine_version == 1 else 3)
     assert daily.start_daily(pid, "0056").dca_code == "0050"
 
 
@@ -73,8 +68,11 @@ def test_next_day_is_idempotent_and_checks_expected_day() -> None:
         daily.next_day(pid, 5, "k5")
 
 
-def test_choose_and_act_use_version() -> None:
-    """選擇事件與調整都要帶目前的 version；有待選擇的事件時不能前進，但可以調整（D-113，記在選擇之前）。"""
+def test_choose_and_act_use_version(monkeypatch: pytest.MonkeyPatch) -> None:
+    """選擇事件與調整都要帶目前的 version；有待選擇的事件時不能前進，但可以調整（D-113，記在選擇之前）。
+
+    客戶模式（K10 起）不能調整，這裡用改版前的服務（self 模式同樣適用，第 12.8 節）。"""
+    monkeypatch.setattr(daily, "client_mode", lambda _ctx: False)
     pid = _started()
     daily.fast_forward(pid, 0, "ff")
     view = daily.today(pid)
@@ -82,8 +80,9 @@ def test_choose_and_act_use_version() -> None:
     with pytest.raises(life.LifeError, match="選擇"):
         daily.next_day(pid, view.state.day, "x")
     daily.act(pid, view.state.day, view.version, DayAction(kind="save", amount=100))
+    before = view.goal                     # 版本 2 的第一題可能在發薪日之後，目標儲蓄已有計畫轉入的錢
     view = daily.today(pid)
-    assert view.state.pending is not None and view.goal == 100
+    assert view.state.pending is not None and view.goal == before + 100
     log = daily.choose(pid, view.state.day, view.version, ChoiceInput(option_id=view.state.pending.options[-2]["id"]))
     assert [i.kind for i in log.inputs] == ["action", "choice"]
     assert log.event is not None
@@ -108,7 +107,8 @@ def test_fast_forward_stops_at_choice_and_month_rows() -> None:
         day = daily.today(pid).state.day
         assert daily.today(pid).state.pending is not None or moved == 31 or day >= 40
     months = life.history(pid)
-    assert [m.month for m in months] == [1] and months[0].income >= 36000
+    closed = daily.today(pid).log.month - 1        # 版本 2 的題目較少，一次可能快轉過兩個月底
+    assert closed >= 1 and [m.month for m in months] == list(range(1, closed + 1)) and months[0].income >= 36000
     assert life.current_state(pid) == daily.today(pid).state.life
     assert len(daily.feed(pid, 10)) == 10 and daily.feed(pid, 10)[0].day == day
 
@@ -119,9 +119,13 @@ def test_full_year_finishes_with_review_and_summary() -> None:
     _play_to_end(pid)
     assert life.finished(pid) and len(life.history(pid)) == 12
     review = life.year_end(pid)
-    assert len(review.indicators) == 5 and review.end_sheet.cash == daily.today(pid).cash
+    # 版本 1 為五項燈號，版本 2 為四個評分面向與合計
+    assert len(review.indicators) == (5 if daily.ENGINE_VERSION == 1 else 4)
+    assert (review.total_points is None) == (daily.ENGINE_VERSION == 1)
+    assert review.end_sheet.cash == daily.today(pid).cash
     summary = daily.year_summary(pid)
-    assert summary["meals_total"] == 365 * 3 and summary["choices"] > 50 and summary["top_events"]
+    assert summary["meals_total"] == 365 * 3 and summary["top_events"]
+    assert summary["choices"] > 50 if daily.ENGINE_VERSION == 1 else 15 <= summary["choices"] <= 20
     sheet = life.fact_sheet(pid, raw=False)
     assert sheet["month"] == 12 and "emergency_target_months" in sheet
     daily.finish(pid)                                   # 重複呼叫沒有作用
@@ -148,24 +152,21 @@ def test_quote_uses_today_close() -> None:
     assert q.price == life.load_market().close("0050", daily.today(pid).state.day)
 
 
-def test_persona_setup_can_be_adjusted() -> None:
-    """練習角色的生活條件可以調整（第 16.6 節）：沒有選的沿用角色；改城市或通勤時不顯示角色介紹；職業不變。"""
+def test_client_living_conditions_are_fixed() -> None:
+    """客戶的生活條件固定（architecture_client.md 第 20 節）：試算與開始都忽略 setup，沿用角色的值與介紹。"""
     pid = ready_for_life()
     base = daily.preview_setup(pid).person
-    assert base.city == "new_taipei" and base.intro
-    same = daily.preview_setup(pid, daily.DailySetup(city="new_taipei", commute="scooter", festival_bonus=2000)).person
-    assert same == base
-    moved = daily.preview_setup(pid, daily.DailySetup(city="taipei", commute="mrt", occupation="freelance",
-                                                      festival_bonus=0)).person
-    assert moved.city == "taipei" and moved.commute == "mrt" and moved.festival_bonus == 0
-    assert moved.intro == "" and moved.occupation == base.occupation and moved.payday == base.payday
-    daily.start_daily(pid, None, daily.DailySetup(city="taipei"))
-    assert daily.today(pid).person.city == "taipei"
+    assert base.city == "new_taipei" and base.commute == "scooter" and base.intro
+    other = daily.DailySetup(city="taipei", commute="mrt", occupation="freelance", festival_bonus=0)
+    assert daily.preview_setup(pid, other).person == base
+    daily.start_daily(pid, None, other)
+    assert daily.today(pid).person == base
 
 
 def test_advance_skips_quiet_days() -> None:
     """自動前進一步（D-94）：帶過平淡的日子，停在有事的日子或選擇事件；不跳過時只走一天；依金額換算股數。"""
     pid = _started()
+    ctx = daily.context(pid)
     assert daily.advance(pid, 0, "a0", skip_quiet=False) == 1
     for _ in range(15):
         view = daily.today(pid)
@@ -177,9 +178,9 @@ def test_advance_skips_quiet_days() -> None:
         after = daily.today(pid)
         assert 1 <= moved <= daily._settings().quiet_max_days and after.state.day == before + moved
         last = daily.feed(pid, 1)[0]
-        assert moved == daily._settings().quiet_max_days or days.is_notable(last, after.state)
+        assert moved == daily._settings().quiet_max_days or days.is_notable(last, after.state, ctx)
         for log in daily.feed(pid, moved)[1:]:
-            assert not days.is_notable(log, after.state.model_copy(update={"pending": None}))
+            assert not days.is_notable(log, after.state.model_copy(update={"pending": None}), ctx)
     shares = daily.shares_for_amount(pid, "0050", "buy", 5000)
     assert shares > 0 and daily.quote(pid, OrderInput(code="0050", side="buy", shares=shares)).cash_change >= -5000
     held = daily.today(pid).state.life
@@ -187,9 +188,10 @@ def test_advance_skips_quiet_days() -> None:
     assert daily.shares_for_amount(pid, empty, "sell", 5000) == 0
 
 
-def test_summary_matches_days_and_holdings() -> None:
+def test_summary_matches_days_and_holdings(monkeypatch: pytest.MonkeyPatch) -> None:
     """隨時的總結（第 18.3 節）：收入、支出是每天紀錄的合計；淨資產與今天一致；投資報酬 = 市值 − 成本；
-    第一個月過完之前沒有暫定燈號，之後有五項燈號與暫定等第。"""
+    第一個月過完之前沒有暫定燈號，之後有五項燈號與暫定等第。下單用改版前的服務（客戶模式 K10 起不能下單）。"""
+    monkeypatch.setattr(daily, "client_mode", lambda _ctx: False)
     pid = _started()
     daily.next_day(pid, 0, "d0")
     s = daily.summary(pid)
@@ -211,7 +213,9 @@ def test_summary_matches_days_and_holdings() -> None:
     assert s.spending_total == sum(log["spending"] for log in logs) > 0
     assert s.net_worth == view.net_worth and s.start_net_worth == 50000 - sum(
         d["balance"] for d in db.list_life_days(pid, 0, 0)[0]["state"]["life"]["debts"])
-    assert s.months_closed == 1 and len(s.indicators) == 5 and s.reference_grade
+    # 版本 2 還沒開過會議：會議的子項不計，只看規劃書的理由評分；客戶模式不計偏離，「計畫修正」整個不列入（第 12.6 節）
+    assert s.months_closed == 1 and len(s.indicators) == (5 if daily.ENGINE_VERSION == 1 else 3) and s.reference_grade
+    assert s.max_points == (None if daily.ENGINE_VERSION == 1 else 75)
     held = [r for r in view.market if r.shares]
     assert held
     for r in held:

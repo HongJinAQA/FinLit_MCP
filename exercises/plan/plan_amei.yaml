@@ -1,9 +1,8 @@
 # 理財規劃練習角色：阿美（docs/spec/architecture_plan.md 第 6.2 節）。數字為虛構。
 id: plan_amei
 title: 阿美｜26 歲月光族
-summary: 月薪 45,000 元、每月花 44,000 元，存款只有 20,000 元，沒有負債。
+summary: 月薪 45,000 元、固定花 42,000 元，存款只有 20,000 元，沒有負債。
 learning_goals:
-  - 從收支表找出可以調整的彈性支出
   - 緊急預備金不到 1 個月時，先提高儲蓄率
 profile:
   display_name: 阿美
@@ -16,7 +15,7 @@ profile:
     - {name: 餐飲, monthly: 10000}
     - {name: 交通, monthly: 3000}
     - {name: 購物, monthly: 9000, essential: false}
-    - {name: 娛樂, monthly: 6000, essential: false}
+    - {name: 娛樂, monthly: 4000, essential: false}
     - {name: 其他, monthly: 4000, essential: false}
   assets:
     - {name: 活存, value: 20000, liquid: true}
@@ -26,6 +25,15 @@ profile:
   goal_invest_monthly: 5000
   goals:
     - {name: 進修課程, amount: 30000, months: 6}
+client:
+  background: 阿美在台北市當行銷專員，下班後常和朋友聚會。每月收入幾乎花完，存款只有 20,000 元，想存一筆錢去上進修課程。
+  opening: 我不想變成都不跟朋友出門的人，但也不想每個月都月光。
+  values: [friends, fun]
+  spending: middle
+  dca_code: "0050"            # 定期定額標的（版本 2 的 ETF A，市值型；D-199）
+  requirements:
+    - {id: friends_budget, kind: monthly_reserve, amount: 2000, tag: friends, text: "每月保留 2,000 元和朋友聚會"}
+    - {id: invest_cap, kind: slot_max, slot: invest, amount: 500, text: "第一次投資，每月最多投入 500 元"}
 event_rate: 0.35
 events:
   - {id: dentist, type: expense_shock, amount: -8000, text: "看牙醫自費 8,000 元。"}

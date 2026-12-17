@@ -69,14 +69,14 @@ def test_save_scenario_with_withdrawal_and_neutral_hints() -> None:
     first, second = flow.scenarios(pid)
     assert first["withdrawal"] == Withdrawal(amount=30000) and second["withdrawal"].amount == 0
     assert first["metrics"]["coverage_after"] == 0.7143 and first["metrics"]["recovered"] is True
-    assert first["hints"] == ["動用後預備金可撐 0.7 個月，低於一般常見的 3 個月。"]
-    assert second["hints"] == ["目前預備金可撐 1.8 個月，低於一般常見的 3 個月。"]
+    assert first["hints"] == ["動用後小陳的預備金可撐 0.7 個月，低於一般常見的 3 個月。"]
+    assert second["hints"] == ["目前小陳的預備金可撐 1.8 個月，低於一般常見的 3 個月。"]
     assert flow.scenario_warnings(pid) == []
     flow.set_emergency_target(pid, 1.5)
     first, second = flow.scenarios(pid)
     low_target = "你設定的目標 1.5 個月低於一般常見的 3 到 6 個月；合理的月數會因收入穩定度、家人支援與保險而不同。"
     assert first["metrics"]["target_months"] == 1.5 and second["hints"] == [low_target]
-    assert first["hints"] == ["動用後預備金可撐 0.7 個月，低於你設定的 1.5 個月。", low_target]
+    assert first["hints"] == ["動用後小陳的預備金可撐 0.7 個月，低於你設定的 1.5 個月。", low_target]
 
 
 def test_hard_limits_block_saving() -> None:
@@ -120,15 +120,20 @@ def test_export_import_keeps_name_and_withdrawal() -> None:
 
 
 def test_plan_markdown_shows_withdrawal_and_target() -> None:
-    """規劃書：覆蓋月數附目標與參考範圍；有動用時列出金額、用途、動用後月數與回補月份。"""
-    pid = xiaochen_at(4)
+    """規劃書：覆蓋月數附目標與參考範圍；有動用時列出金額、用途、動用後月數與回補月份。客戶的規劃書不寫「你的」。"""
+    pid = xiaochen_at(4, own=True)
     flow.set_emergency_target(pid, 2)
     flow.choose_scenario(pid, _save_pair(pid, Withdrawal(amount=30000)))
     text = flow.plan_markdown(flow.plan_document(pid))
     assert "預備金覆蓋月數：約 1.8 個月（你的目標 2 個月；一般常見 3 到 6 個月）" in text
     assert "## 現有存款的動用" in text and "動用 30,000 元，用於額外還債" in text
     assert "動用後預備金可撐：約 0.7 個月" in text and "回補到動用前：第 7 個月" in text
-    assert "預備金達你的目標 2 個月" in text
+    assert "預備金達你的目標 2 個月" in text and "## 你的優先順序" in text
+    client = xiaochen_at(4)
+    flow.choose_scenario(client, _save_pair(client, Withdrawal(amount=30000)))
+    written = flow.plan_markdown(flow.plan_document(client), {"goal": "出國旅遊"})
+    assert "## 小陳的目標" in written and "## 規劃師排的優先順序" in written and "## 規劃理由" in written
+    assert "你的" not in written and "我的" not in written
 
 
 def test_risk_note_caps_tradeoff_without_risk_words() -> None:
@@ -154,7 +159,7 @@ def test_risk_note_for_low_custom_target_only() -> None:
     assert flow.risk_note_required(pid) == []
     assert flow.submit_reason(pid, NO_RISK).reason_grade["tradeoff"] == 2       # 「延後」是取捨詞
     flow.set_emergency_target(pid, 2)
-    assert flow.risk_note_required(pid) == ["你的預備金目標 2 個月低於一般常見的 3 到 6 個月"]
+    assert flow.risk_note_required(pid) == ["小陳的預備金目標 2 個月低於一般常見的 3 到 6 個月"]
 
 
 def test_apply_risk_cap_keeps_lower_item_feedback() -> None:

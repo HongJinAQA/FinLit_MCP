@@ -200,6 +200,17 @@ class LearnerSettings(BaseModel):
     fields: list[str]
 
 
+class ClientPrompts(BaseModel):
+    """替客戶規劃時第 1–5 步的提示詞檔與版本（docs/spec/architecture_client.md 第 6、11.2 節）；預設值等於 config.yaml。"""
+
+    version: str = "plan-v4"
+    coach: str = "system2/prompts/plan_coach_v3.md"
+    report: str = "system2/prompts/plan_report_v2.md"
+    alt: str = "system2/prompts/plan_alt_v4.md"
+    tradeoff: str = "system2/prompts/plan_tradeoff_v2.md"
+    grader: str = "system2/prompts/plan_grader_v4.md"
+
+
 class PlanSettings(BaseModel):
     """理財規劃練習室（System 2 的 plan 模式）的設定（docs/spec/architecture_plan.md 第 4 節）；預設值等於 config.yaml。"""
 
@@ -215,6 +226,7 @@ class PlanSettings(BaseModel):
     stream: bool = True
     tool_timeout_s: float = 2.0
     search_timeout_s: float = 3.0
+    helper_timeout_s: float = 5.0         # 輔助 Agent 準備資料的時間預算（docs/spec/architecture_client.md 第 2.1 節）
     rate_limit_per_min: int = 10
     breaker_threshold: int = 3
     breaker_cooldown_s: float = 30
@@ -231,6 +243,18 @@ class PlanSettings(BaseModel):
     alt_prompt_file: str = "system2/prompts/plan_alt_v1.md"
     tradeoff_prompt_file: str = "system2/prompts/plan_tradeoff_v1.md"
     alt_max_reruns: int = 3
+    client_prompts: ClientPrompts = ClientPrompts()
+
+
+class LifeV2Settings(BaseModel):
+    """模擬財務人生規則版本 2 的檔案（docs/spec/architecture_client.md 第 4.1 節）；預設值等於 config.yaml。"""
+
+    events_file: str = "exercises/life/events_2026_2.yaml"
+    cards_file: str = "exercises/life/cards_2026_2.yaml"
+    market_file: str = "exercises/life/market_2026_2.yaml"
+    rules_file: str = "rules/life_rules_2026_2.yaml"
+    review_prompt_file: str = "system2/prompts/life_review_v3.md"
+    review_self_prompt_file: str = "system2/prompts/life_review_self_v1.md"   # self 模式（architecture_client.md 第 14.4 節）
 
 
 class LifeSettings(BaseModel):
@@ -241,10 +265,14 @@ class LifeSettings(BaseModel):
     cards_file: str = "exercises/life/cards.yaml"
     rules_file: str = "rules/life_rules_2026.yaml"
     coach_prompt_file: str = "system2/prompts/life_coach_v2.md"
+    client_coach_prompt_file: str = "system2/prompts/life_coach_v4.md"   # 客戶模式（版本 2 或還沒開始）
     counterfactual_tool: bool = True      # 平行人生（docs/spec/architecture_daily.md 第 17.6 節）
     counterfactual_timeout_s: float = 10.0  # 預先呼叫 replay_counterfactual 的時間預算（重跑兩條路線，D-117）
     review_prompt_file: str = "system2/prompts/life_review_v2.md"
     review_max_reruns: int = 3
+    meeting_brief_prompt_file: str = "system2/prompts/meeting_brief_v1.md"            # 客戶模式（督導）
+    meeting_brief_self_prompt_file: str = "system2/prompts/meeting_brief_self_v1.md"  # self 模式（教練）
+    self_coach_prompt_file: str = "system2/prompts/life_coach_self_v1.md"   # 版本 2 的 self 模式（D-214）
     daily_env_file: str = "exercises/life/daily_env.yaml"
     people_file: str = "exercises/life/people.yaml"
     day_seconds: float = 2
@@ -255,6 +283,7 @@ class LifeSettings(BaseModel):
     quiet_max_days: int = 7               # 一次最多帶過幾天
     feed_days: int = 60
     chart_days: int = 120
+    v2: LifeV2Settings = LifeV2Settings()
 
 
 class Config(BaseModel):

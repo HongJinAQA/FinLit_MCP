@@ -5,6 +5,7 @@ docs/spec/architecture_life.md 第 12 節）。
   不是 MCP 工具，LLM 無從呼叫。
 - cap 與 caller 為綁定參數；沒有原始金額權限（R）時，只給比例、月數與燈號等衍生數值，不給金額。
 - 模擬財務人生是盲測：工具結果只用代稱與「第 n 個月」，不含真實代號、名稱、年份與卡片效果。
+- get_quarter_review（季度會議，docs/spec/architecture_client.md 第 2.5 節）只有規則版本 2 的模擬有資料。
 - replay_counterfactual（平行人生，docs/spec/architecture_daily.md 第 17.5 節）每次都從資料庫重跑，不保存狀態。
 
 啟動：.venv\\Scripts\\python.exe -m servers.finlit_practice
@@ -15,7 +16,7 @@ from typing import Literal
 from fastmcp import FastMCP
 
 from servers.common import failed, ok, register_tools, run_stdio, tool_function
-from servers.plan_common import CapabilityError, authorize, has_raw, log_access
+from servers.plan_common import CapabilityError, PlanCaller, authorize, has_raw, hide_amounts, log_access
 from shared.life import review as life_review
 from shared.life import service as life
 from shared.plan import flow
@@ -23,7 +24,9 @@ from shared.schemas import ToolResult
 
 SERVER_NAME = "finlit-practice"
 SOURCE = "plan:practice"
-Caller = Literal["agent", "coordinator"]
+Caller = PlanCaller
+ReviewView = Literal["", "reviewer"]      # reviewer：年終評等，加上燈號門檻（docs/spec/architecture_client.md 第 2.1 節）
+QuarterView = Literal["", "brief"]       # brief：會議摘要員，加上客戶名稱與之前會議的落差（第 13.1 節）
 
 
 def _forbidden(tool: str, exc: CapabilityError) -> ToolResult:
@@ -137,12 +140,13 @@ def get_behaviors(cap: str = "", caller: Caller = "agent") -> ToolResult:
 
 
 @tool_function(SOURCE)
-def get_life_review(cap: str = "", caller: Caller = "agent") -> ToolResult:
-    """讀取年終資產盤點：五項指標的燈號、行為紀錄與參考等第（投資行為在行為紀錄中，不亮燈）（完成 12 個月後才有）。
+def get_life_review(cap: str = "", caller: Caller = "agent", view: ReviewView = "") -> ToolResult:
+    """讀取年終資產盤點：各項指標（或四個評分面向）的燈號、行為紀錄與參考等第（投資行為在行為紀錄中，不影響等第）（完成 12 個月後才有）。
 
     Args:
         cap: 能力憑證（由系統綁定）
         caller: 呼叫者（由系統綁定）
+        view: 檢視方式（由系統綁定）
     """
     try:
         capability = authorize(cap, "D")
@@ -152,6 +156,12 @@ def get_life_review(cap: str = "", caller: Caller = "agent") -> ToolResult:
         return failed("get_life_review", SOURCE, "NOT_FOUND: 還沒完成 12 個月")
     raw = has_raw(capability)
     data = life_review.review_input(life.year_end(capability.pid), raw)
+    if view == "reviewer":
+        data["thresholds"] = life_review.thresholds(life.rules_for(capability.pid))
+        data = data if raw else hide_amounts(data)
+        profile = life.profile_of(capability.pid)
+        if data.get("total_points") is not None and profile.mode == "persona":
+            data["client"] = profile.display_name    # 規則版本 2 的客戶模式：評審要知道客戶是誰；self 不加（D-205）
     log_access(capability, "get_life_review", "R" if raw else "D", ["life_review"], None, caller)
     return ok("get_life_review", SOURCE, data)
 
@@ -185,7 +195,38 @@ def replay_counterfactual(day: int, option_id: str, cap: str = "", caller: Calle
     return ok(tool, SOURCE, data)
 
 
-TOOLS = [get_plan_step, get_life_month, get_life_day, get_behaviors, get_life_review, replay_counterfactual]
+@tool_function(SOURCE)
+def get_quarter_review(quarter: int | None = None, cap: str = "", caller: Caller = "agent",
+                       view: QuarterView = "") -> ToolResult:
+    """讀取季度會議的當季摘要：預備金月數、儲蓄率、高利負債、客戶要求是否符合、目標進度與落差項目。
+    不含投資漲跌與玩家寫的理由；沒有原始金額權限時不含金額。還沒到會議時回傳 NOT_FOUND。
+
+    Args:
+        quarter: 第幾次季度會議（1、2、3；省略時為最近一次）
+        cap: 能力憑證（由系統綁定）
+        caller: 呼叫者（由系統綁定）
+        view: 檢視方式（由系統綁定）
+    """
+    from shared.life import daily_service as daily
+
+    tool = "get_quarter_review"
+    try:
+        capability = authorize(cap, "D")
+    except CapabilityError as exc:
+        return _forbidden(tool, exc)
+    raw = has_raw(capability)
+    try:
+        data = daily.quarter_view(capability.pid, quarter, raw)
+        if view == "brief":
+            data = daily.quarter_brief(capability.pid, data)
+    except life.LifeError as exc:
+        return failed(tool, SOURCE, f"NOT_FOUND: {exc}")
+    log_access(capability, tool, "R" if raw else "D", ["life_quarter"], None, caller)
+    return ok(tool, SOURCE, data)
+
+
+TOOLS = [get_plan_step, get_life_month, get_life_day, get_behaviors, get_quarter_review, get_life_review,
+         replay_counterfactual]
 
 
 def build_server() -> FastMCP:

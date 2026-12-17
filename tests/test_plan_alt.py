@@ -14,7 +14,7 @@ from shared.plan import calc, flow, service
 from shared.plan.models import Allocation
 from system2 import plan_answer
 from tests.fakes import FakeLLM
-from tests.plan_helpers import rules, xiaochen_at, xiaochen_full
+from tests.plan_helpers import REASON, rules, xiaochen_at, xiaochen_full
 from tests.s2_helpers import setup_s2, teardown_s2
 from ui.widgets import parse_money
 
@@ -141,8 +141,10 @@ def test_plan_alt_scenario_with_llm_and_fallback() -> None:
     assert flow.alt_needed(pid)
     alt = plan_answer.plan_alt_scenario(pid, llm=FakeLLM([_proposal({"emergency": 70, "goal": 30})]))
     assert alt["runs"] == 1 and flow.alt_reruns_left(pid) == 3
-    chosen = flow.choose_scenario(pid, flow.scenarios(pid)[1]["id"])
-    assert 4 in chosen.completed
+    with pytest.raises(flow.StepError, match="對照方案只供比較"):
+        flow.choose_scenario(pid, flow.scenarios(pid)[1]["id"])          # 對照方案不能選（第 11 節）
+    chosen = flow.propose_own(pid)
+    assert 4 in chosen.completed and chosen.research["scenarios"]["chosen_slot"] == flow.USER_SLOT
 
 
 # ---------------------------------------------------------------- 取捨草稿
@@ -154,6 +156,9 @@ def test_tradeoff_input_template_and_check() -> None:
     _with_user(pid)
     flow.save_alt_scenario(pid, None)
     flow.choose_scenario(pid, flow.user_scenario(pid)["id"])
+    with pytest.raises(flow.StepError, match="送出你的理由"):
+        flow.tradeoff_input(pid)                                                  # 送出前不提供
+    flow.submit_reason(pid, REASON)
     inp = flow.tradeoff_input(pid)
     assert inp["chosen"]["name"] == "我的方案" and inp["other"]["name"] == "一般順序"
     assert all("allocation" not in s for s in (inp["chosen"], inp["other"]))
@@ -167,18 +172,27 @@ def test_tradeoff_input_template_and_check() -> None:
 
 
 def test_plan_tradeoff_draft_llm_and_fallback() -> None:
-    """取捨草稿：AI 草稿通過檢查就採用；有輸入以外的數字時用範本；換了選定的方案時舊草稿失效。"""
+    """AI 的對照：送出理由之後才產生；通過檢查就採用，有輸入以外的數字時用範本；改了你的方案再提出時舊的失效。"""
     pid = xiaochen_at(4)
     _with_user(pid)
     flow.save_alt_scenario(pid, None)
     flow.choose_scenario(pid, flow.user_scenario(pid)["id"])
+    llm = FakeLLM([])
+    assert plan_answer.plan_tradeoff_draft(pid, llm=llm) is None and llm.count == 0    # 送出前不呼叫 AI
+    with pytest.raises(flow.StepError):
+        flow.save_tradeoff_draft(pid, None)
+    assert flow.submit_reason(pid, REASON).research["reason"]["tradeoff_from_ai"] is False
     draft = plan_answer.plan_tradeoff_draft(pid, llm=FakeLLM([json.dumps(
         {"tradeoff": "我選先還債，預備金比較慢才補到目標，萬一有突發支出要先動用目標儲蓄。"}, ensure_ascii=False)]))
     assert draft["by"] == "llm" and flow.current_tradeoff_draft(pid) == draft
     bad = plan_answer.plan_tradeoff_draft(pid, llm=FakeLLM([json.dumps({"tradeoff": "我會晚 77 個月"})]))
     assert bad["by"] == "rule" and bad["failed"] == ["有輸入以外的數字"]
-    flow.choose_scenario(pid, flow.scenarios(pid)[1]["id"])
-    assert flow.current_tradeoff_draft(pid) is None
-    state = flow.submit_reason(pid, {"goal": "出國旅遊：60,000 元，12 個月內", "scenario_why": "預備金只能撐 1.8 個月",
-                                     "tradeoff": plan_answer.plan_tradeoff_draft(pid, llm=FakeLLM([]))["text"]})
+    flow.save_scenario(pid, flow.USER_SLOT, Allocation(debt_extra=6000, emergency=2000), "我的方案")
+    flow.save_alt_scenario(pid, None)
+    state = flow.propose_own(pid)
+    assert flow.current_tradeoff_draft(pid) is None and 5 not in state.completed          # 改了方案要重新送出理由
+    flow.submit_reason(pid, REASON)
+    text = plan_answer.plan_tradeoff_draft(pid, llm=FakeLLM([]))["text"]
+    state = flow.submit_reason(pid, {**REASON, "tradeoff": text})                         # 看過對照後照抄會留下紀錄
+    assert flow.current_tradeoff_draft(pid)["text"] == text
     assert state.research["reason"]["tradeoff_from_ai"] is True

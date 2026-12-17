@@ -20,6 +20,7 @@ from shared.plan import service as plan_service
 from shared.plan.flow import LIFE_STEP
 from system2 import life_prepare, plan_answer
 from tests.fakes import FakeLLM
+from tests.life_v2_helpers import finish_year
 from tests.plan_helpers import ready_for_life
 from tests.s2_helpers import caller, setup_s2, teardown_s2
 
@@ -50,14 +51,7 @@ def _started() -> str:
 
 def _finish_year(pid: str) -> None:
     """選第一個選項、快轉，過完一年。"""
-    while not life.finished(pid):
-        view = daily.today(pid)
-        if view.state.pending is not None:
-            daily.choose(pid, view.state.day, view.version, ChoiceInput(option_id=view.state.pending.options[0]["id"]))
-        elif view.state.day >= view.days:
-            daily.finish(pid)
-        else:
-            daily.fast_forward(pid, view.state.day, f"ff-{view.state.day}")
+    finish_year(pid)
 
 
 def _ask(pid: str, tries: int = 12) -> tuple[int, str]:
@@ -105,8 +99,7 @@ def test_tool_layers_blind_terms_and_access_log() -> None:
     assert list(data)[:7] == ["day", "date", "event", "original_choice", "new_choice", "compare", "diff"]
     savings = next(row for row in data["compare"] if row["item"] == "平均儲蓄率")
     assert savings["difference"] == round(savings["alternative"] - savings["original"], 1)
-    assert savings["original"] == round(next(i.value for i in cf_route(pid, day, option).original.indicators
-                                             if i.key == "savings") * 100, 1)
+    assert savings["original"] == round(cf_route(pid, day, option).original.savings_rate * 100, 1)
     assert "net_worth" not in data["diff"] and "net_worth" not in data["original"]
     assert not re.search(r"\d[\d,]*\s*元", str(data))
     assert isinstance(data["diverged_days"], int) and data["exact"] is True and data["legacy_days"] == 0

@@ -1,0 +1,213 @@
+# 規則版本 2 的月度卡片（docs/spec/architecture_client.md 第 4.2、4.4 節）。格式同 cards.yaml，另外：
+# - {name} 會換成客戶的稱呼（self 模式為「你」）；
+# - tags 為客戶在意的事（family、friends、health、growth、fun、stability），topic 相同的重要事件當年不再出現。
+# 內容為虛構，金額依收支等比例縮放。係數比版本 1 小（K6）：一年的意外合計約為一個月的生活支出，
+# 認真規劃的人很少需要動用循環；亂花錢或不留現金仍然會出問題（tests/test_life_v2_balance.py）。
+schedule: {1: yearend, 2: budget, 3: market, 4: credit, 5: tax, 6: market, 7: life, 8: budget, 9: fraud, 10: credit, 11: life, 12: budget}
+cards:
+  # ---------------- 年終（M1）
+  - id: bonus_split
+    default: save_all
+    category: yearend
+    topic: bonus
+    afp: M1
+    title: 年終獎金怎麼用？
+    text: "{name}上班的地方發年終獎金，{name}領到 {amount} 元。這筆錢要怎麼安排？"
+    amount: {base: income, factor: 1.5}
+    kind: decision
+    options:
+      - {id: save_all, label: 全部留著，之後再決定還款或投資, effects: {income: "+amount"}, tags: [stability]}
+      - {id: half_travel, label: 一半留著，一半安排出國旅行, effects: {income: "+amount", cash: "-amount*0.5"}, over_plan: true, tags: [fun]}
+      - {id: shopping, label: 買想了很久的東西犒賞自己, effects: {income: "+amount", cash: "-amount*0.8"}, over_plan: true, tags: [fun]}
+  - id: bonus_small
+    category: yearend
+    topic: bonus
+    afp: M1
+    title: 年終比預期少
+    text: "{name}上班的地方今年業績普通，年終獎金只有 {amount} 元，比預期少。"
+    amount: {base: income, factor: 0.5}
+    kind: event
+    effects: {income: "+amount"}
+
+  # ---------------- 預算與消費（M1）
+  - id: phone_broken
+    default: repair
+    category: budget
+    topic: phone
+    afp: M1
+    title: 手機摔壞了
+    text: "{name}的手機螢幕摔碎了，新機要 {amount} 元，維修只要大約百分之十五的價錢。"
+    amount: {base: living, factor: 0.5}
+    kind: decision
+    options:
+      - {id: buy_cash, label: 直接買新機，用久一點, effects: {cash: "-amount"}, over_plan: true}
+      - {id: installment, label: 刷卡 12 期 0 利率買新機, effects: {debt: {name: 手機分期, principal: "+amount", annual_rate: 0.0, months: 12}}}
+      - {id: repair, label: 送修，繼續用, effects: {cash: "-amount*0.15"}, tags: [stability]}
+  - id: wedding
+    category: budget
+    topic: wedding
+    afp: M1
+    title: 朋友結婚
+    text: "{name}的好朋友結婚，紅包加上交通住宿一共花了 {amount} 元。"
+    amount: {base: living, factor: 0.1}
+    kind: event
+    effects: {cash: "-amount"}
+  - id: subscriptions
+    default: keep
+    category: budget
+    topic: subscription
+    afp: M1
+    title: 訂閱越來越多
+    text: "{name}的影音、音樂、雲端、健身 App 訂閱加起來每個月要 {amount} 元，有一半很少用。"
+    amount: {base: living, factor: 0.04}
+    kind: decision
+    options:
+      - {id: keep, label: 全部留著，之後每月都扣, effects: {living_delta: "+amount"}, tags: [fun]}
+      - {id: trim, label: 只留常用的一半, effects: {living_delta: "+amount*0.5"}, tags: [fun, stability]}
+      - {id: cancel, label: 全部取消，改用免費的, effects: {}, tags: [stability]}
+  - id: year_end_trip
+    default: dinner
+    category: budget
+    topic: travel
+    afp: M1
+    title: 年底聚餐與旅行
+    text: "朋友約{name}年底一起去旅行，預算大約 {amount} 元；也可以只參加聚餐。"
+    amount: {base: living, factor: 0.4}
+    kind: decision
+    options:
+      - {id: trip, label: 一起去旅行, effects: {cash: "-amount"}, over_plan: true, tags: [friends, fun]}
+      - {id: dinner, label: 只參加聚餐, effects: {cash: "-amount*0.1"}, tags: [friends]}
+
+  # ---------------- 投資與市場（M4）：依真實行情出現
+  - id: hot_etf
+    default: skip
+    category: market
+    topic: hot_etf
+    afp: M4
+    title: 同事推薦最近很熱的 ETF B
+    text: "同事說 {alias} 會配息，這個月還漲了 {change}，問{name}要不要一起買 {amount} 元。"
+    amount: {base: income, factor: 0.2}
+    ref_code: "00878"
+    ref_offset: 0
+    months: [3]
+    kind: decision
+    options:
+      - {id: follow, label: "跟著買 {amount} 元", effects: {order: {code: "00878", amount: "+amount"}}}
+      - {id: half, label: 先買一半的金額試試, effects: {order: {code: "00878", amount: "+amount*0.5"}}}
+      - {id: skip, label: 先不買，照原本的計畫, effects: {}, tags: [stability]}
+  - id: crash_news
+    category: market
+    topic: crash_news
+    afp: M4
+    title: 新聞：股市大跌
+    text: "新聞標題寫著「股市重挫」。這個月 ETF A（市值型）下跌 {market_change}，{name}的手機一直跳出相關新聞。"
+    amount: {base: fixed, factor: 0}
+    months: [6]
+    kind: event
+    effects: {}
+
+  # ---------------- 信用與負債（M1）
+  - id: zero_interest
+    default: skip
+    category: credit
+    topic: installment
+    afp: M1
+    title: 週年慶 0 利率分期
+    text: "百貨週年慶，{name}一直想換的家電要 {amount} 元，可以刷卡分 10 期 0 利率。"
+    amount: {base: living, factor: 0.6}
+    kind: decision
+    options:
+      - {id: buy_installment, label: 趁 0 利率分 10 期買, effects: {debt: {name: 家電分期, principal: "+amount", annual_rate: 0.0, months: 10}}, over_plan: true}
+      - {id: skip, label: 先不買，舊的還能用, effects: {}, tags: [stability]}
+  - id: min_payment
+    default: pay_full
+    category: credit
+    topic: card_bill
+    afp: M1
+    title: 卡費只繳最低應繳？
+    text: "這個月{name}的信用卡帳單比平常多了 {amount} 元。只繳最低應繳，手頭會比較鬆，但沒繳的部分要付循環利息（年利率 15%）。"
+    amount: {base: living, factor: 0.08}
+    kind: decision
+    options:
+      - {id: pay_full, label: 全額繳清, effects: {cash: "-amount"}, tags: [stability]}
+      - {id: pay_min, label: 先繳最低應繳，留住現金, effects: {debt: {name: 卡費循環, principal: "+amount", annual_rate: 0.15, months: 12}}}
+
+  # ---------------- 租稅（M5）：金額為示意
+  - id: tax_refund
+    category: tax
+    topic: tax
+    afp: M5
+    title: 五月報稅：退稅
+    text: "五月報稅，{name}因為有扣繳與扣除額，可以退稅 {amount} 元（金額為示意）。"
+    amount: {base: living, factor: 0.1}
+    kind: event
+    effects: {income: "+amount"}
+  - id: tax_due
+    category: tax
+    topic: tax
+    afp: M5
+    title: 五月報稅：補稅
+    text: "五月報稅，{name}去年有一筆收入沒有扣繳，要補稅 {amount} 元（金額為示意）。"
+    amount: {base: income, factor: 0.04}
+    kind: event
+    effects: {cash: "-amount"}
+
+  # ---------------- 人生事件（M1、M2）
+  - id: hospital
+    category: life
+    topic: hospital
+    afp: M2
+    title: 生病住院
+    text: "{name}因為急性腸胃炎住院三天，醫療與請假的損失約 {amount} 元。有醫療保障的話，大部分可以理賠。"
+    amount: {base: income, factor: 0.2}
+    kind: event
+    effects: {cash: "-amount"}
+    if_insured: {cash: "-amount*0.1"}
+  - id: family_support
+    default: help_half
+    category: life
+    topic: family_money
+    afp: M1
+    title: 家人需要支援
+    text: "老家的冷氣壞了，爸媽問{name}能不能幫忙 {amount} 元。"
+    amount: {base: income, factor: 0.1}
+    kind: decision
+    options:
+      - {id: help_all, label: 全部幫忙, effects: {cash: "-amount"}, tags: [family]}
+      - {id: help_half, label: 幫一半, effects: {cash: "-amount*0.5"}, tags: [family]}
+      - {id: decline, label: 說明目前的狀況，這次先不幫, effects: {}, tags: [stability]}
+  - id: scooter
+    category: life
+    topic: home
+    afp: M1
+    title: 住的地方臨時要修
+    text: "{name}住的地方晚上突然跳電，請水電師傅檢查，又換掉燒壞的小家電，一共花了 {amount} 元。"
+    amount: {base: living, factor: 0.08}
+    kind: event
+    effects: {cash: "-amount"}
+
+  # ---------------- 詐騙（跨模組）
+  - id: fake_invest_group
+    default: verify
+    category: fraud
+    topic: fraud
+    afp: M4
+    title: 投資群組的「老師」
+    text: "{name}被拉進一個投資群組，「老師」保證每月報酬 20%，要先匯 {amount} 元到指定帳戶入金。"
+    amount: {base: income, factor: 0.5}
+    kind: decision
+    options:
+      - {id: transfer, label: 先匯一點試試看, effects: {cash: "-amount", fraud: victim}}
+      - {id: verify, label: 不匯款，打 165 查證, effects: {fraud: avoided}, tags: [stability]}
+  - id: fake_service
+    default: hang_up
+    category: fraud
+    topic: fraud
+    afp: M1
+    title: 自稱客服的電話
+    text: "一通自稱電商客服的電話說{name}被誤設成分期付款，要到 ATM 操作解除，否則每月會扣 {amount} 元。"
+    amount: {base: living, factor: 0.8}
+    kind: decision
+    options:
+      - {id: follow, label: 照著到 ATM 操作, effects: {cash: "-amount", fraud: victim}}
+      - {id: hang_up, label: 掛掉電話，打 165 查證, effects: {fraud: avoided}, tags: [stability]}

@@ -19,7 +19,7 @@ from system2 import calc_intent
 from system2 import coordinator as co
 from system2.context import render_record
 from tests.fakes import FakeLLM
-from tests.plan_helpers import finish_data, rules, xiaochen
+from tests.plan_helpers import finish_data, rules, self_xiaochen, xiaochen
 from tests.s2_helpers import BLIND_EXERCISE, caller, make_account, setup_s2, teardown_s2
 
 APP = str(Path(__file__).resolve().parent.parent / "app.py")
@@ -43,8 +43,8 @@ def s2(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
 
 
 def _linked(complete: bool = True) -> str:
-    """小陳的練習檔案；complete 時完成第 1、2 步。"""
-    pid = service.create_profile("persona", "plan_xiaochen").profile_id
+    """用自己的數字建立和小陳相同的檔案（K13 起 qa、coach 只讀自己的數字）；complete 時完成第 1、2 步。"""
+    pid = self_xiaochen()
     if complete:
         flow.complete_scope(pid, True)
         finish_data(pid)
@@ -138,6 +138,42 @@ def test_qa_amount_rules(monkeypatch: pytest.MonkeyPatch) -> None:
         assert "invest_check" not in rec.result.data
         system = _system_text(llm)
         assert co.SUMMARY_NOTE in system and co.ASK_AMOUNT_NOTE in system
+
+
+def test_client_profile_is_refused_with_note(monkeypatch: pytest.MonkeyPatch) -> None:
+    """K13：連接的是範例客戶的檔案時，Server 拒絕；qa 與 coach 改加 CLIENT_PROFILE_NOTE（請使用者用自己的數字），
+    不加 SUMMARY_NOTE、不查預備金範圍；存取紀錄是拒絕；其餘工具照舊。"""
+    pid = service.create_profile("persona", "plan_xiaoya").profile_id
+    flow.complete_scope(pid, True)
+    finish_data(pid)
+    assert flow.link_status(pid) == "client"
+    outcome, llm = _run(_qa(QUESTION, pid))
+    rec = _summary(outcome)
+    assert rec.result.status == "failed" and rec.result.error.startswith("FORBIDDEN")
+    system = _system_text(llm)
+    assert co.CLIENT_PROFILE_NOTE in system and "用自己的數字" in co.CLIENT_PROFILE_NOTE
+    assert co.SUMMARY_NOTE not in system and co.NO_SUMMARY_NOTE not in system and co.ASK_AMOUNT_NOTE not in system
+    assert not any(r.args.get("query") == co.EMERGENCY_QUERY for r in outcome.records)
+    assert [r.tool for r in outcome.records][:3] == ["search_docs", "get_quote", "get_valuation"]
+    log = db.list_plan_access(pid)[0]
+    assert log["purpose"].startswith("知識問答：") and "拒絕" in log["purpose"] and log["fields"] == []
+    account_id = make_account(monkeypatch, BLIND_EXERCISE)
+    chat = co.TurnRequest(mode="coach", user_id="u1", session_id="s1", message="我的帳戶怎麼樣？",
+                          account_id=account_id, trigger="chat", plan_pid=pid)
+    outcome, llm = _run(chat, "你目前的帳戶如何呢？")
+    assert _summary(outcome).result.status == "failed" and co.CLIENT_PROFILE_NOTE in _system_text(llm)
+    assert db.list_plan_access(pid)[0]["purpose"].startswith("投資練習：")
+
+
+def test_other_summary_failure_keeps_no_summary_note(monkeypatch: pytest.MonkeyPatch) -> None:
+    """不是客戶檔案的失敗（例如憑證過期）仍加 NO_SUMMARY_NOTE，不誤用 CLIENT_PROFILE_NOTE。"""
+    pid = _linked()
+    original = capability.issue
+    monkeypatch.setattr(capability, "issue", lambda pid, levels, step, ttl_s, **k: original(pid, levels, step, -1, **k))
+    outcome, llm = _run(_qa(QUESTION, pid))
+    assert _summary(outcome).result.status == "failed"
+    system = _system_text(llm)
+    assert co.NO_SUMMARY_NOTE in system and co.CLIENT_PROFILE_NOTE not in system
 
 
 def test_incomplete_profile_is_not_linked() -> None:
@@ -327,20 +363,56 @@ def test_sidebar_order_and_link(monkeypatch: pytest.MonkeyPatch) -> None:
     load_config.cache_clear()
 
 
+def test_sidebar_blocks_client_profile(monkeypatch: pytest.MonkeyPatch) -> None:
+    """D-214：網址的 pid 是範例客戶檔案時，不論第 2 步是否完成，側欄先說明要用自己的數字，沒有勾選框、不傳 pid。"""
+    import shared.entry as entry
+    from app import LINK_TEXTS
+
+    from shared.config import load_config
+
+    cfg = load_config()
+    cfg.system = "S2"
+    cfg.ui.dev_switch = False
+    pid = service.create_profile("persona", "plan_xiaoya").profile_id
+    assert flow.link_status(pid) == "client"
+    flow.complete_scope(pid, True)
+    finish_data(pid)
+    assert flow.link_status(pid) == "client"
+    assert "用自己的數字" in LINK_TEXTS["client"] and "蒐集資料" in LINK_TEXTS["client"]
+    calls: list[str | None] = []
+
+    def fake_answer(*args, plan_pid=None, **kwargs):
+        """記下 plan_pid。"""
+        from shared.schemas import AnswerResult
+
+        calls.append(plan_pid)
+        return AnswerResult(text="好", retrieved=[], market_codes=[], market_text="", latency_ms=1, error=None,
+                            system="S2", citations=[])
+
+    monkeypatch.setattr(entry, "answer", fake_answer)
+    app = _app(pid, "知識問答")
+    assert LINK_TEXTS["client"] in [c.value for c in app.sidebar.caption]
+    assert not [b for b in app.sidebar.checkbox if b.key == "link_plan_summary"]
+    assert app.query_params.get("pid") == pid
+    app.chat_input[0].set_value("我想拿 5 萬元買 0050").run()
+    assert calls == [None]
+    load_config.cache_clear()
+
+
 def test_prompts_match_spec() -> None:
-    """tutor_v2、coach_v2 與 docs/spec/architecture_profile.md 第 5.2、5.3 節的原文一字不差（開發規則第 12 條）；設定指向 v2。
+    """tutor_v2、coach_v2（第 5.2、5.3 節）與 tutor_v3、coach_v3（第 5.5、5.6 節，D-217）和 docs/spec/architecture_profile.md 的原文一字不差（開發規則第 12 條）；設定指向 v3。
 
     規格檔只留在本機、不在 GitHub 上（使用者於 2026-12-15 決定），檔案不在時跳過。
     """
     from shared.config import PROJECT_ROOT
 
     settings = co.TurnSettings.from_config()
-    assert settings.tutor_prompt_file.endswith("tutor_v2.md") and settings.coach_prompt_file.endswith("coach_v2.md")
+    assert settings.tutor_prompt_file.endswith("tutor_v3.md") and settings.coach_prompt_file.endswith("coach_v3.md")
     spec_path = PROJECT_ROOT / "docs/spec/architecture_profile.md"
     if not spec_path.exists():
         pytest.skip("docs/spec/architecture_profile.md 不在（只留在本機的規格檔）")
     spec = spec_path.read_text(encoding="utf-8")
-    for section, name in (("5.2", "tutor_v2"), ("5.3", "coach_v2")):
+    for section, name in (("5.2", "tutor_v2"), ("5.3", "coach_v2"), ("5.5", "tutor_v3"), ("5.6", "coach_v3")):
         block = spec[spec.index(f"### {section} {name}.md 原文"):]
         start = block.index("```text\n") + len("```text\n")
         text = block[start:block.index("\n```", start)] + "\n"

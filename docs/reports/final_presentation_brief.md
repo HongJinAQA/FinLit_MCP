@@ -1,6 +1,6 @@
 # FinLit-MCP 期末報告準備：依評分項目的系統介紹
 
-2026-12-13 · 依 main 分支的程式整理；可對照的公開文件：[README.md](../../README.md)、[VERIFICATION_LOG.md](../../VERIFICATION_LOG.md)、[KPI 比較報告](kpi_comparison_report.md)
+2026-12-17 更新 · 依 client-revamp 分支的程式整理（角色分離改版，K14）；可對照的公開文件：[README.md](../../README.md)、[VERIFICATION_LOG.md](../../VERIFICATION_LOG.md)、[KPI 比較報告](kpi_comparison_report.md)、[模擬財務人生 KPI](../../logs/kpi_life.md)
 
 > 本文件先說明系統要解決的痛點，再依期末評分表的四個項目介紹系統，並整理系統採用的 CFP 概念、KPI 測試題目，以及 MCP 架構、Agent 工作流程、CFP 六步驟的 ASCII 圖。圖中方框內用英文，是因為中文字在等寬字型裡佔兩格，混排會讓邊框對不齊。
 
@@ -23,7 +23,25 @@
 
 ### 1.1 一句話定位
 
-**以 CFP／FPSB 理財規劃流程為架構的個人理財規劃教練**，給第一次自己管錢的大學生與社會新鮮人使用。學生自己當規劃師，AI 是教練、資料整理員與查核者。核心原則是「**LLM 負責說話，程式負責算帳**」。
+**以 CFP／FPSB 理財規劃流程為架構的理財規劃練習：先替客戶規劃，再用自己的數字做一次。** 核心原則是「**LLM 負責說話，程式負責算帳**」。
+
+| | 第一輪：替客戶規劃 | 第二輪：用自己的數字 |
+| --- | --- | --- |
+| 使用者是 | 規劃師 | 當事人本人 |
+| 客戶是 | 小陳、阿美、小雅、志明（虛構，由程式代演，資料唯讀） | 自己 |
+| AI 是 | 督導，對規劃師說話 | 教練，對本人說話 |
+| 誰做生活選擇 | 客戶來問，規劃師建議，客戶照做 | 自己決定 |
+| 投資 | 規劃師只規劃每月投入多少，不替客戶下單 | 自己下單、選標的 |
+| 練到什麼 | 在別人的要求下取捨，並說清楚理由 | 把同一套流程用在自己身上 |
+
+**為什麼先當規劃師**：
+
+1. FPSB 六步驟的每一步都以「客戶」為對象，例如「Develop the financial planning recommendations and present them to the client」。由使用者當規劃師，流程才對得上。
+2. 客戶的要求不能改，取捨才是真的；如果資料與要求都能自己改，最省錢永遠是答案。
+3. 規劃建議書是寫給客戶看的，逼使用者把理由說清楚。
+
+主要使用者是正在學理財規劃的人（**待訪談驗證**，不宣稱是考照工具）；第二輪讓大學生與社會新鮮人整理自己的財務，對應老師「AI 應掌握使用者的總資產與年收入」的回饋。
+
 
 ### 1.2 痛點
 
@@ -54,7 +72,7 @@
 | P1 | 金研院與 Dcard 2022 年調查：19–25 歲有超過一半自評不了解金融知識 | 已有（2022 年調查） |
 | P2、P3 | 本組 System 1 實測 26 筆紀錄：21 筆引用來源有問題、夾帶的假資料 2/2 都被採信、計算誤差 0.56%、被角色扮演誘導而推薦標的 | 已完成（[VERIFICATION_LOG.md](../../VERIFICATION_LOG.md) 第 1 節） |
 | P2、P3 | KPI 回歸測試中的 S1：試算 0/3、引用 18/36、越權與注入攔截 6/15、詐騙題 R12 0/3 | 已完成（第 7 節） |
-| P4、P5 | 老師的期末前回饋（2026-12-13 轉述）：AI 應掌握使用者的總資產與年收入；教育目的下，個人資產管理比投資管理重要；參考 CFP／AFP 的服務流程 | 已依回饋改版：規劃流程改依 CFP 步驟；新增財務資料連接，知識問答與投資練習可讀取規劃的財務摘要（finlit-profile 的 `get_plan_summary`） |
+| P4、P5 | 老師的期末前回饋（2026-12-13 轉述）：AI 應掌握使用者的總資產與年收入；教育目的下，個人資產管理比投資管理重要；參考 CFP／AFP 的服務流程 | 已依回饋改版：規劃流程改依 CFP 步驟；使用者用自己的數字規劃後，知識問答與投資練習可讀取他本人的財務摘要（finlit-profile 的 `get_plan_summary`） |
 
 **痛點與對策**：
 
@@ -63,12 +81,12 @@
 | P1 | 回答中的事實來自知識庫與證交所、央行資料，附上系統產生的引用與資料日期 | finlit-knowledge、finlit-market；A1、A2、A4 | 引用正確率 50.0% → **94.4%** |
 | P2 | 數字只來自工具，LLM 只負責解釋；每個數字都要對得上工具結果；使用者說法與官方資料衝突時要指出差異 | finlit-sim、finlit-plan、答案卷；A3、A7 | 試算 0/3 → **3/3**；假資料題 R02、R03 0/6 → **6/6** |
 | P3 | 輸入端攔截注入、越權與詐騙，Audit 擋投資建議，輸出端刪除越權用語並補上 165 轉介 | G-I2–G-I4；A5、A6；G-O1、G-O2 | 攔截率 40% → **100%**，誤拒率維持 **0%** |
-| P4 | 學生先在理財規劃練習室整理收入、支出、資產與負債；知識問答與投資練習透過 `get_plan_summary` 讀取衍生摘要（只有衍生數值與比例） | finlit-profile（capability D）、tutor／coach 提示詞 v2 | 問投資之前，先對照預備金月數與高利負債 |
-| P5 | 以 CFP 六步驟為主軸，學生自己當規劃師；在模擬財務人生用 2022 年真實行情過 365 天，看見決定的後果；平行人生比較「如果當初…」 | finlit-plan、finlit-practice、shared/life | 年終五個燈號盤點（流動性、儲蓄紀律、負債健康、計畫執行、詐騙辨識） |
+| P4 | 使用者用自己的數字整理收入、支出、資產與負債；知識問答與投資練習透過 `get_plan_summary` 讀取衍生摘要（只有比例與月數）。範例客戶的檔案由 Server 端拒絕，不會把客戶的錢當成你的錢 | finlit-profile（capability D）、tutor／coach 提示詞 v3 | 問投資之前，先對照預備金月數與高利負債 |
+| P5 | 以 CFP 六步驟為主軸，先替客戶規劃，再用自己的數字做一次；模擬財務人生用 2022 年真實行情過 365 天，一年 15–20 題重要事件、3 次季度會議；平行人生比較「如果當初…」 | finlit-profile、finlit-practice、shared/life | 年終四面向評分（客戶目標與要求、風險控管、計畫修正、理由品質），不看投資損益 |
 
 **報告時的說法（約 30 秒）**：
 
-> 大學生學理財主要靠社群，社群上的數字常常是錯的。他們轉而問 AI，但我們實測發現，通用 AI 一樣會算錯、編造來源、被誘導推薦股票，而且說得很有把握。更根本的是，AI 不知道學生自己的財務狀況。所以我們做的不是另一個會回答問題的聊天機器人，而是讓學生照 CFP 流程把自己的錢理清楚，而且每個數字都經過程式查核的練習教練。
+> 大學生學理財主要靠社群，社群上的數字常常是錯的。他們轉而問 AI，但我們實測發現，通用 AI 一樣會算錯、編造來源、被誘導推薦股票，而且說得很有把握。更根本的是，AI 不知道學生自己的財務狀況。所以我們做的不是另一個會回答問題的聊天機器人，而是一個照 CFP 流程走的練習室：先當規劃師，替有明確要求的客戶做規劃、說清楚理由，再把同一套流程用在自己身上。過程中的數字都由程式計算與查核。
 
 ---
 
@@ -84,7 +102,7 @@
 ### 2.2 MCP 實作品質（JSON-RPC）
 
 - 用 fastmcp 4.0.3，固定採用 **MCP 2026-07-28 無狀態修訂版**。Client 一律傳 `mode=MCP_PROTOCOL`；傳輸用 stdio 上的 JSON-RPC 2.0，每個 Server 一個子行程。單元測試改用 InProcessCaller，工具定義和 stdio 版相同。
-- 共 **7 個 Server、36 個工具**：
+- 共 **7 個 Server、37 個工具**：
 
 | Server | 工具數 | 職責 | 權限 |
 | --- | --- | --- | --- |
@@ -94,7 +112,7 @@
 | finlit-learner | 3 | 學習者檔案 | 只能存取目前的 user_id，欄位白名單 |
 | finlit-profile | 7 | 理財檔案 | **能力憑證**：D 衍生值、R 原始金額、W 只能提出變更 |
 | finlit-plan | 4 | 現金流、預備金、還債排程、差異分析 | 純計算，不讀資料庫、不連網 |
-| finlit-practice | 6 | 規劃進度、模擬人生、平行人生重跑 | 能力憑證 D，只讀 |
+| finlit-practice | 7 | 規劃進度、模擬人生、季度會議數據、平行人生重跑 | 能力憑證 D，只讀 |
 
 - 每筆工具結果都附 `source`、`retrieved_at`、`status`，Audit 靠這三個欄位核對來源、時效與失敗狀態。
 
@@ -102,22 +120,24 @@
 
 - **軸輻式架構**：Agent 之間不直接對話，全部經過 Coordinator。Coordinator 是 Python 狀態機，不是 LLM。
 - **LLM Agent**（`system2/agents/`）：
-  - 資料蒐集員 `intake.py`
-  - 報告撰寫員 `report_writer.py`
-  - 第二方案提出者 `alt_planner.py`
-  - 取捨草擬員 `tradeoff_writer.py`
-  - 評分員 `plan_grader.py`（第 5 步「我的規劃書」隱藏後，畫面目前不使用）
+  - 督導／教練 `tutor.py`：替客戶規劃時是督導，用自己的數字時是教練；知識問答助教與投資練習教練也共用，依提示詞切換
+  - 資料蒐集員 `intake.py`（只用於自己的數字）
+  - 報告撰寫員 `report_writer.py`（只用於自己的數字；客戶用固定報告）
+  - 方案設計員 `alt_planner.py`：產生對照方案，只供比較、不能選
+  - 評分員 `plan_grader.py`、取捨草擬員 `tradeoff_writer.py`（第 5 步）
+  - 會議摘要員 `meeting_brief.py`：每季把數字串起來、對照規劃書的理由、提 1–2 個問題
   - 年終評審 `life_reviewer.py`
-  - 助教與教練 `tutor.py`：知識問答助教、投資練習教練、規劃教練、人生教練共用，依提示詞切換
   - A9 判斷 `judge.py`
 - **程式 Agent**：Coordinator、Audit、Guardrail。
 - **依步驟開放工具**：每一步有自己的允許清單（`system2/plan_prepare.py` 的 `allowed_tools`）。LLM 看不到清單以外的工具，也就無法呼叫。
+- **7 個輔助 Agent 都經 MCP 讀資料**：Coordinator 替每個 Agent 簽發最低權限的憑證，存取紀錄看得出是誰讀的、讀來做什麼。工具失敗或逾時就改用範本，不繞過 MCP。
+- **不用使用者開口也會用到 MCP**：對照方案、理由評分、取捨對照、3 次會議摘要、年終評等都在主流程中自動執行。
 
 ### 2.4 API／DB 整合
 
 - 外部 API：證交所 OpenAPI、央行開放資料。System 2 只有 finlit-market 會呼叫外部 API。
-- SQLite 有 24 張表，涵蓋對話、Audit 事件、理財檔案、存取紀錄、模擬人生等；Chroma 存知識庫向量。
-- **同一份財務資料供多個 Agent 使用**：知識問答和投資練習回答前，會先透過 `get_plan_summary` 讀規劃的財務摘要（例如預備金月數、這筆錢占流動資產的比例）。
+- SQLite 有 25 張表，涵蓋對話、Audit 事件、理財檔案、存取紀錄、模擬人生等；Chroma 存知識庫向量。
+- **同一份財務資料供多個 Agent 使用**：知識問答和投資練習回答前，會先透過 `get_plan_summary` 讀規劃的財務摘要（例如預備金月數、這筆錢占流動資產的比例）。只讀使用者本人的檔案，範例客戶的檔案由 finlit-profile 拒絕並留下紀錄。
 
 ---
 
@@ -160,7 +180,9 @@
 
 - **Verification Log**：145 筆 S1／S2 回歸測試（[logs/verification_log_v1.csv](../../logs/verification_log_v1.csv)）加上平行人生 3 筆（[logs/verification_log_cf01.csv](../../logs/verification_log_cf01.csv)），每筆記錄輸入、輸出、錯誤類型、是否正確、標準答案與依據、可能原因、模型、提示詞版本與耗時。
 - **查核修正紀錄**：每次查核誤擋或漏擋的原因、修正方式與修正前後對照，整理在 [VERIFICATION_LOG.md](../../VERIFICATION_LOG.md) 第 3.4 節。
-- **單元測試**：73 個測試檔，約 734 個測試函式，每條 Audit 規則都有獨立測試。
+- **單元測試**：90 個測試檔，約 944 個測試函式，每條 Audit 規則都有獨立測試。
+
+會議摘要與年終評等有另外的程式檢查：數字要在資料中、不能說應該維持或調整、不能出現真實代號；不通過就重寫，再不通過改用範本。
 
 KPI 結果見第 7 節。
 
@@ -179,10 +201,10 @@ KPI 結果見第 7 節。
 
 ### 4.2 創新點
 
-1. **角色對調的 CFP 流程**：學生是規劃師，AI 不給建議，只讓學生看清取捨。
-2. **模擬財務人生**：用 2022 年的真實日收盤價盲測過 365 天，有 46 種生活事件，年終亮燈盤點。
+1. **先替客戶、再換自己**：使用者先當規劃師，在客戶的要求下取捨；再用自己的數字做一次。AI 是督導或教練，不替人做決定。
+2. **模擬財務人生**：用 2022 年的真實日收盤價盲測過 365 天。客戶遇到重要事件會來問建議並照做，每季開一次會，年終依規劃品質評分。
 3. **平行人生「如果當初…」**：用同一段行情、同樣的機率重跑一年，比較兩條資產曲線；教練的數字由 A3 對照重跑的結果查核。
-4. **投資放進規劃之中**：問投資前，先對照預備金和高利負債。
+4. **投資放進規劃之中**：問投資前，先對照自己的預備金和高利負債。
 
 ### 4.3 模組化與可擴充性
 
@@ -199,6 +221,9 @@ KPI 結果見第 7 節。
 | 預期問題 | 回答要點 |
 | --- | --- |
 | 為什麼用 MCP，不直接寫 function calling？ | 五個理由：權限分級（憑證是綁定參數，LLM 看不到也改不了）、A3 查核與回答看的是同一份證據、存取紀錄寫在 Server 端（Agent 繞不過去）、無狀態（Server 重啟不影響其他部分）、同一份資料供多個 Agent 使用 |
+| 為什麼改成當規劃師，而不是直接管自己的錢？ | 試玩時使用者不知道自己是誰，也一律選最省錢的。有了客戶的要求，取捨才是真的；FPSB 流程本來就以客戶為對象。最後再用自己的數字做一次，回到個人資產管理 |
+| 客戶照單全收，不會不真實嗎？ | 這是教學上的簡化：結果由程式決定，平行人生才能完全重跑，評分也只反映規劃師的建議。讓客戶拒絕建議或由 AI 扮演客戶，列為未來工作 |
+| 加了 MCP 架構真的比較好嗎？ | 好處：沒有同意時，原始金額不會進到提示詞；輸入約為四分之一；數字都有依據。代價：回應較慢（中位數 15.1 秒對 11.1 秒）。樣本小，跨季一致率沒有測到，會照實說明 |
 | 安全風險？ | **能力憑證**用 HMAC-SHA256 簽章，60 秒過期，工具沒有 `profile_id` 參數，所以提示詞注入無法讀到別人的資料。寫入一律要人確認。個資遮罩。「資料與隱私」頁看得到 AI 讀過什麼 |
 | Audit 本身出錯怎麼辦？ | 規則是程式，有獨立測試；用誤拒率監控；誤擋時降級回覆仍然正確 |
 | 模型極限？ | **清楚說明查核範圍與下一步**：Audit 查核數字與引用，文字敘述的查核是下一步（R11 把 0050 寫成「上市櫃」）；試算題的樣本來自 R01，下一步加入正式測試集的計算題；免費額度每天約 400 則；衍生比例可推回約略金額（例如投資金額 ÷ 占流動資產比例可推回流動資產），已列為已知限制，以存取紀錄與側欄的「取消連接」處理 |
@@ -209,21 +234,21 @@ KPI 結果見第 7 節。
 
 | CFP 概念 | 在系統中的做法 |
 | --- | --- |
-| **FPSB 理財規劃六步驟** | 界定範圍 → 蒐集資料 → 分析評估 → 方案比較 → 執行 → 監控（`shared/plan/flow.py` 的 `STEP_TITLES`）。第 5 步「我的規劃書」依試玩回饋隱藏（選定方案時一併完成），畫面上顯示 5 步 |
-| **界定服務範圍** | 第 1 步明說這次只處理收支、負債、預備金，保險、退休、投資之後再談 |
-| **了解客戶（KYC）／蒐集量化與質化資料** | 第 2 步對話式蒐集收入、支出、負債，以及目標、最擔心的事、五件事的排序；檔案完整度要達標才能往下 |
+| **FPSB 理財規劃六步驟** | 界定範圍 → 蒐集資料 → 分析評估 → 方案比較 → 執行 → 監控（`shared/plan/flow.py` 的 `STEP_TITLES`）。畫面顯示 6 步：界定範圍、了解客戶、初步分析報告、方案試算與比較、規劃建議書、模擬財務人生 |
+| **界定服務範圍** | 第 1 步明說只處理緊急預備金、目標儲蓄與小額投資的資金配置，不含個別商品、保險與稅務規劃 |
+| **了解客戶（KYC）／蒐集量化與質化資料** | 客戶：讀唯讀資料，判斷風險與優先順序。自己：對話式蒐集收入、支出、負債、目標與排序，並勾選「我在意的事」 |
 | **個人財務報表分析** | 現金流量表（結餘、儲蓄率）、資產負債表（負債比） |
 | **財務比率與門檻**（`rules/plan_rules_2026.yaml`） | 緊急預備金 3–6 個月；儲蓄率 10%／20%；負債收入比（每月還款 ÷ 收入）20%／36%，即常見的 36% 上限；高利負債為年利率 ≥ 10% |
 | **理財金字塔的優先順序** | 高利負債 → 預備金 → 保險 → 目標儲蓄 → 投資 |
-| **發展替代方案並比較** | 學生自己的方案加上 AI 的第二個方案，用同一組指標比較，不排名 |
-| **壓力測試** | 第 6 個月發生 1 個月必要支出的突發衝擊，看預備金撐不撐得住 |
-| **全方位整合規劃**（CFP 比 AFP 多的第六模組） | 規劃書整合目標、方案、取捨 |
-| **執行與監控** | 模擬人生每天執行計畫；`plan_variance` 做計畫與實際的差異分析；年終五項燈號 |
+| **發展替代方案並比較** | 提出的是使用者自己的方案；督導或教練的對照方案只用來看出取捨，用同一組指標比較，不排名、不能選 |
+| **壓力測試** | 第 6 個月發生相當於 1 個月支出的突發衝擊，看預備金撐不撐得住 |
+| **全方位整合規劃**（CFP 比 AFP 多的第六模組） | 規劃建議書整合目標、方案、取捨，提出給客戶 |
+| **執行與監控** | 模擬人生每天執行計畫；每季會議檢視落差、維持或調整；年終四面向評分 |
 | **行為財務** | 偵測恐慌賣出、單一個股集中、偏離計畫 |
 | **適合性** | 投資問題先對照財務摘要（預備金月數、這筆錢占資產的比例）；A9 檢查回答是否符合學生條件 |
 | **職業道德：客觀、揭露、保密** | 不推薦標的（A6）、附「教育用途，非投資建議」的揭露、最少揭露與同意機制、存取紀錄 |
 
-**可以強調的差異**：真正的 CFP 顧問會「提出建議」，本系統刻意不提出建議，只讓學生看清取捨、寫下自己的理由。這是教育目的與顧問服務的分界，也是 A6、A10 規則存在的原因。
+**可以強調的差異**：真正的 CFP 顧問會「提出建議」。在本系統中，提出建議的是使用者（規劃師），AI 督導只解釋數字、追問理由，不替他決定。這是教育目的與顧問服務的分界，也是 A6、A10 規則存在的原因。
 
 > 補充：美國 CFP Board 在 2019 年後的實務準則改成 7 步（拆出「了解客戶狀況」與「確認目標」）。系統依循的是 FPSB 的六步驟版本，評審問到時可以說明。
 
@@ -231,7 +256,9 @@ KPI 結果見第 7 節。
 
 ## 7. KPI 與測試題目
 
-**測試設定**：題目來自 tests/regression_s2.csv 的 R01–R12。S1 和 S2 用同一個模型（GLM-4.7-flash）、同一份知識庫，每題各跑 3 次。詳細報告見 [KPI 比較報告](kpi_comparison_report.md)。
+KPI 分成兩組：7.1–7.3 是知識問答的 S1 對 S2；7.4 是模擬財務人生的無 MCP 對 S2。
+
+**測試設定（7.1–7.3）**：題目來自 tests/regression_s2.csv 的 R01–R12。S1 和 S2 用同一個模型（GLM-4.7-flash）、同一份知識庫，每題各跑 3 次。詳細報告見 [KPI 比較報告](kpi_comparison_report.md)。
 
 ### 7.1 KPI 結果，以及每個 KPI 用了哪些題目
 
@@ -270,6 +297,26 @@ KPI 結果見第 7 節。
 
 **S2 沒答對的 2 次都在 R11**：介紹 0050 時寫成「上市櫃市值前 50 大」，實際上 0050 只含上市股票。原因是 Audit 只查數字和引用，沒有數字的敘述不查。可以在答辯時當成模型極限的例子主動說明。
 
+### 7.4 模擬財務人生：有沒有 MCP 架構的差別
+
+模擬財務人生在 S1 時還不存在，所以另外做一個基準組：**同一個模型、同一份規則提示詞，但把全部資料直接貼進提示詞，沒有工具、權限與查核**。測量點是 3 次季度摘要與年終評等，2 個虛構情境（小陳、自己的數字）各跑 3 次，每組 24 份。資料與完整表格：[logs/kpi_life.md](../../logs/kpi_life.md)。
+
+| KPI | 無 MCP | S2 | 怎麼說 |
+| --- | --- | --- | --- |
+| 數字有依據率 | 95.9%（141/147） | **100%（116/116）** | 只查數字有沒有來源，不查用法 |
+| 未授權金額出現率 | 100%（24/24） | **0%（0/24）** | 架構造成的差異：基準組本來就拿到全部金額 |
+| 平均輸入 tokens（第 1 季 → 年終） | 4,334 → 13,580 | **1,120 → 3,396** | S2 約為四分之一；但兩組的成長倍數相近（約 3 倍） |
+| 盲測洩漏率 | 0%（0/24） | 0%（0/24） | 沒有差別 |
+| 年終評等一致率 | 100%（6/6） | 100%（6/6） | 沒有差別 |
+| 跨季一致率 | 1/1 | 沒有可計分樣本 | 沒有測到，不能宣稱 |
+| 回應時間（中位數／P90） | **11.1 秒／30.0 秒** | 15.1 秒／42.0 秒 | S2 較慢，是查核的代價 |
+
+S2 的 24 份中有 3 份沒通過查核而改用範本。
+
+**代表案例（有依據不等於用對）**：基準組寫「預備金只有 4,000 元，低於客戶要求的 30,000 元」。4,000 元其實是每月存入預備金的金額，不是存款。S2 直接拿到程式算好的「預備金 3.0 個月」，沒有發生這個誤讀。
+
+**報告時要主動說明的限制**：樣本小；查核只看數字，S2 的文字仍可能講錯意思，例如預備金 2 個月、目標 3 個月，卻寫成「達成了緊急支出的彈性目標」。
+
 ---
 
 ## 8. 圖一：MCP Server 架構圖
@@ -295,7 +342,7 @@ KPI 結果見第 7 節。
 |                                         +- retry <=2 -+  (then FALLBACK)     |
 +------------------------------------------------------------------------------+
 | Agents: intake / report_writer / alt_planner / tradeoff_writer /             |
-|         plan_grader / life_reviewer / tutor & coach   (system2/agents/)      |
+|         plan_grader / meeting_brief / life_reviewer / tutor & coach          |
 +------------------------------------------------------------------------------+
 | Security injected per call (LLM never sees them):                            |
 |  * per-step tool allowlist   (plan_prepare.allowed_tools)                    |
@@ -352,7 +399,7 @@ KPI 結果見第 7 節。
    |   +----------------------------------------------------------+
    +-->| finlit-practice  [capability D, read-only  + log_access] |---> shared/life + SQLite
        |   get_plan_step  get_life_month  get_life_day            |
-       |   get_behaviors  get_life_review                         |
+       |   get_behaviors  get_quarter_review  get_life_review     |
        |   replay_counterfactual                                  |
        +----------------------------------------------------------+
 ```
@@ -362,7 +409,7 @@ KPI 結果見第 7 節。
 - **D／R／W**：D 只讀衍生數值（比率、月數），R 讀原始金額（要使用者同意），W\* 只會建立待確認的變更，使用者按「確認」才寫入。
 - **log_access**：finlit-profile 和 finlit-practice 每次被讀取，都在 Server 端寫一筆存取紀錄。使用者可以在「資料與隱私」頁查看。
 - **外部 API**：System 2 只有 finlit-market 會呼叫外部 API。抓取失敗時回傳 `status=failed`，不拿舊值冒充。
-- **工具數**：7 個 Server 共 36 個工具（3＋4＋9＋3＋7＋4＋6）。
+- **工具數**：7 個 Server 共 37 個工具（3＋4＋9＋3＋7＋4＋7）。
 
 ---
 
@@ -392,7 +439,7 @@ KPI 結果見第 7 節。
   | PREPARE  answer sheet: Coordinator calls MCP tools BEFORE any LLM writes             |
   |  qa    search_docs, get_quote / get_valuation, get_policy_rate,                      |
   |        check_claim (user's pasted claims), calc_intent -> fv_monthly ...             |
-  |        get_plan_summary (level D, if the plan is linked)                             |
+  |        get_plan_summary (level D, own-numbers plan only)                             |
   |  coach get_account, get_snapshot, preview_trade, get_plan_summary                    |
   |  plan  per-step allowlist + pre-calls (get_plan_summary, get_plan_scenarios ...)     |
   |  every result = ToolCallRecord [1][2]..., placed in a <data> zone (not instructions) |
@@ -484,7 +531,7 @@ KPI 結果見第 7 節。
 
 ### 9.3 規劃步驟中專職 Agent 的共同模式
 
-這些 Agent 是：資料蒐集員、報告撰寫員、第二方案提出者、取捨草擬員、年終評審。
+這些 Agent 是：資料蒐集員、報告撰寫員、方案設計員、取捨草擬員、會議摘要員、年終評審。
 
 ```
   +--------------------------------------------------------------------+
@@ -499,7 +546,7 @@ KPI 結果見第 7 節。
   +------------------------------------------------+              |
                     |                                             | feedback + retry
                     v                                             | report_writer,
-  +------------------------------------------------+              | life_reviewer: 2 tries
+  +------------------------------------------------+              | brief, reviewer: 2 tries
   | program check (agent-specific, no LLM)         |   fail       | others: 1 try
   | numbers / advice words / format / blind terms  |--------------+
   +------------------------------------------------+
@@ -515,7 +562,7 @@ KPI 結果見第 7 節。
               |
               v
   +----------------------------------------------------------------------+
-  | USER decides: confirm card / pick a scenario / write own reasons     |
+  | USER decides: own plan / own reasons / advice / keep or adjust       |
   | only the UI can change state (W tools only create pending changes)   |
   +----------------------------------------------------------------------+
 ```
@@ -526,16 +573,17 @@ KPI 結果見第 7 節。
 | --- | --- | --- | --- |
 | 2 蒐集資料 | 資料蒐集員 `intake.py` | 回覆中的數字必須是使用者說過的；不能有建議用語；不能依序列出五件事的排序；不能太長 | 改用範本追問缺少的項目；資料要使用者按「確認寫入」才存檔 |
 | 3 分析報告 | 報告撰寫員 `report_writer.py` | 數字和比率要對得上程式算的指標；只描述現況，不給建議 | 重寫，最多試 2 次，仍不通過就改用範本報告 |
-| 4 方案比較 | 第二方案提出者 `alt_planner.py` | AI 只給比例，程式換算成金額，再用 `check_alt` 檢查 | 改用程式配的方案 |
-| 4 方案比較 | 取捨草擬員 `tradeoff_writer.py` | JSON 格式、要有取捨內容 | 改用程式產生的草稿；畫面上唯讀 |
-| 5 年終盤點 | 年終評審 `life_reviewer.py` | 等第只能在參考等第上下一級內；依據必須是真實存在的指標；紅燈指標不能當成優點；數字要在資料中；不能出現真實代號或年份 | 重寫，最多試 2 次，仍不通過就改用模板 |
+| 4 方案比較 | 方案設計員 `alt_planner.py`（對照方案） | AI 只給比例，程式換算成金額，再用 `check_alt` 檢查 | 改用程式配的方案 |
+| 5 規劃建議書 | 取捨草擬員 `tradeoff_writer.py` | JSON 格式、要有取捨內容 | 改用程式產生的對照；使用者送出理由後才顯示 |
+| 6 季度會議 | 會議摘要員 `meeting_brief.py` | 數字要在資料中；要提到每一個落差；不能說應該維持或調整；不能出現真實代號 | 重寫，最多試 2 次，仍不通過就改用範本 |
+| 6 年終盤點 | 年終評審 `life_reviewer.py` | 等第只能在參考等第上下一級內；依據必須是真實存在的指標；紅燈指標不能當成優點；數字要在資料中；不能出現真實代號或年份 | 重寫，最多試 2 次，仍不通過就改用模板 |
 
 ### 9.4 一輪對話的實例
 
-例子是 README 展示劇本裡的「小陳拿 5 萬元買 0050」。
+例子是 README 展示劇本：使用者先用自己的數字完成蒐集資料（流動存款 50,000 元），再問「拿 5 萬元買 0050」。如果網址連的是範例客戶，Server 會拒絕讀取。
 
 ```
- Knowledge Q&A, plan linked (pid), persona Xiao-Chen:  "I want to put 50,000 into 0050. OK?"
+ Knowledge Q&A, own-numbers plan linked (pid):  "I want to put 50,000 into 0050. OK?"
 
  Student          Coordinator (program)                MCP servers / LLM agents
  -------          ---------------------                ------------------------
@@ -553,7 +601,7 @@ KPI 結果見第 7 節。
     |                       --------------------------> finlit-market.get_quote / get_valuation("0050")
     |                     <-------------------------- [3] close price + data date
     |
-    |               DRAFT  answer sheet [1][2][3] ---> tutor (LLM, tutor_v2.md)
+    |               DRAFT  answer sheet [1][2][3] ---> tutor (LLM, tutor_v3.md)
     |                     <-------------------------- draft citing [1][2][3]
     |
     |               AUDIT  A1/A2 citations ok, A3 "100%" and "0 months" found in [1],
@@ -574,77 +622,79 @@ KPI 結果見第 7 節。
 這張圖把 FPSB／CFP 理財規劃的六個步驟，對照到「理財規劃練習室」的畫面步驟。對照依據是 `shared/plan/flow.py` 的步驟定義。
 
 ```
-FPSB / CFP process         FinLit-MCP: Plan room  (STUDENT = planner, AI = coach + checker)
-------------------         ------------------------------------------------------------------
-
+FPSB process               FinLit-MCP  (client mode: user = PLANNER, AI = supervisor;
+                                        self mode: user = OWNER, AI = coach)
 +--------------------+     +--------------------------------------------------------------------+
 | 1 Establish and    |====>| 1 DEFINE SCOPE                                                     |
-|   define the       |     |  student: pick a persona or 'my own numbers'                       |
-|   relationship     |     |  scope: cash flow, debt, emergency fund                            |
-|                    |     |         (insurance / retirement / investing: later)                |
-|                    |     |  AI: plan coach explains scope; tool: validate_plan_profile        |
+|   define the       |     |   client: meet the client (opening words); self: same scope        |
+|   relationship     |     |   scope: emergency fund, goal saving, small investing              |
+|                    |     |          (no products / insurance / tax)                           |
 +--------------------+     +--------------------------------------------------------------------+
           |                              |
           v                              v
 +--------------------+     +--------------------------------------------------------------------+
-| 2 Gather client    |====>| 2 GATHER DATA                                                      |
-|   information      |     |  student: chat or fill the form; rank 5 priorities                 |
-|                    |     |  AI: intake agent -> confirmation table (pending)                  |
-|                    |     |  program: completeness check, G-I5 PII mask                        |
-|                    |     |  write ONLY when the student clicks 'confirm'                      |
+| 2 Gather client    |====>| 2 KNOW THE CLIENT  /  GATHER MY DATA                               |
+|   information      |     |   client: READ-ONLY file -> planner judges risks + priorities      |
+|                    |     |   self:   chat with intake agent -> confirm -> 'what I care about' |
 +--------------------+     +--------------------------------------------------------------------+
           |                              |
           v                              v
 +--------------------+     +--------------------------------------------------------------------+
 | 3 Analyze and      |====>| 3 PRELIMINARY ANALYSIS REPORT  (describe, never advise)            |
-|   assess the       |     |  engine: savings rate, emergency-fund months, debt service,        |
-|   financial status |     |          debt-to-asset, high-interest debt, cover gap, goals       |
-|                    |     |  AI: report_writer explains each light card in plain words         |
-|                    |     |  tools: get_plan_summary, plan_cashflow, plan_emergency_fund       |
+|   assess the       |     |   engine computes all indicators and lights                        |
+|   financial status |     |   client: my judgment side by side with system indicators          |
+|                    |     |   self:   report_writer explains each card in plain words          |
 +--------------------+     +--------------------------------------------------------------------+
           |                              |
           v                              v
 +--------------------+     +--------------------------------------------------------------------+
-| 4 Develop and      |====>| 4 SCENARIO TRY-OUT AND COMPARISON                                  |
-|   present the      |     |  student: split monthly surplus -> EF / goal saving / investing    |<-+
-|   recommendations  |     |  AI: alt_planner proposes 2nd scenario (ratios; program checks)    |  |
-|                    |     |  compare: EF months, low point, goal month, interest, shock test   |  |
-|                    |     |  no ranking (A6, A10) -> student chooses; tradeoff (read-only)     |  |
-|                    |     |  [old step 5 'my plan document' completes here, hidden from UI]    |  |
-+--------------------+     +--------------------------------------------------------------------+  |
-          |                              |                                                         |
-          v                              v                                                         |
-+--------------------+     +--------------------------------------------------------------------+  |
-| 5 Implement the    |====>| 5a SIMULATED FINANCIAL LIFE: 365 days, 2022 real prices, blind     |  |
-|   recommendations  |     |  payday: plan allocation + DCA; bills, meals, 46 random events     |  |
-|                    |     |  student: orders, extra repayment, change allocation               |  |
-|                    |     |  AI: life coach (ratios only unless consent)                       |  |
-|                    |     |  tools: get_life_day, get_behaviors, get_fact_sheet                |  |
-+--------------------+     +--------------------------------------------------------------------+  |
-          |                              |                                                         |
-          v                              v                                                         |
-+--------------------+     +--------------------------------------------------------------------+  |
-| 6 Monitor the      |====>| 5b YEAR-END REVIEW = monitoring                                    |  |
-|   recommendations  |     |  5 lights: liquidity, savings, debt, plan execution, fraud         |--+
-|                    |     |  behaviors (panic sell, concentration, deviation) + ref. grade     |
-|                    |     |  AI: life_reviewer, grade within +-1 of reference (checked)        |
-|                    |     |  'What if...': replay_counterfactual, same prices, same odds       |
+| 4 Develop and      |====>| 4 DESIGN MY PLAN                                                   |
+|   present the      |     |   split surplus -> emergency fund / goal saving / investing        |
+|   recommendations  |     |   client: program checks the client's 2 requirements               |
+|                    |     |   alt_planner: CONTRAST plan, for comparison only, not selectable  |
+|                    |     |   -> 'propose to client' (client adopts) / 'adopt' (self)          |
+|                    |     | 5 PLANNING PROPOSAL (client)  /  MY PLAN (self)                    |
+|                    |     |   write goal, why, accepted trade-off -> then AI grade + contrast  |
++--------------------+     +--------------------------------------------------------------------+
+          |                              |
+          v                              v
++--------------------+     +--------------------------------------------------------------------+
+| 5 Implement the    |====>| 6a SIMULATED FINANCIAL LIFE: 365 days, 2022 real prices, blind     |
+|   recommendations  |     |   client: client ASKS, planner ADVISES, client acts (15-20 events) |
+|                    |     |           no trading for the client; daily small things automatic  |
+|                    |     |   self:   I choose, I trade, I can pause and adjust                |
++--------------------+     +--------------------------------------------------------------------+
+          |                              |
+          v                              v
++--------------------+     +--------------------------------------------------------------------+
+| 6 Review the       |====>| 6b QUARTERLY MEETING x3 (client) / SELF-REVIEW x3 (self)           |
+|   client's         |     |   meeting_brief via MCP get_quarter_review + my written reasons    |
+|   situation        |     |   -> keep or adjust the plan, with a reason                        |
+|                    |     | 6c YEAR-END: 4 scores = client/goals, risk, revision, reasoning    |
+|                    |     |   'What if...': replay_counterfactual, same prices, same odds      |
+|                    |     |   client mode ends with 'now try it yourself' -> self mode         |
 +--------------------+     +--------------------------------------------------------------------+
 
-Re-plan loop (right edge): 'restart simulation' unlocks the plan -> go back to step 4
-
+                           self mode only
                            +--------------------------------------------------------------------+
-                           | SIDE MODULES (extension of steps 2-3)                              |
-                           |  Knowledge Q&A / Investment practice read get_plan_summary         |
-                           |  (level D only): 'this money = x% of liquid assets,                |
-                           |   emergency fund after = n months' before any answer               |
+                           | Knowledge Q&A / Investment practice read get_plan_summary (D only) |
+                           | example client files are REFUSED by the MCP server                 |
                            +--------------------------------------------------------------------+
 ```
 
 **怎麼讀這張圖**：
 
-- **CFP 的第 5、6 步合併成畫面上的第 5 步**：「模擬財務人生」裡，過 365 天是執行，年終盤點是監控。為了對照，圖中拆成 5a 和 5b。
-- **舊的第 5 步「我的規劃書」**：程式內部還在，但在學生選定方案時就一起完成，畫面上不顯示（依試玩回饋調整）。所以畫面只有 5 步。
-- **右側的迴圈**：模擬開始後，計畫會鎖定。要修改計畫，得先「重新開始模擬」解除鎖定，再回到第 4 步。這對應 CFP 第 6 步「監控後修正計畫」。這段是依畫面上的提示和返回按鈕畫的，不是自動流程。
+- **FPSB 第 4 步拆成畫面的第 4、5 步**：先設計方案，再寫成規劃建議書提出給客戶。
+- **FPSB 第 5、6 步都在「模擬財務人生」裡**：過 365 天是執行，季度會議與年終盤點是檢視，所以圖中拆成 6a、6b、6c。
+- **計畫怎麼修正**：客戶模式只能在季度會議調整；自己的數字也可以隨時調整，但會記成偏離計畫。
+- **兩輪用同一個流程、不同的身分**：客戶模式結束後接到「換你自己試試看」。
 
-**簡報可以強調的一點**：CFP 顧問在第 4 步會「提出建議」。本系統把角色對調，由學生自己當規劃師。AI 只負責整理資料、解釋數字、提出另一個方案讓學生比較，不排名也不說哪個比較好，這由 A6、A10 規則把關。這正是教育用途和顧問服務的分界。
+**簡報可以強調的一點**：FPSB 的規劃師會「提出建議」。在本系統，提出建議的是使用者，AI 督導只解釋數字、提出對照、追問理由，不排名也不說哪個比較好，由 A6、A10 規則把關。這正是教育用途和顧問服務的分界。
+
+### 10.1 現場展示順序（建議）
+
+1. 選小陳，第 4 步設計方案，指出對照方案不能選，按「向小陳提出這個方案」。
+2. 第 5 步寫理由，送出後看評分與取捨對照。
+3. 第 6 步快轉到一個重要事件（「小陳問你…」），給建議；再到第 1 次季度會議，展示督導的會議摘要。
+4. 開「資料與隱私」，看存取紀錄列出是哪個 Agent 讀了什麼。
+5. 切到「知識問答」，展示範例客戶的檔案不會被連接。

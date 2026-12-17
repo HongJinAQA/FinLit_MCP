@@ -26,6 +26,15 @@ profile:
   goal_invest_monthly: 10000
   goals:
     - {name: 小孩教育金, amount: 200000, months: 36}
+client:
+  background: 志明和配偶在台中市上班，有一個上幼兒園的小孩，每月付房貸。兩個人都沒有商業保險，想替小孩存教育金。
+  opening: 家裡開銷大，我們希望手邊有足夠的現金，小孩的錢也不能斷。
+  values: [family, health]
+  spending: middle
+  dca_code: "0050"            # 定期定額標的（版本 2 的 ETF A，市值型；D-199）
+  requirements:
+    - {id: cash_floor, kind: min_cash, amount: 120000, text: "家裡的存款至少留 120,000 元"}
+    - {id: education, kind: slot_min, slot: goal, amount: 5000, text: "每月至少存 5,000 元當小孩教育金"}
 event_rate: 0.35
 events:
   - {id: kid_sick, type: expense_shock, amount: -15000, text: "小孩住院自費 15,000 元。"}

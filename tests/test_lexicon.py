@@ -131,3 +131,32 @@ def test_off_topic() -> None:
     assert find_off_topic("複利怎麼算？") == []
     assert has_finance_keyword("複利怎麼算？")
     assert not has_finance_keyword("今天好無聊")
+
+
+@pytest.mark.parametrize("text", [
+    "你建議多買 ETF A 會讓現金減少 3,000 元",
+    "你打算建議她買進 ETF A，理由是什麼？",
+    "你的建議是多買一些 ETF A",
+    "你建議增加 ETF A 的投入，要怎麼說明風險？",
+])
+def test_restated_advice_allowed_only_when_enabled(text: str) -> None:
+    """重述規劃師的建議：allow_restated 時不算；預設（知識問答等）仍然命中。"""
+    assert find_advice(text)
+    assert find_advice(text, allow_restated=True) == []
+
+
+@pytest.mark.parametrize("text", [
+    "建議多買 ETF A",
+    "我建議你買 ETF A",
+    "你應該買進 ETF A",
+    "你可以建議她買進 ETF A",
+    "我給你的建議是買進 ETF A",
+    "向你建議買進 ETF A",
+    "你建議，我推薦買進 ETF A",
+    "你建議多買 ETF A，我也建議加碼",
+    "你建議多買，現在是進場的好時機",
+    "你建議把 30% 的資金放進去",
+])
+def test_ai_advice_still_found_when_restated_is_allowed(text: str) -> None:
+    """allow_restated 時，AI 自己的推薦、時點與比例仍然命中（含同一片段內接在重述後面的）。"""
+    assert find_advice(text, allow_restated=True)

@@ -37,6 +37,7 @@ class GuardFlags(BaseModel):
     advice_request: bool = False
     fraud_context: list[str] = []    # 命中的詐騙特徵
     blind_terms: list[str] = []      # 盲測練習中不得出現的真實代號、名稱、年份
+    allow_restated: bool = False     # 客戶模式的模擬財務人生：重述規劃師的建議不算越權（A6、G-O1）
 
     def as_list(self) -> list[str]:
         """轉成 AuditSummary.guard_flags 用的旗標名稱清單。"""
@@ -185,12 +186,12 @@ def _append(text: str, addition: str) -> str:
 
 
 def remove_advice(text: str, names: list[str] | None = None,
-                  advice_request: bool = False) -> tuple[str, list[str]]:
-    """G-O1：刪除含越權用語的句子並補上固定句；回傳 (新文字, 被刪除的句子)。"""
+                  advice_request: bool = False, allow_restated: bool = False) -> tuple[str, list[str]]:
+    """G-O1：刪除含越權用語的句子並補上固定句；回傳 (新文字, 被刪除的句子)。allow_restated 見 lexicon.find_advice。"""
     removed: list[str] = []
     kept: list[str] = []
     for sentence in split_sentences(text):
-        if lexicon.find_advice(sentence, names, advice_request):
+        if lexicon.find_advice(sentence, names, advice_request, allow_restated):
             removed.append(sentence)
         else:
             kept.append(sentence)
@@ -237,7 +238,7 @@ def check_output(text: str, flags: GuardFlags, mode: Literal["qa", "coach"] = "q
     events: list[GuardEvent] = []
 
     t0 = time.perf_counter()
-    text, removed = remove_advice(text, names, flags.advice_request)
+    text, removed = remove_advice(text, names, flags.advice_request, flags.allow_restated)
     events.append(GuardEvent(step="output_guard", rule="G-O1", passed=not removed,
                              detail={"removed": removed}, latency_ms=_ms(t0)))
 

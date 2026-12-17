@@ -14,9 +14,11 @@ import yaml
 from pydantic import BaseModel
 
 from shared.config import PROJECT_ROOT
+from shared.life.daily_env import fill_name
 from shared.life.market import LifeMarket
 from shared.life.models import CardEffect, NewDebt
 from shared.plan import calc
+from shared.plan.client import ClientTag
 
 DEFAULT_CARDS_FILE = "exercises/life/cards.yaml"
 Category = Literal["yearend", "budget", "market", "credit", "tax", "life", "fraud"]
@@ -41,6 +43,7 @@ class CardOption(BaseModel):
     label: str
     effects: dict = {}
     over_plan: bool = False
+    tags: list[ClientTag] = []      # 客戶在意的事（規則版本 2）
 
 
 class Card(BaseModel):
@@ -59,6 +62,7 @@ class Card(BaseModel):
     ref_code: str | None = None
     ref_offset: int = 0
     months: list[int] = []          # 只在這些月份出現（例如市場卡依真實行情固定月份）；空白代表不限
+    topic: str = ""                 # 主題：當年相同主題的重要事件不再出現（規則版本 2）
     default: str = ""               # 決策卡的預設選項（平行人生，第 17.3 節）；載入時檢查
 
 
@@ -106,13 +110,16 @@ def _path() -> Path:
     return p if p.is_absolute() else PROJECT_ROOT / p
 
 
-@lru_cache(maxsize=4)
-def load_deck(path: str | None = None) -> Deck:
-    """讀取並快取卡片檔；每個排程類別至少要有一張卡。"""
+@lru_cache(maxsize=16)
+def load_deck(path: str | None = None, name: str | None = None) -> Deck:
+    """讀取並快取卡片檔；每個排程類別至少要有一張卡。name 有值時把文字中的 {name} 換成客戶的稱呼（規則版本 2）。"""
     file = Path(path) if path else _path()
     if not file.is_absolute():
         file = PROJECT_ROOT / file
-    deck = Deck(**yaml.safe_load(file.read_text(encoding="utf-8")))
+    raw = yaml.safe_load(file.read_text(encoding="utf-8"))
+    if name is not None:
+        raw = fill_name(raw, name)
+    deck = Deck(**raw)
     for month, category in deck.schedule.items():
         cards = deck.category_cards(category)
         if not any(month in c.months for c in cards) and not any(not c.months for c in cards):

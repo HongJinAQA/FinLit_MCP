@@ -108,6 +108,7 @@ def year(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Year]:
         use_temp_config(mp, tmp_path_factory.mktemp("replay"))
         load_config.cache_clear()
         plan_service.clear_cache()
+        mp.setattr(daily, "ENGINE_VERSION", 1)      # 舊規則的重跑；版本 2 見 tests/test_life_v2_service.py
         pid = ready_for_life("plan_xiaochen")
         daily.start_daily(pid, "0050")
         done = _play_year(pid)

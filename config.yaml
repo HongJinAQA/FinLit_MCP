@@ -65,9 +65,9 @@ coach:
 # ---------- System 2（架構書 v3 第 4 節） ----------
 system: "S1"                 # S1 或 S2：app 與批次腳本的預設；批次腳本用 --system 覆寫
 system2:
-  prompt_version: "s2-v2"            # v2：知識問答與投資練習讀取規劃的財務摘要（docs/spec/architecture_profile.md）
-  tutor_prompt_file: "system2/prompts/tutor_v2.md"
-  coach_prompt_file: "system2/prompts/coach_v2.md"
+  prompt_version: "s2-v3"            # v3：加上範例客戶檔被拒絕時的說明（docs/spec/architecture_profile.md 第 5.4 節，D-217）
+  tutor_prompt_file: "system2/prompts/tutor_v3.md"
+  coach_prompt_file: "system2/prompts/coach_v3.md"
   judge_prompt_file: "system2/prompts/judge_a9_v1.md"
   max_tool_rounds: 1
   max_retries: 2             # Audit 不通過時的重寫次數
@@ -118,6 +118,7 @@ plan:
   stream: true                # 不需要工具的回答以逐句查核串流輸出
   tool_timeout_s: 2.0         # 預先呼叫的單一工具時間預算
   search_timeout_s: 3.0       # 知識檢索（含 Cloudflare embedding）時間預算，逾時略過
+  helper_timeout_s: 5         # 6 個輔助 Agent 經 MCP 準備資料的總時間預算，逾時改用範本（不含 Server 第一次啟動）
   rate_limit_per_min: 10      # 每個 profile 每分鐘最多教練訊息數
   breaker_threshold: 3        # LLM 連續失敗幾次後斷路
   breaker_cooldown_s: 30
@@ -131,20 +132,33 @@ plan:
   report_max_reruns: 3          # 報告「重新產生」每個檔案版本最多幾次
   scenario_horizon_months: 60   # 方案比較的試算月數（找出達成月份用）
   # 第二輪試玩回饋（docs/spec/architecture_daily.md 第 16.8 節）
-  alt_prompt_file: "system2/prompts/plan_alt_v2.md"            # 方案設計員：AI 提出第二個方案
+  alt_prompt_file: "system2/prompts/plan_alt_self_v1.md"       # 方案設計員：self 模式的對照方案（architecture_client.md 第 17.2 節；v2 保留）
   tradeoff_prompt_file: "system2/prompts/plan_tradeoff_v1.md"  # 取捨草擬員
   alt_max_reruns: 3              # 每個「你的方案」最多請 AI 重新提出幾次
+  # 替客戶規劃時第 1–5 步的提示詞（docs/spec/architecture_client.md 第 6 節）；用自己的數字時沿用上面各檔
+  client_prompts:
+    version: "plan-v4"            # K9：方案設計員改用對照方案的 plan_alt_v4（第 11.2 節）
+    coach: "system2/prompts/plan_coach_v3.md"
+    report: "system2/prompts/plan_report_v2.md"
+    alt: "system2/prompts/plan_alt_v4.md"   # 對照方案（第 17.1 節；v3 保留）
+    tradeoff: "system2/prompts/plan_tradeoff_v2.md"
+    grader: "system2/prompts/plan_grader_v4.md"
 # ---------- 模擬財務人生（docs/spec/architecture_life.md） ----------
 life:
   history_dir: "data/history"           # 2022 年真實行情（scripts/fetch_history.py 下載），直接讀 CSV、不匯入資料庫
   market_file: "exercises/life/market.yaml"
   cards_file: "exercises/life/cards.yaml"
   rules_file: "rules/life_rules_2026.yaml"
-  coach_prompt_file: "system2/prompts/life_coach_v2.md"   # C2：加上平行人生的規則 11、12（v1 保留）
+  coach_prompt_file: "system2/prompts/life_coach_v2.md"   # C2：加上平行人生的規則 11、12（v1 保留）；self 模式與舊存檔（版本 1）用
+  client_coach_prompt_file: "system2/prompts/life_coach_v4.md"   # 客戶模式（版本 2 或還沒開始，architecture_client.md 第 17.3 節；v3 保留不用）
   counterfactual_tool: true             # 平行人生（第 17 節）；false 時教練沒有 replay_counterfactual（只給展示腳本的 A、A′ 組）
   counterfactual_timeout_s: 10.0        # 預先呼叫 replay_counterfactual 的時間預算；重跑兩條一年的路線，plan.tool_timeout_s 的 2 秒不夠（D-117）
   review_prompt_file: "system2/prompts/life_review_v2.md"
   review_max_reruns: 3                  # 年終 AI 評等每輪最多重跑次數
+  # 季度會議摘要員（architecture_client.md 第 13 節）：客戶模式為督導、self 模式為教練的自我檢視摘要（D-192）
+  meeting_brief_prompt_file: "system2/prompts/meeting_brief_v1.md"          # 客戶模式（第 17.4 節）
+  meeting_brief_self_prompt_file: "system2/prompts/meeting_brief_self_v1.md"  # self 模式（第 17.5 節）
+  self_coach_prompt_file: "system2/prompts/life_coach_self_v1.md"   # 版本 2 的 self 模式（D-214）
   # 每日人生（docs/spec/architecture_daily.md 第 12 節）
   daily_env_file: "exercises/life/daily_env.yaml"   # 台灣生活環境：城市物價、三餐、日用品、節日、發票、事件
   people_file: "exercises/life/people.yaml"         # 練習角色的職業、城市、通勤、發薪日、三節獎金
@@ -156,3 +170,11 @@ life:
   fast_forward_max_days: 31             # 「快轉到下一個事件」最多前進幾天
   feed_days: 60                         # 流水帳（捲簾）顯示最近幾天
   chart_days: 120                       # 走勢圖顯示最近幾個交易日（含第 1 天以前的前導行情）
+  # 規則版本 2（docs/spec/architecture_client.md 第 4.1 節）：新的模擬用這些檔案；舊存檔（版本 1）用上面的
+  v2:
+    events_file: "exercises/life/events_2026_2.yaml"   # 取代 daily_env_file 的事件，其餘沿用
+    cards_file: "exercises/life/cards_2026_2.yaml"
+    market_file: "exercises/life/market_2026_2.yaml"   # 只有 ETF A、B、D；盲測詞仍用 market_file
+    rules_file: "rules/life_rules_2026_2.yaml"         # 含四個評分面向的配分（scoring）
+    review_prompt_file: "system2/prompts/life_review_v3.md"   # 版本 2 客戶模式的年終評等；版本 1 用上面的 v2
+    review_self_prompt_file: "system2/prompts/life_review_self_v1.md"   # 版本 2 self 模式的年終評等（K12）
