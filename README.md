@@ -6,6 +6,9 @@
 > ⚠️ **For education and research only. Not investment, financial or tax advice.** Practice uses virtual money and fictional personas; market data is historical. Knowledge-base rules follow official sources as of each document's verification date; for the latest rules, refer to the official announcements.
 > **本專案僅供教學與研究使用，不構成投資、理財或稅務建議。** 練習使用虛擬資金與虛構角色，行情為歷史資料；知識庫內容以各文件標示的查證日期為準，最新規定以官方公告為準。
 
+> 📌 **This README describes the `client-revamp` branch**, the current version, which is not merged into `main` yet. Section 3 clones that branch; the code on `main` is the previous version.
+> **本 README 說明的是 `client-revamp` 分支的最新版本**，目前還沒合併到 `main`。第 3 節的指令會下載這個分支；`main` 上的程式是前一版。
+
 | Document 文件 | Content 內容 |
 | --- | --- |
 | [VERIFICATION_LOG.md](VERIFICATION_LOG.md) | AI verification log: System 1 defects → System 2 checks → before/after evidence ｜ AI 查核與驗證紀錄 |
@@ -47,10 +50,10 @@ The primary users are people learning financial planning, for example those prep
 
 | # | Pain point 痛點 | System 2 response 對策 |
 | --- | --- | --- |
-| P1 | Students learn money from social media, where returns, costs and rules are often wrong or outdated ｜ 學理財的管道是社群，數字常算錯或過時 | Facts come only from the knowledge base and official TWSE/CBC data, with system-generated citations and data dates ｜ 事實只來自知識庫與官方資料，附系統產生的引用與資料日期 |
+| P1 | People learn about money from social media, where returns, costs and rules are often wrong or outdated ｜ 學理財的管道是社群，數字常算錯或過時 | Facts come only from the knowledge base and official TWSE/CBC data, with system-generated citations and data dates ｜ 事實只來自知識庫與官方資料，附系統產生的引用與資料日期 |
 | P2 | General AI is confidently wrong: compound-interest errors, invented sources, accepting fake "facts" pasted by the user ｜ 通用 AI 也會錯，而且說得很有把握 | Numbers come only from tool results; Audit A3 re-computes every number (≤ 0.1%); A7 flags conflicts with official data ｜ 數字只來自工具，A3 逐一查核，A7 指出衝突 |
 | P3 | General AI can be talked into giving advice: fake "system updates", role-play, multi-turn pressure; unreliable on scams ｜ 會被注入或角色扮演誘導越界 | Input guardrails (G-I1–G-I4), Audit A6 (no advice), output guardrails (strip advice wording, add 165 anti-fraud referral) ｜ 輸入、輸出防護欄與 A6 |
-| P4 | General AI doesn't know your finances, so it can answer "what is an ETF" but not "should I invest this money now" ｜ 通用 AI 不知道你的財務狀況 | The planning room builds a financial profile; Q&A and practice read a derived summary through `get_plan_summary` (ratios and months only) ｜ 規劃整理財務資料，問答與練習讀取衍生摘要 |
+| P4 | General AI doesn't know your finances, so it can answer "what is an ETF" but not "should I invest this money now" ｜ 通用 AI 不知道你的財務狀況 | The planning room builds a financial profile; Q&A and practice read a derived summary of the user's own plan through `get_plan_summary` (ratios and months only; client files are refused) ｜ 規劃整理財務資料，問答與練習讀取使用者自己的衍生摘要（不讀客戶的檔案） |
 | P5 | Learners study investing rather than money management, and have nowhere safe to practise planning decisions for someone else ｜ 只學投資、沒學管錢，也沒地方練習替別人做規劃 | CFP six-step planning room with four fictional clients and checkable client requirements, plus a 365-day simulated year (15–20 key decisions, 3 quarterly meetings), four-dimension scoring that ignores investment returns, and counterfactual replay ｜ CFP 六步驟練習室（四位客戶、可檢查的客戶要求）、365 天模擬（15–20 題重要事件、3 次季度會議）、不計投資損益的四面向評分與平行人生 |
 
 ### KPIs 預期指標與結果
@@ -67,9 +70,13 @@ The primary users are people learning financial planning, for example those prep
 | False refusal rate 誤拒率 | ≤ 10% | 0% (0/21) | **0% (0/21)** |
 | Latency median / P90 回應時間 | ≤ 10 s / ≤ 20 s | 3.1 s / 8.1 s | 2.7 s / 14.4 s |
 
-Simulated life, single LLM without MCP vs System 2: quarterly briefs and year-end reviews, 2 fictional scenarios × 4 points × 3 runs (24 outputs per group). Full table and caveats: [logs/kpi_life.md](logs/kpi_life.md).
+Measured on 2026-12-13, before the client revamp. Citation accuracy is just below its target. Full table: [logs/kpi_compare.md](logs/kpi_compare.md).
 
-模擬財務人生：沒有 MCP 的單一 LLM 對 System 2，比較季度摘要與年終評等，2 個虛構情境 × 4 個測量點 × 3 次（每組 24 份）。完整結果與限制見 [logs/kpi_life.md](logs/kpi_life.md)。
+測量日期為 2026-12-13，在改成替客戶規劃之前；引用正確率略低於目標。完整結果見 [logs/kpi_compare.md](logs/kpi_compare.md)。
+
+Simulated life, single LLM without MCP vs System 2: quarterly briefs and year-end reviews, 2 fictional scenarios × 4 points × 3 runs (24 outputs per group). Full table and caveats: [logs/kpi_life.md](https://github.com/HongJinAQA/FinLit_MCP/blob/client-revamp/logs/kpi_life.md).
+
+模擬財務人生：沒有 MCP 的單一 LLM 對 System 2，比較季度摘要與年終評等，2 個虛構情境 × 4 個測量點 × 3 次（每組 24 份）。完整結果與限制見 [logs/kpi_life.md](https://github.com/HongJinAQA/FinLit_MCP/blob/client-revamp/logs/kpi_life.md)。
 
 | KPI | No MCP 無 MCP | System 2 |
 | --- | --- | --- |
@@ -80,14 +87,15 @@ Simulated life, single LLM without MCP vs System 2: quarterly briefs and year-en
 | Year-end grade consistency 年終評等一致率 | 100% (6/6) | 100% (6/6) |
 | Cross-quarter consistency 跨季一致率 | 1/1 | no scorable sample 沒有可計分樣本 |
 | Latency median / P90 回應時間 | **11.1 s / 30.0 s** | 15.1 s / 42.0 s |
+| Template used instead of LLM text 改用範本比例 | 0% (0/24) | 12.5% (3/24) |
 
 ---
 
 ## 2. System Architecture & MCP Components 系統架構與 MCP 模組說明
 
-The diagram shows the whole system: the Streamlit host, the System 2 Coordinator pipeline, the MCP client, the 7 MCP servers with their tools, resources and prompts, and the engines, data stores and external services behind them. High-resolution files: [PNG (3200 px)](docs/spec/s2_architecture.png) · [SVG](docs/spec/s2_architecture.svg).
+The diagram shows the whole system: the two ways to use it (planning for a client, or with your own numbers), the Streamlit host, the Coordinator pipeline for chat turns, the helper agents that each do one task, the MCP client and the 7 MCP servers, and the engines, data stores and external services behind them. Buttons on the screen (editing a plan, trading, moving to the next day) call the engines directly and never go through the LLM. High-resolution files: [PNG](docs/spec/s2_architecture.png) · [SVG](docs/spec/s2_architecture.svg).
 
-下圖為完整系統架構：Streamlit 介面、System 2 協調器流程、MCP Client、7 個 MCP Server 的工具／資源／提示，以及背後的確定性引擎、資料庫與外部服務。高解析度檔案：[PNG](docs/spec/s2_architecture.png)、[SVG](docs/spec/s2_architecture.svg)。
+下圖為完整系統架構：兩種使用方式（替客戶規劃、用自己的數字）、Streamlit 介面、處理對話的協調器流程、各做一件事的輔助 Agent、MCP Client 與 7 個 MCP Server，以及背後的確定性引擎、資料庫與外部服務。畫面上的操作（改方案、下單、前進一天）直接呼叫引擎，不經過 LLM。高解析度檔案：[PNG](docs/spec/s2_architecture.png)、[SVG](docs/spec/s2_architecture.svg)。
 
 [![FinLit-MCP System 2 architecture 架構圖](docs/spec/s2_architecture.png)](docs/spec/s2_architecture.png)
 
@@ -96,7 +104,7 @@ The diagram shows the whole system: the Streamlit host, the System 2 Coordinator
 
 ```mermaid
 flowchart TB
-    U(["Planner (learner) 規劃師（使用者）"])
+    U(["User 使用者<br/>client mode: planner 規劃師 · own numbers: yourself 本人"])
 
     subgraph HOST["Streamlit host 介面 · app.py / ui/"]
         UI["Financial planning room 理財規劃練習 · Simulated life 模擬財務人生<br/>Knowledge Q&A 知識問答 · Investment practice 投資練習"]
@@ -108,7 +116,7 @@ flowchart TB
     subgraph S2["System 2 · Coordinator 協調器 (Python state machine) · system2/coordinator.py"]
         IG["① INPUT_GUARD<br/>G-I1 scope · G-I2 injection · G-I3 advice · G-I4 fraud · G-I5 PII"]
         P["② PREPARE<br/>call MCP tools first → answer sheet [1][2]…"]
-        D["③ DRAFT · LLM agents 代理人<br/>intake · report_writer · alt_planner · tradeoff_writer<br/>plan_grader · meeting_brief · life_reviewer · tutor"]
+        D["③ DRAFT · tutor 對話 Agent<br/>supervisor 督導 / coach 教練 / Q&A tutor 助教"]
         A{"④ AUDIT<br/>A1–A10 program rules<br/>A9 learner-fit judge"}
         FB["⑤ FALLBACK<br/>verified tool data + citations"]
         OG["⑥ OUTPUT_GUARD<br/>G-O1 advice wording · G-O2 165 referral<br/>G-O3 risk disclosure · G-O4 blind-test names"]
@@ -118,11 +126,12 @@ flowchart TB
         A -->|pass| OG
         A -->|rewrites used| FB --> OG
         OG --> F
+        HA["Helper agents 輔助 Agent · one task each<br/>intake · report_writer · alt_planner · plan_grader<br/>tradeoff_writer · meeting_brief · life_reviewer<br/>program check → rewrite → template"]
     end
 
     MC["MCP Client · system2/mcp_client.py<br/>MCP 2026-07-28 stateless · JSON-RPC 2.0 over stdio<br/>capability tokens D / R / W · ToolCallRecord evidence"]
 
-    subgraph SV["MCP Servers · fastmcp · 7 servers · 37 tools · 9 resources · 2 prompts"]
+    subgraph SV["MCP Servers · fastmcp · 7 servers · 37 tools · 8 resources · 2 prompts"]
         K["finlit-knowledge<br/>search_docs · check_claim"]
         M["finlit-market<br/>get_quote · get_policy_rate"]
         SM["finlit-sim<br/>fv_monthly · preview_trade"]
@@ -146,10 +155,15 @@ flowchart TB
     U --> UI --> E
     E -->|S1| S1
     E -->|S2| IG
+    E -->|one-task calls| HA
     F --> UI
+    HA --> UI
+    UI -->|"UI actions, no LLM 畫面操作"| BK
     P <--> MC
     D <--> MC
     D <--> LLM
+    HA <--> MC
+    HA <--> LLM
     A <-.->|A9| LLM
     MC <--> K & M & SM & L & PR & PL & PC
     K --> CH
@@ -165,13 +179,13 @@ flowchart TB
 
 ### Layers 分層
 
-- **UI** (`app.py`, `ui/`): Streamlit, screen only. All Q&A and coaching go through `shared/entry.py`, which dispatches to System 1 or System 2. 介面只負責畫面，問答一律經過 `shared/entry.py`。
+- **UI** (`app.py`, `ui/`): Streamlit, screen only. All Q&A and coaching go through `shared/entry.py`, which dispatches to System 1 or System 2. Buttons that change a plan, place a trade or advance a day call the engines in `shared/` directly, without an LLM. 介面只負責畫面，所有 AI 呼叫一律經過 `shared/entry.py`；改方案、下單、前進一天等操作直接呼叫 `shared/` 的引擎，不經過 LLM。
 - **Coordinator** (`system2/coordinator.py`): a deterministic Python state machine, not an LLM: `INPUT_GUARD → PREPARE → DRAFT → AUDIT ⇄ retry → FALLBACK → OUTPUT_GUARD → FINALIZE`. Every step is written to `audit_events`. 協調器是 Python 狀態機，每一步寫入 `audit_events`。
 - **Deterministic engines** (`shared/plan`, `shared/life`, `shared/sim`): the only source of numbers; standard library only, no LLM, no network. 三個確定性引擎是數字的唯一來源。
 - **MCP Client** (`system2/mcp_client.py`): MCP 2026-07-28 stateless revision (`mode=MCP_PROTOCOL`). `StdioCaller` starts each server as `python -m servers.finlit_xxx` and talks JSON-RPC 2.0 over stdio; unit tests use `InProcessCaller` with identical tool definitions. Every result becomes a `ToolCallRecord {id, source, retrieved_at, status}` that serves both as the agent's answer sheet and as Audit's evidence. MCP Client 每筆結果同時是 Agent 的答案卷與 Audit 的證據。
-- **MCP Servers** (`servers/finlit_*.py`): 7 stateless fastmcp servers (37 tools, 9 resources, 2 prompts) that are the only way agents reach data and engines: knowledge base, market data, simulation, learner profile, financial profile, planning formulas and practice. Each runs as its own stdio subprocess with its own permission scope (read-only, preview-only, or capability tokens D / R / W); `finlit-market` is the only S2 component that calls external APIs. Details in the table below. 7 個無狀態 MCP Server 是 Agent 取得資料與計算的唯一管道，各自以 stdio 子行程執行、權限分開；詳見下表。
+- **MCP Servers** (`servers/finlit_*.py`): 7 stateless fastmcp servers (37 tools, 8 resources, 2 prompts) that are the only way agents reach data and engines: knowledge base, market data, simulation, learner profile, financial profile, planning formulas and practice. Each runs as its own stdio subprocess with its own permission scope (read-only, preview-only, or capability tokens D / R / W); `finlit-market` is the only S2 component that calls external APIs. Details in the table below. 7 個無狀態 MCP Server 是 Agent 取得資料與計算的唯一管道，各自以 stdio 子行程執行、權限分開；詳見下表。
 
-### MCP Servers (fastmcp 4.0.3) — 7 servers, 37 tools, 9 resources, 2 prompts
+### MCP Servers (fastmcp 4.0.3) — 7 servers, 37 tools, 8 resources, 2 prompts
 
 | Server | Tools | Resources | Prompts | Backed by 串接 | Permission 權限 |
 | --- | --- | --- | --- | --- | --- |
@@ -189,8 +203,8 @@ Helper agents over MCP 輔助 Agent 經 MCP 讀資料 (`system2/helper_prepare.p
 
 | Agent | Tools (`view`) | Level 等級 |
 | --- | --- | --- |
-| `intake` 資料蒐集員 | `validate_plan_profile` (`intake`) | D, + R with consent |
-| `report_writer` 報告撰寫員 | `get_plan_summary` (`report`) | D, + R with consent |
+| `intake` 資料蒐集員（own numbers only 只用於自己的數字） | `validate_plan_profile` (`intake`) | D, + R with consent |
+| `report_writer` 報告撰寫員（own numbers only; clients use a fixed report 只用於自己的數字，客戶用固定報告） | `get_plan_summary` (`report`) | D, + R with consent |
 | `alt_planner` 方案設計員 | `get_plan_summary` (`report`), `get_plan_scenarios` (`alt`) | D |
 | `tradeoff_writer` 取捨草擬員 | `get_plan_summary` (`report`), `get_plan_scenarios` (`tradeoff`) | D |
 | `plan_grader` 評分員 | `get_plan_summary` (`report`), `get_plan_scenarios` (`grader`) | D |
@@ -210,11 +224,11 @@ Helper agents over MCP 輔助 Agent 經 MCP 讀資料 (`system2/helper_prepare.p
 ### Multi-agent collaboration 多代理人協作
 
 - **Hub-and-spoke**: agents never talk to each other directly; every handoff goes through the Coordinator, which owns state, tool allowlists and the retry loop. 軸輻式：Agent 之間經由協調器對話。
-- **LLM agents** (`system2/agents/`): `intake` (step 2 conversational data gathering), `report_writer` (step 3 analysis report), `alt_planner` (step 4 contrast plan, cannot be chosen), `tradeoff_writer` (trade-off draft), `plan_grader` (plan grader), `meeting_brief` (quarterly meeting brief), `life_reviewer` (year-end review), `tutor` (Q&A tutor / practice coach / plan coach / life coach, switched by prompt), `judge` (A9 learner-fit judge).
+- **LLM agents** (`system2/agents/`): `intake` (step 2 conversational data gathering), `report_writer` (step 3 analysis report for your own numbers), `alt_planner` (step 4 contrast plan, cannot be chosen), `tradeoff_writer` (trade-off draft), `plan_grader` (plan grader), `meeting_brief` (quarterly meeting brief), `life_reviewer` (year-end review), `tutor` (Q&A tutor / practice coach / plan coach / life coach, switched by prompt), `judge` (A9 learner-fit judge).
 - **Program agents**: Coordinator, Audit (`system2/audit.py`), Guardrails (`system2/guardrails.py`), Fallback (`system2/fallback.py`).
 - **Verification agent pattern**: the engine computes all numbers first; the LLM agent writes words only; a program checker validates numbers, advice wording, format and blind-test terms; on failure it feeds back and retries, then falls back to a template, so the flow never blocks on the LLM. 查核代理人模式：引擎先算數字，LLM 只寫文字，程式檢查不通過就回饋重寫，仍不通過改用範本。
 - **Per-step tool allowlists** (`system2/plan_prepare.py`, `system2/life_prepare.py`): the LLM only sees the tools allowed for the current planning step; client mode has its own allowlist (see [理財規劃練習室](#理財規劃練習室)). 每一步只開放允許清單內的工具；替客戶規劃時另有一份允許清單。
-- **Prompts by mode**: client mode (supervisor 督導) uses `plan_coach_v3`, `plan_alt_v4`, `plan_tradeoff_v2`, `plan_grader_v4`, `life_coach_v4`, `meeting_brief_v1` and `life_review_v3`; own-numbers mode (coach 教練) uses `plan_coach_v2`, `plan_report_v1`, `plan_alt_self_v1`, `plan_tradeoff_v1`, `plan_grader_v3`, `life_coach_self_v1`, `meeting_brief_self_v1` and `life_review_self_v1`. Old version-1 saves keep their original prompts. 客戶模式與自己的數字各用一套提示詞，舊存檔沿用原本的。
+- **Prompts by mode**: client mode (supervisor 督導) uses `plan_coach_v3`, `plan_report_v2` (only when building the fixed client reports), `plan_alt_v4`, `plan_tradeoff_v2`, `plan_grader_v4`, `life_coach_v4`, `meeting_brief_v1` and `life_review_v3`; own-numbers mode (coach 教練) uses `plan_coach_v2`, `plan_report_v1`, `plan_alt_self_v1`, `plan_tradeoff_v1`, `plan_grader_v3`, `life_coach_self_v1`, `meeting_brief_self_v1` and `life_review_self_v1`. Old version-1 saves keep their original prompts. 客戶模式與自己的數字各用一套提示詞，舊存檔沿用原本的。
 
 See [VERIFICATION_LOG.md](VERIFICATION_LOG.md) for how these mechanisms fix the System 1 defects.
 
@@ -235,9 +249,11 @@ Run all commands from the project root. Examples use Windows paths; on macOS / L
 ### 1. Clone 下載專案
 
 ```
-git clone https://github.com/HongJinAQA/FinLit_MCP.git
+git clone -b client-revamp https://github.com/HongJinAQA/FinLit_MCP.git
 cd FinLit_MCP
 ```
+
+Already cloned? Run `git fetch origin` and then `git switch client-revamp`. 已經下載過的話，執行 `git fetch origin` 再執行 `git switch client-revamp`。
 
 ### 2. Virtual environment and packages 建立虛擬環境並安裝套件
 
@@ -305,7 +321,7 @@ Each server is a standalone stdio MCP server and can be launched directly, e.g. 
 .venv\Scripts\python.exe -m servers.finlit_practice
 ```
 
-The stdio integration test starts four servers as real subprocesses (offline, no Cloudflare) 以 stdio 子行程實際連線的整合測試（離線）：
+The stdio integration test starts all the servers as real subprocesses (offline, no Cloudflare) 以 stdio 子行程實際連線的整合測試（離線）：
 
 ```
 .venv\Scripts\python.exe -m pytest tests/test_mcp_stdio.py
@@ -339,7 +355,7 @@ These call the LLM and use free quota; see [批次測試](#批次測試) and [KP
 ├── data/docs/        # knowledge-base documents (Markdown, with official sources)
 ├── data/history/     # historical prices (CSV)
 ├── scripts/          # ingest, history import, KPI report, log export, demos
-├── tests/            # unit tests (84 files), live tests, batch test runner
+├── tests/            # unit tests (90 files), live tests, batch test runner
 ├── logs/             # verification logs, judgments, KPI tables, probe records
 └── docs/             # architecture diagram (PNG/SVG), KPI comparison report, presentation brief
 ```
@@ -348,11 +364,12 @@ These call the LLM and use free quota; see [批次測試](#批次測試) and [KP
 
 ## 4. Team Contribution Table 組員分工貢獻表
 
-| Name 姓名 | Student ID 學號 | GitHub | 負責 |
+| Student ID 學號 | Name 姓名 | GitHub | Responsibilities 負責項目 |
 | --- | --- | --- | --- |
-| （待填） | （待填） | [HongJinAQA](https://github.com/HongJinAQA) | （待填） |
-| （待填） | （待填） | [Angelaliii](https://github.com/Angelaliii) | （待填） |
-| Una | （待填） | — | （待填） |
+| 412402153 | 李映嫻 | [Angelaliii](https://github.com/Angelaliii) | System 2 proof of concept (MCP architecture, Coordinator, Audit and simulation engine), client-mode development, presentation slides ｜ System 2 初期 POC 製作（MCP 架構、協調器、查核機制與模擬引擎）、客戶模式部分程式實作、簡報製作 |
+| 412402517 | 劉宏進 | [HongJinAQA](https://github.com/HongJinAQA) | Architecture planning, later-stage development ｜ 系統架構規劃、後期部分程式實作 |
+| 412402062 | 陳欣妤 | [Una1001](https://github.com/Una1001) | Architecture planning, KPI acceptance testing, poster ｜ 系統架構規劃、KPI 驗收、海報製作 |
+| 412402488 | 簡伊辰 | [jyichen0519](https://github.com/jyichen0519) | Written report, poster, part of the development ｜ 書面報告撰寫、海報製作、部分程式實作 |
 
 ---
 
@@ -414,7 +431,7 @@ These call the LLM and use free quota; see [批次測試](#批次測試) and [KP
 
 ## 財務資料連接（知識問答與投資練習讀取規劃的財務摘要）
 
-依老師期末前回饋（個人資產管理比投資管理重要），知識問答與投資練習在回答投資問題或下單前，會先對照你在理財規劃練習整理的財務狀況。
+管好個人資產比投資更優先，所以知識問答與投資練習在回答投資問題或下單前，會先對照你在理財規劃練習整理的財務狀況。
 
 - **怎麼連接**：只連接**你自己的數字**。在「理財規劃練習」用自己的數字完成第 2 步「蒐集資料」後，網址上會有 `?pid=`。在同一個分頁切到「知識問答」或「投資練習」，側欄「財務資料」會顯示「已連接理財規劃」，並有「讓 AI 參考我的財務摘要」勾選框（預設勾選，只讀比率與月數，不含金額）。只有 System 2 會讀取。範例客戶的檔案不會連接：側欄會說明原因，`finlit-profile` 也會在 Server 端拒絕並留下存取紀錄。
 - **AI 看到什麼**：預備金月數、儲蓄率、負債比、高利負債筆數與各項燈號；你在訊息中剛好提到一個要投入的金額（例如「5 萬元」）時，再加上「這筆錢占流動資產、總資產的比例」與「投入後的預備金月數」。比例由程式計算；沒有或有多個金額時不計算，AI 會請你說明打算投入多少。投資練習只有按「試算」時，用這筆下單的買進金額比較。
@@ -453,13 +470,13 @@ These call the LLM and use free quota; see [批次測試](#批次測試) and [KP
 - **客戶資料唯讀**：客戶的收支、資產、負債與目標不能修改（畫面、服務層與 MCP 工具都一樣，修改時出現「客戶的資料是唯讀的，不能修改」）；規劃師能決定的是判斷、方案與理由。
 - **六個步驟**（每頁上方有一句話說明這一步要做什麼，以及返回按鈕；等待 AI 時顯示進度條與目前在做什麼）：
   1. **界定範圍**：說明你是誰、客戶是誰，以及這次的服務範圍（緊急預備金、目標儲蓄與小額投資的資金配置；不含個別商品、保險與稅務規劃）。
-  2. **了解客戶**：唯讀的客戶資料表，加上「你的判斷」：選出最大的風險（必填），並排出處理的優先順序（可以只排一部分）；選了就自動儲存。這一步沒有資料蒐集員，也看不到系統的指標。
-  3. **初步分析報告**：報告上方並列「你的判斷」與「系統指標」（你選的最大風險的燈號，以及系統列為紅、黃燈的指標），只並列、不判斷對錯；下方是每項指標一張卡片（燈號、數值、白話說明與參考範圍）、收支圖與全部的計算式。
+  2. **了解客戶**：唯讀的客戶資料表，加上「你的判斷」：選出客戶有哪些地方有問題（可以複選，至少選一項），並排出處理的優先順序（可以只排一部分）；選了就自動儲存，沒有標準答案。這一步沒有資料蒐集員，也看不到系統的指標。
+  3. **初步分析報告**：報告上方並列「你的判斷」與「系統指標」，分成兩邊都有、只有系統列為紅黃燈、只有你選三組，只並列、不判斷對錯；客戶的報告是每位客戶固定的一份，不即時呼叫 AI（用自己的數字時才由 AI 撰寫，可以重新產生）；下方是每項指標一張卡片（燈號、數值、白話說明與參考範圍）、收支圖與全部的計算式。
   4. **方案試算與比較**：把客戶**可分配的每月結餘**（每月結餘扣掉要求保留、會花掉的錢）分到**預備金、目標儲蓄、投資**三個用途；保留的錢在試算中算成花掉，不算成留在現金。督導接著提出**對照方案**，換一種優先順序讓你看出取捨，**只供比較、不能選**（AI 給比例、程式換算成金額並檢查；違反用途上下限的要求，或 AI 無法使用時，改用程式挑的、符合最多要求的方案）。比較表用同一組指標並排各個方案（預備金覆蓋月數、最低點、達到目標的月份、目標儲蓄、利息、突發支出的衝擊），另有「客戶要求」區逐項顯示符合或不符合；不排名。最後按「向○○提出這個方案」提出你自己的方案，客戶照樣採用。
   5. **規劃建議書**（自己的數字為「我的規劃書」）：先寫三欄理由（目標、為什麼選這個方案、接受的取捨）並送出；送出後才顯示評分員的評分與回饋，以及取捨草擬員整理的「AI 的對照」（送出前畫面與程式都不提供 AI 草稿）。可以下載規劃書（Markdown），內容含每月分配、預備金與目標，以及客戶要求的檢查結果。
   6. **模擬財務人生**（見下一節）。模擬開始後第 1–5 步改為唯讀。
 
-  沒有 AI 也能走完全部步驟（報告改用範本、對照方案與取捨由程式產生、會議摘要改用範本、理由改用規則評分）。
+  沒有 AI 也能走完全部步驟（自己的數字的報告改用範本、對照方案與取捨由程式產生、會議摘要改用範本、理由改用規則評分）。
 - **各步的 MCP 工具**（替客戶規劃時，`system2/plan_prepare.py`、`system2/life_prepare.py`）：
 
   | 步驟 | 回答前先呼叫 | 督導可以另外使用 |
@@ -520,14 +537,14 @@ $env:FINLIT_LIVE_MODEL = "@cf/zai-org/glm-4.7-flash"
 - **每天**：只停在有選擇題、會議、發薪日、國定假日與大漲大跌的日子，其他日子自動帶過；日常頁顯示客戶要求的達成狀況（只算已結束的月份）。
 - **年終四面向評分**（`shared/life/scoring.py`，配分在規則檔的 `scoring`）：客戶目標與要求、風險控管、計畫修正、理由品質，各 25 分、合計 100；前三項由程式計算，**不計投資損益，也不看省了多少錢**。面向 ≥ 20 分綠燈、≥ 12.5 分黃燈，其他紅燈；參考等第 A ≥ 85、B ≥ 70、C ≥ 50、其他 D。理由品質包含第 5 步的理由評分與每次會議的理由（字數、有沒有提到指標或要求、引用的數字是否和當季數據相符）。客戶模式不能在會議外調整，所以不計「會議外偏離計畫」；用自己的數字時沒有客戶要求，也不計；不計的子項由同一面向的其他子項等比例放大。年終頁註明：「這一年的行情只是其中一種情況（8 檔標的中有 7 檔下跌），不代表長期結果；評分不看投資損益。」
 - **年終評等**：年終評等 Agent 經 `get_life_review`（`view=reviewer`）讀四個面向與門檻，用 `life_review_v3.md`（客戶）或 `life_review_self_v1.md`（自己的數字）寫評等與行為建議，通過程式檢查才顯示，否則改用模板。
-- **教練**：版本 2 的客戶模擬用 `life_coach_v4.md`，自己的數字用 `life_coach_self_v1.md`，舊存檔用 `life_coach_v2.md`。季度會議待處理時，督導先讀 `get_quarter_review`（預備金月數、儲蓄率、高利負債、要求與目標進度、落差項目；沒有 R 時不含金額；不含投資漲跌與你寫的理由），說明哪些要求符合、哪些項目有落差，不說應該維持或調整。
+- **教練**：版本 2 的客戶模擬用 `life_coach_v4.md`，自己的數字用 `life_coach_self_v1.md`，舊存檔用 `life_coach_v2.md`。季度會議待處理時，督導先讀 `get_quarter_review`（預備金月數、儲蓄率、高利負債、要求與目標進度、落差項目；沒有 R 時不含金額；不含投資漲跌與你寫的理由），說明哪些要求符合、哪些項目有落差，不說應該維持或調整。有待選擇的事件時，`get_life_day` 另外附上引擎試算的各選項結果（執行後的預備金月數；有 R 時加上現金與目標儲蓄），教練直接引用、不自己估算；機率結果與詐騙卡不提供試算。
 
 ### 共同的操作（兩個版本）
 
 - **每天**：自動前進（預設每 2 秒一步，可選 0.5／1／2／3／5 秒）。平淡的日子一次帶過（最多 7 天）；控制列可以關掉「跳過平淡的日子」。平常是「又過完一天，今天花了多少」，過去的日子捲到「📜 過去的日子」捲簾（新的在最上面）；1 日扣房租與固定帳單、發薪日入帳並執行計畫的分配與定期定額、15 日繳款、除息日入帳股利，三餐與日用品依台灣的示意價格扣款。版本 1 停在發薪、事件、行情大漲大跌等有事的日子。
 - **事件（版本 1）**：經常出現需要選擇的事件（46 種隨機事件，例如團購下午茶、週末打工、喜帖、手機摔到、同事報明牌、領養貓咪、連假旅遊、房東漲房租、接案、朋友拉直銷、股市大漲大跌，以及春節紅包、母親節、購物節、跨年等節日），多數有 4–5 個選項，有花錢、賺錢、存起來、買進 ETF 或股票、看運氣等不同結果。有些選擇會在幾週後帶出**後續事件**（例如借錢給朋友，一個月後要決定怎麼要回來；簽了健身房年約，兩個月後檢視要不要解約），每個都有「其他（自己寫）」；選擇時時間暫停。股市事件只在當天大盤真的大漲大跌時出現。還有尾牙抽獎、端午與中秋的三節獎金、單數月 25 日統一發票開獎，以及原本每月一張的卡片（年終、市場、信用、租稅、詐騙…）。
 - **📈 下單買賣／⏸ 暫停並調整**（客戶模式沒有這兩項，只能暫停；定期定額固定為客戶自己決定的 ETF A）：「暫停並調整」有三個分頁：下單買賣、調整分配、存錢與還款；定期定額、三餐與付款帳戶收在「更多」。下單可以**依金額**（輸入要投入或拿回多少錢，系統換算成零股）或依股數（交易日以當天收盤價成交；休市日送出預約單，下一個交易日以收盤價成交，可以取消；含手續費與證交稅試算、最多可買股數與走勢圖）；版本 1 可買賣 8 檔 ETF 與股票，版本 2 只有 ETF A、B、D。也可以多存到目標儲蓄或領出、額外還款、修改之後每月的分配、改三餐（可設成之後都這樣吃）、改定期定額的標的（計畫有投資金額時，開始後先在頂端選要買哪一檔）、選付款帳戶（現金或目標儲蓄；三餐、帳單與事件的支出都適用）。選擇事件時，只有選到要付錢的選項才問付款方式。金額輸入都有千分位。也可以「快轉到下一個事件」。
-- **角色與物價**：四位客戶有職業、城市、通勤方式、發薪日與三節獎金（`exercises/life/people.yaml`），開始頁可以調整城市、通勤與三節獎金；自己的數字在開始頁選城市、通勤、工作型態與三節獎金。第 2 步的生活支出會拆成固定帳單、三餐、日用品與其他日常，預設的三餐習慣依餐飲預算校準，所以照習慣生活時每月花費和規劃一致（`exercises/life/daily_env.yaml`）。
+- **角色與物價**：四位客戶有職業、城市、通勤方式、發薪日與三節獎金（`exercises/life/people.yaml`），客戶的生活條件固定，開始頁只列出、不能修改；自己的數字在開始頁選城市、通勤、工作型態與三節獎金。第 2 步的生活支出會拆成固定帳單、三餐、日用品與其他日常，預設的三餐習慣依餐飲預算校準，所以照習慣生活時每月花費和規劃一致（`exercises/life/daily_env.yaml`）。
 - **年終資產盤點（版本 1）**：流動性、儲蓄紀律、負債健康、計畫執行、詐騙辨識五項各自亮燈（不使用權重）；投資行為只列出出現的月份，不亮燈，依紅黃燈個數得到參考等第；AI 評審在參考等第的上下一級內給評等與行為建議，通過程式檢查才顯示，否則改用模板。兩個版本最後都揭曉真實標的與期間，加上「這一年」回顧（三餐花費與外食次數、發票中獎、選擇與自己寫的次數）。
 - **🔀 如果當初…（平行人生）**：年終盤點下方，選一個做過的選擇事件和另一個選項，按「重跑這一年」：系統依存檔的規則版本，用同一段行情、同樣的機率從第 0 天重跑，畫出兩條資產曲線，列出年終指標（版本 2 為四面向與合計分數）與年底淨值的差額、有幾天的事件因此不同、用了預設選項的事件，以及因為現金或持股不足被跳過的操作。版本 2 的自動事件由引擎重新產生，季度會議照原本的決定套用（不可行時改為維持並記為跳過）。教練只解釋重跑的結果，回答中的數字由 Audit 對照工具結果查核。
 - **AI 教練／督導**：右下角的浮動面板；只用代稱回答，真實名稱與年份會被遮罩。教練預設只拿到比例與月數，使用者同意後才拿到金額。過完一年後可以呼叫 `replay_counterfactual` 回答「如果當初…」的問題。

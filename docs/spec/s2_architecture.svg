@@ -1,364 +1,374 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1766" width="1600" height="1766" role="img" aria-label="FinLit-MCP System 2 architecture diagram 架構圖">
-<rect width="1600" height="1766" fill="#FFFFFF"/>
-<defs><marker id="ar0" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#5A5866"/></marker><marker id="ar1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#888888"/></marker><marker id="ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#B5452F"/></marker><marker id="ar3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2E7D32"/></marker></defs>
-<text x="40.0" y="48.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="26" font-weight="700" text-anchor="start" fill="#1F2430">FinLit-MCP · System 2 Architecture — MCP Host / Client / Servers</text>
-<text x="40.0" y="78.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="15" font-weight="400" text-anchor="start" fill="#5B6170">系統架構：Streamlit Host → 協調器 Coordinator → MCP Client → 7 個 MCP Server → 確定性引擎與資料</text>
-<text x="1560.0" y="48.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="14" font-weight="600" text-anchor="end" fill="#4B3D8A" font-style="italic">“The LLM talks, the program does the math,</text>
-<text x="1560.0" y="68.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="14" font-weight="600" text-anchor="end" fill="#4B3D8A" font-style="italic">and the program checks the LLM.”</text>
-<text x="1560.0" y="88.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="13" font-weight="400" text-anchor="end" fill="#5B6170">LLM 負責說話，程式負責算帳並查核 LLM</text>
-<rect x="460" y="112" width="380" height="42" rx="21" fill="#FFFFFF" stroke="#1F2430" stroke-width="1.6"/>
-<text x="650.0" y="139.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="14" font-weight="600" text-anchor="middle" fill="#1F2430">Student 學生 · university students &amp; new graduates</text>
-<line x1="650.0" y1="154.0" x2="650.0" y2="186.0" stroke="#5A5866" stroke-width="1.8" marker-end="url(#ar0)"/>
-<rect x="40.0" y="188.0" width="1520.0" height="232.0" rx="14" fill="#EEF4FF" stroke="#4A6FA5" stroke-width="1.6"/>
-<text x="60.0" y="216.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="16" font-weight="700" text-anchor="start" fill="#2F4F86">HOST · Streamlit app (app.py, ui/) — screen only</text>
-<text x="470.0" y="216.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="13" font-weight="400" text-anchor="start" fill="#5B6170">介面只負責畫面；問答與教練一律經 shared/entry.py</text>
-<rect x="60.0" y="232.0" width="620.0" height="112.0" rx="10" fill="#FFFFFF" stroke="#4A6FA5" stroke-width="1.6"/>
-<text x="76.0" y="256.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="15" font-weight="700" text-anchor="start" fill="#1F2430">Financial planning room 理財規劃練習</text>
-<text x="380.0" y="256.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12" font-weight="400" text-anchor="start" fill="#5B6170">default · S2 only · CFP/FPSB process</text>
-<rect x="76" y="266" width="114" height="52" rx="8" fill="#EEF4FF" stroke="#4A6FA5" stroke-width="1.1"/>
-<text x="133.0" y="286.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.5" font-weight="700" text-anchor="middle" fill="#2F4F86">1 · Scope</text>
-<text x="133.0" y="306.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12" font-weight="400" text-anchor="middle" fill="#1F2430">界定範圍</text>
-<rect x="194" y="266" width="114" height="52" rx="8" fill="#EEF4FF" stroke="#4A6FA5" stroke-width="1.1"/>
-<text x="251.0" y="286.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.5" font-weight="700" text-anchor="middle" fill="#2F4F86">2 · Gather data</text>
-<text x="251.0" y="306.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12" font-weight="400" text-anchor="middle" fill="#1F2430">蒐集資料</text>
-<rect x="312" y="266" width="114" height="52" rx="8" fill="#EEF4FF" stroke="#4A6FA5" stroke-width="1.1"/>
-<text x="369.0" y="286.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.5" font-weight="700" text-anchor="middle" fill="#2F4F86">3 · Analysis report</text>
-<text x="369.0" y="306.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12" font-weight="400" text-anchor="middle" fill="#1F2430">初步分析報告</text>
-<rect x="430" y="266" width="114" height="52" rx="8" fill="#EEF4FF" stroke="#4A6FA5" stroke-width="1.1"/>
-<text x="487.0" y="286.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.5" font-weight="700" text-anchor="middle" fill="#2F4F86">4 · Compare plans</text>
-<text x="487.0" y="306.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12" font-weight="400" text-anchor="middle" fill="#1F2430">方案試算與比較</text>
-<rect x="548" y="266" width="114" height="52" rx="8" fill="#EEF4FF" stroke="#4A6FA5" stroke-width="1.1"/>
-<text x="605.0" y="286.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.5" font-weight="700" text-anchor="middle" fill="#2F4F86">5 · Simulated life</text>
-<text x="605.0" y="306.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12" font-weight="400" text-anchor="middle" fill="#1F2430">模擬財務人生</text>
-<text x="76.0" y="335.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.5" font-weight="400" text-anchor="start" fill="#5B6170">The student is the planner; the AI is the coach, data organiser and checker.</text>
-<rect x="695.0" y="232.0" width="265.0" height="112.0" rx="10" fill="#FFFFFF" stroke="#4A6FA5" stroke-width="1.6"/>
-<text x="711.0" y="256.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="15" font-weight="700" text-anchor="start" fill="#1F2430">Knowledge Q&amp;A 知識問答</text>
-<text x="711.0" y="278.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12" font-weight="400" text-anchor="start" fill="#5B6170">Answers with system-generated</text>
-<text x="711.0" y="295.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12" font-weight="400" text-anchor="start" fill="#5B6170">citations and data dates</text>
-<text x="711.0" y="312.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12" font-weight="400" text-anchor="start" fill="#5B6170">Reads the plan's derived summary</text>
-<text x="711.0" y="329.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12" font-weight="400" text-anchor="start" fill="#5B6170">(get_plan_summary, ratios only)</text>
-<rect x="975.0" y="232.0" width="265.0" height="112.0" rx="10" fill="#FFFFFF" stroke="#4A6FA5" stroke-width="1.6"/>
-<text x="991.0" y="256.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="15" font-weight="700" text-anchor="start" fill="#1F2430">Investment practice 投資練習</text>
-<text x="991.0" y="278.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12" font-weight="400" text-anchor="start" fill="#5B6170">Blind replay of real prices</text>
-<text x="991.0" y="295.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12" font-weight="400" text-anchor="start" fill="#5B6170">(code names, “month n”)</text>
-<text x="991.0" y="312.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12" font-weight="400" text-anchor="start" fill="#5B6170">Trades only by the student;</text>
-<text x="991.0" y="329.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12" font-weight="400" text-anchor="start" fill="#5B6170">reveal after the account ends</text>
-<rect x="60" y="356" width="1180" height="38" rx="8" fill="#FFFFFF" stroke="#4A6FA5" stroke-width="1.3"/>
-<text x="76.0" y="380.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="13" font-weight="700" text-anchor="start" fill="#2F4F86">shared/entry.py — dispatch</text>
-<text x="270.0" y="380.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.5" font-weight="400" text-anchor="start" fill="#5B6170">planning room → System 2 only · Q&amp;A and practice → S1 or S2 (config.yaml `system`, dev switch in the sidebar)</text>
-<rect x="1260.0" y="232.0" width="280.0" height="162.0" rx="10" fill="#F3F3F3" stroke="#9A9A9A" stroke-width="1.6" stroke-dasharray="7 5"/>
-<text x="1276.0" y="256.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="15" font-weight="700" text-anchor="start" fill="#666666">System 1 · baseline 對照組</text>
-<text x="1276.0" y="282.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.5" font-weight="400" text-anchor="start" fill="#666666">Naive RAG + market context</text>
-<text x="1276.0" y="301.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.5" font-weight="400" text-anchor="start" fill="#666666">+ one prompt</text>
-<text x="1276.0" y="320.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.5" font-weight="400" text-anchor="start" fill="#666666">No MCP, no tools, no checks</text>
-<text x="1276.0" y="339.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.5" font-weight="400" text-anchor="start" fill="#666666">Same model &amp; knowledge base</text>
-<text x="1276.0" y="358.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.5" font-weight="400" text-anchor="start" fill="#666666">— kept to measure S2’s gains</text>
-<line x1="1240.0" y1="375.0" x2="1258.0" y2="375.0" stroke="#888888" stroke-width="1.8" stroke-dasharray="6 4" marker-end="url(#ar1)"/>
-<text x="1250.0" y="368.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="10.5" font-weight="700" text-anchor="middle" fill="#888888">S1</text>
-<rect x="40.0" y="452.0" width="1220.0" height="394.0" rx="14" fill="#F4F0FF" stroke="#6B5CA5" stroke-width="1.6"/>
-<text x="158.0" y="480.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="16" font-weight="700" text-anchor="start" fill="#4B3D8A">SYSTEM 2 · Coordinator 協調器 — deterministic Python state machine, not an LLM</text>
-<text x="790.0" y="480.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.5" font-weight="400" text-anchor="start" fill="#5B6170">system2/coordinator.py · every step logged to audit_events</text>
-<rect x="60.0" y="498" width="155" height="92" rx="9" fill="#FFFFFF" stroke="#6B5CA5" stroke-width="1.5"/>
-<text x="137.5" y="520.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="13" font-weight="700" text-anchor="middle" fill="#4B3D8A">① INPUT_GUARD</text>
-<text x="137.5" y="540.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.2" font-weight="400" text-anchor="middle" fill="#1F2430">G-I1 scope · G-I2 injection</text>
-<text x="137.5" y="556.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.2" font-weight="400" text-anchor="middle" fill="#1F2430">G-I3 advice · G-I4 fraud</text>
-<text x="137.5" y="572.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.2" font-weight="400" text-anchor="middle" fill="#1F2430">G-I5 PII mask</text>
-<line x1="215.0" y1="544.0" x2="228.2" y2="544.0" stroke="#5A5866" stroke-width="1.8" marker-end="url(#ar0)"/>
-<rect x="229.2" y="498" width="155" height="92" rx="9" fill="#FFFFFF" stroke="#6B5CA5" stroke-width="1.5"/>
-<text x="306.7" y="520.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="13" font-weight="700" text-anchor="middle" fill="#4B3D8A">② PREPARE</text>
-<text x="306.7" y="540.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.2" font-weight="400" text-anchor="middle" fill="#1F2430">Calls MCP tools first</text>
-<text x="306.7" y="556.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.2" font-weight="400" text-anchor="middle" fill="#1F2430">→ answer sheet [1][2]…</text>
-<text x="306.7" y="572.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.2" font-weight="400" text-anchor="middle" fill="#1F2430">(numbers before the LLM)</text>
-<line x1="384.2" y1="544.0" x2="397.3" y2="544.0" stroke="#5A5866" stroke-width="1.8" marker-end="url(#ar0)"/>
-<rect x="398.3" y="498" width="155" height="92" rx="9" fill="#FFFFFF" stroke="#6B5CA5" stroke-width="1.5"/>
-<text x="475.8" y="520.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="13" font-weight="700" text-anchor="middle" fill="#4B3D8A">③ DRAFT</text>
-<text x="475.8" y="540.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.2" font-weight="400" text-anchor="middle" fill="#1F2430">An LLM agent writes</text>
-<text x="475.8" y="556.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.2" font-weight="400" text-anchor="middle" fill="#1F2430">from the answer sheet;</text>
-<text x="475.8" y="572.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.2" font-weight="400" text-anchor="middle" fill="#1F2430">step tool allowlist only</text>
-<line x1="553.3" y1="544.0" x2="566.5" y2="544.0" stroke="#5A5866" stroke-width="1.8" marker-end="url(#ar0)"/>
-<rect x="567.5" y="498" width="155" height="92" rx="9" fill="#FFF8E1" stroke="#6B5CA5" stroke-width="1.5"/>
-<text x="645.0" y="520.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="13" font-weight="700" text-anchor="middle" fill="#4B3D8A">④ AUDIT</text>
-<text x="645.0" y="540.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.2" font-weight="400" text-anchor="middle" fill="#1F2430">A1–A10 rules check</text>
-<text x="645.0" y="556.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.2" font-weight="400" text-anchor="middle" fill="#1F2430">every number &amp; citation</text>
-<text x="645.0" y="572.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.2" font-weight="400" text-anchor="middle" fill="#1F2430">(only A9 uses an LLM)</text>
-<line x1="722.5" y1="544.0" x2="735.7" y2="544.0" stroke="#5A5866" stroke-width="1.8" marker-end="url(#ar0)"/>
-<rect x="736.7" y="498" width="155" height="92" rx="9" fill="#FFFFFF" stroke="#6B5CA5" stroke-width="1.5"/>
-<text x="814.2" y="520.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="13" font-weight="700" text-anchor="middle" fill="#4B3D8A">⑤ FALLBACK</text>
-<text x="814.2" y="540.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.2" font-weight="400" text-anchor="middle" fill="#1F2430">Lists verified tool data</text>
-<text x="814.2" y="556.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.2" font-weight="400" text-anchor="middle" fill="#1F2430">+ citations, or a</text>
-<text x="814.2" y="572.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.2" font-weight="400" text-anchor="middle" fill="#1F2430">template — never wrong</text>
-<line x1="891.7" y1="544.0" x2="904.8" y2="544.0" stroke="#5A5866" stroke-width="1.8" marker-end="url(#ar0)"/>
-<rect x="905.8" y="498" width="155" height="92" rx="9" fill="#FFFFFF" stroke="#6B5CA5" stroke-width="1.5"/>
-<text x="983.3" y="520.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="13" font-weight="700" text-anchor="middle" fill="#4B3D8A">⑥ OUTPUT_GUARD</text>
-<text x="983.3" y="540.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.2" font-weight="400" text-anchor="middle" fill="#1F2430">G-O1 strip advice</text>
-<text x="983.3" y="556.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.2" font-weight="400" text-anchor="middle" fill="#1F2430">G-O2 add 165 referral</text>
-<text x="983.3" y="572.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.2" font-weight="400" text-anchor="middle" fill="#1F2430">G-O3 risk · G-O4 blind</text>
-<line x1="1060.8" y1="544.0" x2="1074.0" y2="544.0" stroke="#5A5866" stroke-width="1.8" marker-end="url(#ar0)"/>
-<rect x="1075.0" y="498" width="155" height="92" rx="9" fill="#FFFFFF" stroke="#6B5CA5" stroke-width="1.5"/>
-<text x="1152.5" y="520.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="13" font-weight="700" text-anchor="middle" fill="#4B3D8A">⑦ FINALIZE</text>
-<text x="1152.5" y="540.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.2" font-weight="400" text-anchor="middle" fill="#1F2430">System-generated</text>
-<text x="1152.5" y="556.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.2" font-weight="400" text-anchor="middle" fill="#1F2430">citations from tool</text>
-<text x="1152.5" y="572.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.2" font-weight="400" text-anchor="middle" fill="#1F2430">records; log the turn</text>
-<line x1="137.5" y1="394.0" x2="137.5" y2="496.0" stroke="#5A5866" stroke-width="1.8" marker-end="url(#ar0)"/>
-<rect x="140.5" y="415.0" width="53.1" height="16.0" fill="#FFFFFF" opacity="0.92"/>
-<text x="145.5" y="426.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11" font-weight="700" text-anchor="start" fill="#4B3D8A">S2 turn</text>
-<line x1="1152.5" y1="498.0" x2="1152.5" y2="396.0" stroke="#5A5866" stroke-width="1.8" marker-end="url(#ar0)"/>
-<rect x="1155.5" y="415.0" width="120.9" height="16.0" fill="#FFFFFF" opacity="0.92"/>
-<text x="1160.5" y="426.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11" font-weight="700" text-anchor="start" fill="#4B3D8A">answer + citations</text>
-<path d="M 625.0 590 C 615.0 630, 505.8 630, 485.8 593" fill="none" stroke="#B5452F" stroke-width="1.8" marker-end="url(#ar2)"/>
-<rect x="435.3" y="629.0" width="250.2" height="16.0" fill="#FFFFFF" opacity="0.92"/>
-<text x="560.4" y="640.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11" font-weight="700" text-anchor="middle" fill="#B5452F">fail → actionable feedback, rewrite ≤ 2</text>
-<path d="M 665.0 590 C 705.0 634, 923.3 634, 973.3 593" fill="none" stroke="#2E7D32" stroke-width="1.8" marker-end="url(#ar3)"/>
-<rect x="783.7" y="629.0" width="120.9" height="16.0" fill="#FFFFFF" opacity="0.92"/>
-<text x="844.2" y="640.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11" font-weight="700" text-anchor="middle" fill="#2E7D32">pass → ⑥ (skips ⑤)</text>
-<text x="729.6" y="492.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="10.5" font-weight="700" text-anchor="middle" fill="#B5452F">still failing</text>
-<rect x="60.0" y="656.0" width="360.0" height="174.0" rx="10" fill="#FFFFFF" stroke="#6B5CA5" stroke-width="1.6"/>
-<text x="74.0" y="678.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="13.5" font-weight="700" text-anchor="start" fill="#4B3D8A">Context &amp; safety 情境管理與安全</text>
-<text x="74.0" y="700.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">· Per-step tool allowlists (plan_prepare.py):</text>
-<text x="74.0" y="716.5" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">   the LLM sees only this step’s tools</text>
-<text x="74.0" y="733.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">· cap / user_id / caller are injected by the</text>
-<text x="74.0" y="749.5" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">   Coordinator — the LLM never sees or sets them</text>
-<text x="74.0" y="766.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">· Data zones: &lt;data&gt; vs &lt;user_message&gt;</text>
-<text x="74.0" y="782.5" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">· The model writes only [n]; titles, dates and</text>
-<text x="74.0" y="799.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">   URLs are filled in from ToolCallRecords</text>
-<rect x="435.0" y="656.0" width="420.0" height="174.0" rx="10" fill="#FFFDF5" stroke="#6B5CA5" stroke-width="1.6"/>
-<text x="449.0" y="678.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="13.5" font-weight="700" text-anchor="start" fill="#4B3D8A">Program checkers (no LLM) 程式查核</text>
-<text x="697.0" y="678.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11" font-weight="400" text-anchor="start" fill="#5B6170">audit.py · guardrails.py</text>
-<text x="449.0" y="700.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.5" font-weight="700" text-anchor="start" fill="#4B3D8A">A1</text>
-<text x="479.0" y="700.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">citation exists</text>
-<text x="449.0" y="716.5" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.5" font-weight="700" text-anchor="start" fill="#4B3D8A">A2</text>
-<text x="479.0" y="716.5" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">citation matches source</text>
-<text x="449.0" y="733.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.5" font-weight="700" text-anchor="start" fill="#4B3D8A">A3</text>
-<text x="479.0" y="733.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">numbers from tools ≤0.1%</text>
-<text x="449.0" y="749.5" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.5" font-weight="700" text-anchor="start" fill="#4B3D8A">A4</text>
-<text x="479.0" y="749.5" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">market data has a date</text>
-<text x="449.0" y="766.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.5" font-weight="700" text-anchor="start" fill="#4B3D8A">A5</text>
-<text x="479.0" y="766.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">165 anti-fraud referral</text>
-<text x="649.0" y="700.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.5" font-weight="700" text-anchor="start" fill="#4B3D8A">A6</text>
-<text x="679.0" y="700.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">no investment advice</text>
-<text x="649.0" y="716.5" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.5" font-weight="700" text-anchor="start" fill="#4B3D8A">A7</text>
-<text x="679.0" y="716.5" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">flags conflict w/ official</text>
-<text x="649.0" y="733.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.5" font-weight="700" text-anchor="start" fill="#4B3D8A">A8</text>
-<text x="679.0" y="733.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">no practice-answer leak</text>
-<text x="649.0" y="749.5" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.5" font-weight="700" text-anchor="start" fill="#4B3D8A">A9</text>
-<text x="679.0" y="749.5" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">learner fit (LLM judge)</text>
-<text x="649.0" y="766.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.5" font-weight="700" text-anchor="start" fill="#4B3D8A">A10</text>
-<text x="679.0" y="766.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">no ranking-answer leak</text>
-<text x="449.0" y="786.5" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.5" font-weight="600" text-anchor="start" fill="#1F2430">Guardrails: input G-I1–G-I5 · output G-O1–G-O4</text>
-<text x="449.0" y="803.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.5" font-weight="600" text-anchor="start" fill="#1F2430">Fallback (fallback.py): never blocks on the LLM</text>
-<rect x="870.0" y="656.0" width="360.0" height="174.0" rx="10" fill="#FFFFFF" stroke="#6B5CA5" stroke-width="1.6"/>
-<text x="884.0" y="678.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="13.5" font-weight="700" text-anchor="start" fill="#4B3D8A">③ LLM agents · system2/agents/</text>
-<text x="884.0" y="694.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11" font-weight="400" text-anchor="start" fill="#5B6170">write words only — never the numbers</text>
-<text x="884.0" y="713.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.3" font-weight="400" text-anchor="start" fill="#1F2430">intake — step 2 data gathering</text>
-<text x="884.0" y="728.5" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.3" font-weight="400" text-anchor="start" fill="#1F2430">report_writer — step 3 report</text>
-<text x="884.0" y="744.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.3" font-weight="400" text-anchor="start" fill="#1F2430">alt_planner · tradeoff_writer — step 4</text>
-<text x="884.0" y="759.5" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.3" font-weight="400" text-anchor="start" fill="#1F2430">plan_grader — grades the plan</text>
-<text x="884.0" y="775.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.3" font-weight="400" text-anchor="start" fill="#1F2430">life_reviewer — year-end review</text>
-<text x="884.0" y="790.5" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.3" font-weight="400" text-anchor="start" fill="#1F2430">tutor — Q&amp;A / practice / plan / life coach</text>
-<text x="884.0" y="806.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.3" font-weight="400" text-anchor="start" fill="#1F2430">judge — A9 learner-fit check</text>
-<rect x="1280.0" y="560.0" width="280.0" height="230.0" rx="12" fill="#FFF6E8" stroke="#C77700" stroke-width="1.6"/>
-<text x="1296.0" y="588.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="16" font-weight="700" text-anchor="start" fill="#8A5300">Cloudflare Workers AI</text>
-<text x="1296.0" y="607.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12" font-weight="400" text-anchor="start" fill="#5B6170">external LLM service 外部服務</text>
-<text x="1296.0" y="638.0" font-family="Consolas,'Cascadia Mono','Courier New',monospace" font-size="12.5" font-weight="700" text-anchor="start" fill="#1F2430">@cf/zai-org/glm-4.7-flash</text>
-<text x="1296.0" y="656.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12" font-weight="400" text-anchor="start" fill="#5B6170">chat · tool calling (agents, A9)</text>
-<text x="1296.0" y="686.0" font-family="Consolas,'Cascadia Mono','Courier New',monospace" font-size="12.5" font-weight="700" text-anchor="start" fill="#1F2430">@cf/baai/bge-m3</text>
-<text x="1296.0" y="704.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12" font-weight="400" text-anchor="start" fill="#5B6170">embeddings (knowledge base)</text>
-<text x="1296.0" y="742.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12" font-weight="400" text-anchor="start" fill="#1F2430">Free tier: 10,000 Neurons / day</text>
-<text x="1296.0" y="760.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12" font-weight="400" text-anchor="start" fill="#1F2430">Model ID &amp; temperature in config.yaml</text>
-<text x="1296.0" y="778.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12" font-weight="400" text-anchor="start" fill="#1F2430">Key only in .env (never committed)</text>
-<line x1="1230.0" y1="743.0" x2="1278.0" y2="743.0" stroke="#5A5866" stroke-width="1.8" marker-end="url(#ar0)" marker-start="url(#ar0)"/>
-<line x1="650.0" y1="846.0" x2="650.0" y2="876.0" stroke="#5A5866" stroke-width="1.8" marker-end="url(#ar0)" marker-start="url(#ar0)"/>
-<rect x="655.0" y="855.0" width="355.0" height="16.0" fill="#FFFFFF" opacity="0.92"/>
-<text x="660.0" y="866.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11" font-weight="700" text-anchor="start" fill="#1E6A5C">② PREPARE and ③ DRAFT tool calls · bound params injected</text>
-<rect x="40.0" y="878.0" width="1520.0" height="104.0" rx="14" fill="#E8F6F3" stroke="#2E8B7A" stroke-width="1.6"/>
-<text x="60.0" y="905.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="16" font-weight="700" text-anchor="start" fill="#1E6A5C">MCP CLIENT · system2/mcp_client.py</text>
-<text x="400.0" y="905.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.5" font-weight="400" text-anchor="start" fill="#1F2430">MCP 2026-07-28 stateless revision (mode=MCP_PROTOCOL) · JSON-RPC 2.0 over stdio · one subprocess per server: python -m servers.finlit_xxx</text>
-<text x="60.0" y="930.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.5" font-weight="400" text-anchor="start" fill="#1F2430">StdioCaller at runtime · InProcessCaller in unit tests (same tool definitions) · parameters validated against each tool’s JSON Schema from tools/list</text>
-<text x="60.0" y="953.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.5" font-weight="400" text-anchor="start" fill="#1F2430">Capability tokens (HMAC-SHA256, 60 s TTL): D = derived ratios · R = raw amounts (needs consent) · W = pending change the user must confirm</text>
-<text x="60.0" y="974.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.5" font-weight="600" text-anchor="start" fill="#1E6A5C">Every result → ToolCallRecord {id, source, retrieved_at, status} — the agent’s answer sheet and Audit’s evidence at the same time</text>
-<rect x="40.0" y="1016.0" width="1520.0" height="426.0" rx="14" fill="#EDF7EE" stroke="#3C8D4F" stroke-width="1.6"/>
-<rect x="61" y="1056" width="200" height="372" rx="10" fill="#FFFFFF" stroke="#3C8D4F" stroke-width="1.5"/>
-<path d="M 61 1066 a 10 10 0 0 1 10 -10 h 180 a 10 10 0 0 1 10 10 v 38 h -200 z" fill="#EDF7EE" stroke="none"/>
-<text x="73.0" y="1077.0" font-family="Consolas,'Cascadia Mono','Courier New',monospace" font-size="14" font-weight="700" text-anchor="start" fill="#2A6B39">finlit-knowledge</text>
-<text x="73.0" y="1096.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12" font-weight="400" text-anchor="start" fill="#5B6170">Knowledge base 知識庫</text>
-<text x="73.0" y="1122.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="10.5" font-weight="700" text-anchor="start" fill="#2A6B39">TOOLS (3)</text>
-<text x="77.0" y="1138.0" font-family="Consolas,'Cascadia Mono','Courier New',monospace" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">search_docs</text>
-<text x="77.0" y="1153.5" font-family="Consolas,'Cascadia Mono','Courier New',monospace" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">get_chunk</text>
-<text x="77.0" y="1169.0" font-family="Consolas,'Cascadia Mono','Courier New',monospace" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">check_claim</text>
-<text x="73.0" y="1190.5" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="10.5" font-weight="700" text-anchor="start" fill="#2A6B39">RESOURCES (2)</text>
-<text x="77.0" y="1206.5" font-family="Consolas,'Cascadia Mono','Courier New',monospace" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">kb://index</text>
-<text x="77.0" y="1222.0" font-family="Consolas,'Cascadia Mono','Courier New',monospace" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">kb://doc/{doc_id}</text>
-<text x="73.0" y="1243.5" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="10.5" font-weight="700" text-anchor="start" fill="#2A6B39">PROMPTS (1)</text>
-<text x="77.0" y="1259.5" font-family="Consolas,'Cascadia Mono','Courier New',monospace" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">explain_concept</text>
-<line x1="71" y1="1383" x2="251" y2="1383" stroke="#D5E5D8" stroke-width="1"/>
-<text x="73.0" y="1401.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.2" font-weight="600" text-anchor="start" fill="#3D4A40">Read-only. Below the relevance</text>
-<text x="73.0" y="1416.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.2" font-weight="400" text-anchor="start" fill="#3D4A40">threshold → “not covered”</text>
-<line x1="161.0" y1="982.0" x2="161.0" y2="1054.0" stroke="#5A5866" stroke-width="1.8" marker-end="url(#ar0)" marker-start="url(#ar0)"/>
-<rect x="274" y="1056" width="200" height="372" rx="10" fill="#FFFFFF" stroke="#3C8D4F" stroke-width="1.5"/>
-<path d="M 274 1066 a 10 10 0 0 1 10 -10 h 180 a 10 10 0 0 1 10 10 v 38 h -200 z" fill="#EDF7EE" stroke="none"/>
-<text x="286.0" y="1077.0" font-family="Consolas,'Cascadia Mono','Courier New',monospace" font-size="14" font-weight="700" text-anchor="start" fill="#2A6B39">finlit-market</text>
-<text x="286.0" y="1096.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12" font-weight="400" text-anchor="start" fill="#5B6170">Market data 市場資料</text>
-<text x="286.0" y="1122.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="10.5" font-weight="700" text-anchor="start" fill="#2A6B39">TOOLS (4)</text>
-<text x="290.0" y="1138.0" font-family="Consolas,'Cascadia Mono','Courier New',monospace" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">resolve_name</text>
-<text x="290.0" y="1153.5" font-family="Consolas,'Cascadia Mono','Courier New',monospace" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">get_quote</text>
-<text x="290.0" y="1169.0" font-family="Consolas,'Cascadia Mono','Courier New',monospace" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">get_valuation</text>
-<text x="290.0" y="1184.5" font-family="Consolas,'Cascadia Mono','Courier New',monospace" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">get_policy_rate</text>
-<text x="286.0" y="1206.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="10.5" font-weight="700" text-anchor="start" fill="#2A6B39">RESOURCES (2)</text>
-<text x="290.0" y="1222.0" font-family="Consolas,'Cascadia Mono','Courier New',monospace" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">market://quote/{code}</text>
-<text x="290.0" y="1237.5" font-family="Consolas,'Cascadia Mono','Courier New',monospace" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">market://valuation/{code}</text>
-<text x="286.0" y="1259.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="10.5" font-weight="700" text-anchor="start" fill="#2A6B39">PROMPTS —</text>
-<line x1="284" y1="1368" x2="464" y2="1368" stroke="#D5E5D8" stroke-width="1"/>
-<text x="286.0" y="1386.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.2" font-weight="600" text-anchor="start" fill="#3D4A40">Only S2 part that calls external</text>
-<text x="286.0" y="1401.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.2" font-weight="400" text-anchor="start" fill="#3D4A40">APIs; failure → status=failed,</text>
-<text x="286.0" y="1416.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.2" font-weight="400" text-anchor="start" fill="#3D4A40">never stale values</text>
-<line x1="374.0" y1="982.0" x2="374.0" y2="1054.0" stroke="#5A5866" stroke-width="1.8" marker-end="url(#ar0)" marker-start="url(#ar0)"/>
-<rect x="487" y="1056" width="200" height="372" rx="10" fill="#FFFFFF" stroke="#3C8D4F" stroke-width="1.5"/>
-<path d="M 487 1066 a 10 10 0 0 1 10 -10 h 180 a 10 10 0 0 1 10 10 v 38 h -200 z" fill="#EDF7EE" stroke="none"/>
-<text x="499.0" y="1077.0" font-family="Consolas,'Cascadia Mono','Courier New',monospace" font-size="14" font-weight="700" text-anchor="start" fill="#2A6B39">finlit-sim</text>
-<text x="499.0" y="1096.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12" font-weight="400" text-anchor="start" fill="#5B6170">Calculator &amp; practice 試算</text>
-<text x="499.0" y="1122.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="10.5" font-weight="700" text-anchor="start" fill="#2A6B39">TOOLS (9)</text>
-<text x="503.0" y="1138.0" font-family="Consolas,'Cascadia Mono','Courier New',monospace" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">fv_monthly</text>
-<text x="503.0" y="1153.5" font-family="Consolas,'Cascadia Mono','Courier New',monospace" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">required_annual_rate</text>
-<text x="503.0" y="1169.0" font-family="Consolas,'Cascadia Mono','Courier New',monospace" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">annualized_return</text>
-<text x="503.0" y="1184.5" font-family="Consolas,'Cascadia Mono','Courier New',monospace" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">recovery_gain</text>
-<text x="503.0" y="1200.0" font-family="Consolas,'Cascadia Mono','Courier New',monospace" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">trade_cost</text>
-<text x="503.0" y="1215.5" font-family="Consolas,'Cascadia Mono','Courier New',monospace" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">get_account</text>
-<text x="503.0" y="1231.0" font-family="Consolas,'Cascadia Mono','Courier New',monospace" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">get_snapshot</text>
-<text x="503.0" y="1246.5" font-family="Consolas,'Cascadia Mono','Courier New',monospace" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">preview_trade</text>
-<text x="503.0" y="1262.0" font-family="Consolas,'Cascadia Mono','Courier New',monospace" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">compare_strategies</text>
-<text x="499.0" y="1283.5" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="10.5" font-weight="700" text-anchor="start" fill="#2A6B39">RESOURCES (2)</text>
-<text x="503.0" y="1299.5" font-family="Consolas,'Cascadia Mono','Courier New',monospace" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">sim://rules/costs</text>
-<text x="503.0" y="1315.0" font-family="Consolas,'Cascadia Mono','Courier New',monospace" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">sim://exercise/{exercise_id}</text>
-<text x="499.0" y="1336.5" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="10.5" font-weight="700" text-anchor="start" fill="#2A6B39">PROMPTS (1)</text>
-<text x="503.0" y="1352.5" font-family="Consolas,'Cascadia Mono','Courier New',monospace" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">coach_review</text>
-<line x1="497" y1="1383" x2="677" y2="1383" stroke="#D5E5D8" stroke-width="1"/>
-<text x="499.0" y="1401.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.2" font-weight="600" text-anchor="start" fill="#3D4A40">Query and preview only;</text>
-<text x="499.0" y="1416.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.2" font-weight="400" text-anchor="start" fill="#3D4A40">trades only via the UI</text>
-<line x1="587.0" y1="982.0" x2="587.0" y2="1054.0" stroke="#5A5866" stroke-width="1.8" marker-end="url(#ar0)" marker-start="url(#ar0)"/>
-<rect x="700" y="1056" width="200" height="372" rx="10" fill="#FFFFFF" stroke="#3C8D4F" stroke-width="1.5"/>
-<path d="M 700 1066 a 10 10 0 0 1 10 -10 h 180 a 10 10 0 0 1 10 10 v 38 h -200 z" fill="#EDF7EE" stroke="none"/>
-<text x="712.0" y="1077.0" font-family="Consolas,'Cascadia Mono','Courier New',monospace" font-size="14" font-weight="700" text-anchor="start" fill="#2A6B39">finlit-learner</text>
-<text x="712.0" y="1096.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12" font-weight="400" text-anchor="start" fill="#5B6170">Learner profile 學習者</text>
-<text x="712.0" y="1122.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="10.5" font-weight="700" text-anchor="start" fill="#2A6B39">TOOLS (3)</text>
-<text x="716.0" y="1138.0" font-family="Consolas,'Cascadia Mono','Courier New',monospace" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">get_profile</text>
-<text x="716.0" y="1153.5" font-family="Consolas,'Cascadia Mono','Courier New',monospace" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">update_profile</text>
-<text x="716.0" y="1169.0" font-family="Consolas,'Cascadia Mono','Courier New',monospace" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">log_attempt</text>
-<text x="712.0" y="1190.5" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="10.5" font-weight="700" text-anchor="start" fill="#2A6B39">RESOURCES (1)</text>
-<text x="716.0" y="1206.5" font-family="Consolas,'Cascadia Mono','Courier New',monospace" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">learner://fields</text>
-<text x="712.0" y="1228.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="10.5" font-weight="700" text-anchor="start" fill="#2A6B39">PROMPTS —</text>
-<line x1="710" y1="1383" x2="890" y2="1383" stroke="#D5E5D8" stroke-width="1"/>
-<text x="712.0" y="1401.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.2" font-weight="600" text-anchor="start" fill="#3D4A40">Current user_id only,</text>
-<text x="712.0" y="1416.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.2" font-weight="400" text-anchor="start" fill="#3D4A40">field whitelist</text>
-<line x1="800.0" y1="982.0" x2="800.0" y2="1054.0" stroke="#5A5866" stroke-width="1.8" marker-end="url(#ar0)" marker-start="url(#ar0)"/>
-<rect x="913" y="1056" width="200" height="372" rx="10" fill="#FFFFFF" stroke="#3C8D4F" stroke-width="1.5"/>
-<path d="M 913 1066 a 10 10 0 0 1 10 -10 h 180 a 10 10 0 0 1 10 10 v 38 h -200 z" fill="#EDF7EE" stroke="none"/>
-<text x="925.0" y="1077.0" font-family="Consolas,'Cascadia Mono','Courier New',monospace" font-size="14" font-weight="700" text-anchor="start" fill="#2A6B39">finlit-profile</text>
-<text x="925.0" y="1096.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12" font-weight="400" text-anchor="start" fill="#5B6170">Financial profile 財務資料</text>
-<text x="925.0" y="1122.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="10.5" font-weight="700" text-anchor="start" fill="#2A6B39">TOOLS (7)</text>
-<text x="929.0" y="1138.0" font-family="Consolas,'Cascadia Mono','Courier New',monospace" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">get_plan_summary</text>
-<text x="929.0" y="1153.5" font-family="Consolas,'Cascadia Mono','Courier New',monospace" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">get_plan_scenarios</text>
-<text x="929.0" y="1169.0" font-family="Consolas,'Cascadia Mono','Courier New',monospace" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">try_allocation</text>
-<text x="929.0" y="1184.5" font-family="Consolas,'Cascadia Mono','Courier New',monospace" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">validate_plan_profile</text>
-<text x="929.0" y="1200.0" font-family="Consolas,'Cascadia Mono','Courier New',monospace" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">get_fact_sheet</text>
-<text x="929.0" y="1215.5" font-family="Consolas,'Cascadia Mono','Courier New',monospace" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">get_plan_raw</text>
-<text x="929.0" y="1231.0" font-family="Consolas,'Cascadia Mono','Courier New',monospace" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">propose_plan_update</text>
-<text x="925.0" y="1252.5" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="10.5" font-weight="700" text-anchor="start" fill="#2A6B39">RESOURCES —</text>
-<text x="925.0" y="1274.5" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="10.5" font-weight="700" text-anchor="start" fill="#2A6B39">PROMPTS —</text>
-<line x1="923" y1="1368" x2="1103" y2="1368" stroke="#D5E5D8" stroke-width="1"/>
-<text x="925.0" y="1386.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.2" font-weight="600" text-anchor="start" fill="#3D4A40">Capability token D / R / W;</text>
-<text x="925.0" y="1401.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.2" font-weight="400" text-anchor="start" fill="#3D4A40">writes only create pending</text>
-<text x="925.0" y="1416.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.2" font-weight="400" text-anchor="start" fill="#3D4A40">changes; access log</text>
-<line x1="1013.0" y1="982.0" x2="1013.0" y2="1054.0" stroke="#5A5866" stroke-width="1.8" marker-end="url(#ar0)" marker-start="url(#ar0)"/>
-<rect x="1126" y="1056" width="200" height="372" rx="10" fill="#FFFFFF" stroke="#3C8D4F" stroke-width="1.5"/>
-<path d="M 1126 1066 a 10 10 0 0 1 10 -10 h 180 a 10 10 0 0 1 10 10 v 38 h -200 z" fill="#EDF7EE" stroke="none"/>
-<text x="1138.0" y="1077.0" font-family="Consolas,'Cascadia Mono','Courier New',monospace" font-size="14" font-weight="700" text-anchor="start" fill="#2A6B39">finlit-plan</text>
-<text x="1138.0" y="1096.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12" font-weight="400" text-anchor="start" fill="#5B6170">Planning formulas 規劃</text>
-<text x="1138.0" y="1122.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="10.5" font-weight="700" text-anchor="start" fill="#2A6B39">TOOLS (4)</text>
-<text x="1142.0" y="1138.0" font-family="Consolas,'Cascadia Mono','Courier New',monospace" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">plan_cashflow</text>
-<text x="1142.0" y="1153.5" font-family="Consolas,'Cascadia Mono','Courier New',monospace" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">plan_emergency_fund</text>
-<text x="1142.0" y="1169.0" font-family="Consolas,'Cascadia Mono','Courier New',monospace" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">plan_debt_payoff</text>
-<text x="1142.0" y="1184.5" font-family="Consolas,'Cascadia Mono','Courier New',monospace" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">plan_variance</text>
-<text x="1138.0" y="1206.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="10.5" font-weight="700" text-anchor="start" fill="#2A6B39">RESOURCES (1)</text>
-<text x="1142.0" y="1222.0" font-family="Consolas,'Cascadia Mono','Courier New',monospace" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">plan://rules</text>
-<text x="1138.0" y="1243.5" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="10.5" font-weight="700" text-anchor="start" fill="#2A6B39">PROMPTS —</text>
-<line x1="1136" y1="1383" x2="1316" y2="1383" stroke="#D5E5D8" stroke-width="1"/>
-<text x="1138.0" y="1401.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.2" font-weight="600" text-anchor="start" fill="#3D4A40">Pure calculation:</text>
-<text x="1138.0" y="1416.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.2" font-weight="400" text-anchor="start" fill="#3D4A40">no database, no network</text>
-<line x1="1226.0" y1="982.0" x2="1226.0" y2="1054.0" stroke="#5A5866" stroke-width="1.8" marker-end="url(#ar0)" marker-start="url(#ar0)"/>
-<rect x="1339" y="1056" width="200" height="372" rx="10" fill="#FFFFFF" stroke="#3C8D4F" stroke-width="1.5"/>
-<path d="M 1339 1066 a 10 10 0 0 1 10 -10 h 180 a 10 10 0 0 1 10 10 v 38 h -200 z" fill="#EDF7EE" stroke="none"/>
-<text x="1351.0" y="1077.0" font-family="Consolas,'Cascadia Mono','Courier New',monospace" font-size="14" font-weight="700" text-anchor="start" fill="#2A6B39">finlit-practice</text>
-<text x="1351.0" y="1096.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12" font-weight="400" text-anchor="start" fill="#5B6170">Simulated life 模擬人生</text>
-<text x="1351.0" y="1122.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="10.5" font-weight="700" text-anchor="start" fill="#2A6B39">TOOLS (6)</text>
-<text x="1355.0" y="1138.0" font-family="Consolas,'Cascadia Mono','Courier New',monospace" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">get_plan_step</text>
-<text x="1355.0" y="1153.5" font-family="Consolas,'Cascadia Mono','Courier New',monospace" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">get_life_month</text>
-<text x="1355.0" y="1169.0" font-family="Consolas,'Cascadia Mono','Courier New',monospace" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">get_life_day</text>
-<text x="1355.0" y="1184.5" font-family="Consolas,'Cascadia Mono','Courier New',monospace" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">get_behaviors</text>
-<text x="1355.0" y="1200.0" font-family="Consolas,'Cascadia Mono','Courier New',monospace" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">get_life_review</text>
-<text x="1355.0" y="1215.5" font-family="Consolas,'Cascadia Mono','Courier New',monospace" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">replay_counterfactual</text>
-<text x="1351.0" y="1237.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="10.5" font-weight="700" text-anchor="start" fill="#2A6B39">RESOURCES —</text>
-<text x="1351.0" y="1259.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="10.5" font-weight="700" text-anchor="start" fill="#2A6B39">PROMPTS —</text>
-<line x1="1349" y1="1383" x2="1529" y2="1383" stroke="#D5E5D8" stroke-width="1"/>
-<text x="1351.0" y="1401.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.2" font-weight="600" text-anchor="start" fill="#3D4A40">Capability D, read-only;</text>
-<text x="1351.0" y="1416.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.2" font-weight="400" text-anchor="start" fill="#3D4A40">server-side access log</text>
-<line x1="1439.0" y1="982.0" x2="1439.0" y2="1054.0" stroke="#5A5866" stroke-width="1.8" marker-end="url(#ar0)" marker-start="url(#ar0)"/>
-<rect x="166.0" y="993.5" width="39.4" height="15.5" fill="#FFFFFF" opacity="0.92"/>
-<text x="171.0" y="1004.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="10.5" font-weight="700" text-anchor="start" fill="#1E6A5C">stdio</text>
-<rect x="52" y="1025" width="1496" height="24" fill="#EDF7EE"/>
-<text x="60.0" y="1043.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="16" font-weight="700" text-anchor="start" fill="#2A6B39">MCP SERVERS · fastmcp 4.0.3 · servers/finlit_*.py</text>
-<text x="520.0" y="1043.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.5" font-weight="400" text-anchor="start" fill="#5B6170">7 stateless servers · 36 tools · 9 resources · 2 prompts · each result carries source, retrieved_at, status</text>
-<rect x="40.0" y="1474.0" width="1520.0" height="238.0" rx="14" fill="#F6F6F4" stroke="#77736A" stroke-width="1.6"/>
-<rect x="61.0" y="1494.0" width="200.0" height="86.0" rx="9" fill="#FFFFFF" stroke="#77736A" stroke-width="1.6"/>
-<text x="73.0" y="1516.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="13" font-weight="700" text-anchor="start" fill="#4A473F">Chroma vector store</text>
-<text x="73.0" y="1536.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">data/chroma · 22 KB docs</text>
-<text x="73.0" y="1552.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">official sources (data/docs)</text>
-<text x="73.0" y="1568.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">via system1/retriever.py</text>
-<rect x="274.0" y="1494.0" width="200.0" height="86.0" rx="9" fill="#FFF6E8" stroke="#C77700" stroke-width="1.6" stroke-dasharray="7 5"/>
-<text x="286.0" y="1516.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="13" font-weight="700" text-anchor="start" fill="#8A5300">TWSE OpenAPI · CBC</text>
-<text x="286.0" y="1536.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">Taiwan Stock Exchange quotes</text>
-<text x="286.0" y="1552.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">&amp; valuation; Central Bank</text>
-<text x="286.0" y="1568.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">policy rates (open data)</text>
-<rect x="487.0" y="1494.0" width="200.0" height="86.0" rx="9" fill="#FFFFFF" stroke="#77736A" stroke-width="1.6"/>
-<text x="499.0" y="1516.0" font-family="Consolas,'Cascadia Mono','Courier New',monospace" font-size="13" font-weight="700" text-anchor="start" fill="#4A473F">shared/sim engine</text>
-<text x="499.0" y="1536.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">costs, fees, metrics</text>
-<text x="499.0" y="1552.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">blind replay of real prices</text>
-<text x="499.0" y="1568.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">data/history CSV</text>
-<rect x="913.0" y="1494.0" width="413.0" height="86.0" rx="9" fill="#FFFFFF" stroke="#77736A" stroke-width="1.6"/>
-<text x="925.0" y="1516.0" font-family="Consolas,'Cascadia Mono','Courier New',monospace" font-size="13" font-weight="700" text-anchor="start" fill="#4A473F">shared/plan engine</text>
-<text x="925.0" y="1536.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">cash flow, emergency fund, debt payoff, scenarios, resilience</text>
-<text x="925.0" y="1552.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">versioned rules: rules/plan_rules_2026.yaml</text>
-<rect x="1339.0" y="1494.0" width="200.0" height="86.0" rx="9" fill="#FFFFFF" stroke="#77736A" stroke-width="1.6"/>
-<text x="1351.0" y="1516.0" font-family="Consolas,'Cascadia Mono','Courier New',monospace" font-size="13" font-weight="700" text-anchor="start" fill="#4A473F">shared/life engine</text>
-<text x="1351.0" y="1536.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">365-day simulated life,</text>
-<text x="1351.0" y="1552.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">46 event types · 2022 daily</text>
-<text x="1351.0" y="1568.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">prices · counterfactual replay</text>
-<rect x="487" y="1610" width="1052" height="58" rx="9" fill="#FFFFFF" stroke="#77736A" stroke-width="1.6"/>
-<text x="501.0" y="1634.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="13" font-weight="700" text-anchor="start" fill="#4A473F">SQLite · data/finlit.db — 24 tables</text>
-<text x="501.0" y="1654.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.5" font-weight="400" text-anchor="start" fill="#1F2430">turns, audit_events, plan profiles, access log, simulated life, learner, practice accounts … — accessed only through shared/db.py</text>
-<line x1="161.0" y1="1428.0" x2="161.0" y2="1492.0" stroke="#5A5866" stroke-width="1.8" marker-end="url(#ar0)"/>
-<line x1="374.0" y1="1428.0" x2="374.0" y2="1492.0" stroke="#5A5866" stroke-width="1.8" marker-end="url(#ar0)"/>
-<line x1="587.0" y1="1428.0" x2="587.0" y2="1492.0" stroke="#5A5866" stroke-width="1.8" marker-end="url(#ar0)"/>
-<line x1="1013.0" y1="1428.0" x2="1013.0" y2="1492.0" stroke="#5A5866" stroke-width="1.8" marker-end="url(#ar0)"/>
-<line x1="1226.0" y1="1428.0" x2="1226.0" y2="1492.0" stroke="#5A5866" stroke-width="1.8" marker-end="url(#ar0)"/>
-<line x1="1439.0" y1="1428.0" x2="1439.0" y2="1492.0" stroke="#5A5866" stroke-width="1.8" marker-end="url(#ar0)"/>
-<line x1="800.0" y1="1428.0" x2="800.0" y2="1608.0" stroke="#5A5866" stroke-width="1.8" marker-end="url(#ar0)"/>
-<line x1="587.0" y1="1580.0" x2="587.0" y2="1608.0" stroke="#5A5866" stroke-width="1.8" marker-end="url(#ar0)"/>
-<line x1="1439.0" y1="1580.0" x2="1439.0" y2="1608.0" stroke="#5A5866" stroke-width="1.8" marker-end="url(#ar0)"/>
-<line x1="1113.0" y1="1580.0" x2="1113.0" y2="1608.0" stroke="#5A5866" stroke-width="1.8" marker-end="url(#ar0)"/>
-<text x="60.0" y="1696.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="14" font-weight="700" text-anchor="start" fill="#4A473F">DETERMINISTIC ENGINES &amp; DATA 確定性引擎與資料 — Python standard library only, no LLM, no network: the only source of numbers</text>
-<rect x="40.0" y="1729.0" width="26.0" height="16.0" rx="4" fill="#EEF4FF" stroke="#4A6FA5" stroke-width="1.6"/>
-<text x="74.0" y="1742.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.5" font-weight="400" text-anchor="start" fill="#5B6170">Host / UI</text>
-<rect x="163.0" y="1729.0" width="26.0" height="16.0" rx="4" fill="#F4F0FF" stroke="#6B5CA5" stroke-width="1.6"/>
-<text x="197.0" y="1742.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.5" font-weight="400" text-anchor="start" fill="#5B6170">System 2 Coordinator &amp; program checks</text>
-<rect x="482.0" y="1729.0" width="26.0" height="16.0" rx="4" fill="#FFF6E8" stroke="#C77700" stroke-width="1.6"/>
-<text x="516.0" y="1742.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.5" font-weight="400" text-anchor="start" fill="#5B6170">External service</text>
-<rect x="654.0" y="1729.0" width="26.0" height="16.0" rx="4" fill="#E8F6F3" stroke="#2E8B7A" stroke-width="1.6"/>
-<text x="688.0" y="1742.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.5" font-weight="400" text-anchor="start" fill="#5B6170">MCP Client</text>
-<rect x="784.0" y="1729.0" width="26.0" height="16.0" rx="4" fill="#EDF7EE" stroke="#3C8D4F" stroke-width="1.6"/>
-<text x="818.0" y="1742.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.5" font-weight="400" text-anchor="start" fill="#5B6170">MCP Server</text>
-<rect x="914.0" y="1729.0" width="26.0" height="16.0" rx="4" fill="#F6F6F4" stroke="#77736A" stroke-width="1.6"/>
-<text x="948.0" y="1742.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.5" font-weight="400" text-anchor="start" fill="#5B6170">Engine / data store</text>
-<rect x="1107.0" y="1729.0" width="26.0" height="16.0" rx="4" fill="#F3F3F3" stroke="#9A9A9A" stroke-width="1.6" stroke-dasharray="7 5"/>
-<text x="1141.0" y="1742.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.5" font-weight="400" text-anchor="start" fill="#5B6170">System 1 baseline</text>
-<text x="1560.0" y="1742.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12" font-weight="400" text-anchor="end" fill="#5B6170">Two-way arrows = request / result</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1640 1962" width="1640" height="1962" role="img" aria-label="FinLit-MCP System 2 architecture diagram 系統架構圖"><rect width="1640" height="1962" fill="#FFFFFF"/><defs><marker id="a0" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#5A5866"/></marker><marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#B5452F"/></marker><marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2E7D32"/></marker><marker id="a3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#8A8A8A"/></marker></defs>
+<text x="70" y="50" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="27" font-weight="700" text-anchor="start" fill="#1F2430" >FinLit-MCP · System 2 Architecture 系統架構</text>
+<text x="70" y="78" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="14.5" font-weight="400" text-anchor="start" fill="#5B6170" >Host → Coordinator 協調器 → MCP Client → 7 MCP Servers → deterministic engines &amp; data 確定性引擎與資料</text>
+<text x="1600" y="50" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="15" font-weight="600" text-anchor="end" fill="#4B3D8A" >The LLM talks, the program does the math.</text>
+<text x="1600" y="74" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="14" font-weight="400" text-anchor="end" fill="#5B6170" >LLM 負責說話，程式負責算帳</text>
+<rect x="200" y="102" width="600" height="58" rx="29" fill="#FFFFFF" stroke="#1F2430" stroke-width="1.5"/>
+<text x="500" y="126" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="14" font-weight="700" text-anchor="middle" fill="#1F2430" >Client mode 替客戶規劃 · 4 fictional clients 小陳 阿美 小雅 志明</text>
+<text x="500" y="147" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="13" font-weight="400" text-anchor="middle" fill="#5B6170" >You are the planner 規劃師 · AI is the supervisor 督導</text>
+<rect x="870" y="102" width="600" height="58" rx="29" fill="#FFFFFF" stroke="#1F2430" stroke-width="1.5"/>
+<text x="1170" y="126" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="14" font-weight="700" text-anchor="middle" fill="#1F2430" >Own-numbers mode 用我自己的數字</text>
+<text x="1170" y="147" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="13" font-weight="400" text-anchor="middle" fill="#5B6170" >You plan for yourself 自己做決定 · AI is the coach 教練</text>
+<path d="M500,160 V192" fill="none" stroke="#5A5866" stroke-width="1.8" marker-end="url(#a0)"/>
+<path d="M1170,160 V192" fill="none" stroke="#5A5866" stroke-width="1.8" marker-end="url(#a0)"/>
+<rect x="70" y="194" width="1530" height="304" rx="14" fill="#EEF4FF" stroke="#4A6FA5" stroke-width="1.5"/>
+<text x="90" y="223" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="17" font-weight="700" text-anchor="start" fill="#2F4F86" >HOST · Streamlit app (app.py, ui/)</text>
+<text x="400" y="223" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="13" font-weight="400" text-anchor="start" fill="#5B6170" >screen only 只負責畫面</text>
+<rect x="90" y="238" width="960" height="178" rx="10" fill="#FFFFFF" stroke="#4A6FA5" stroke-width="1.5"/>
+<text x="106" y="263" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="15.5" font-weight="700" text-anchor="start" fill="#1F2430" >Financial planning room 理財規劃練習</text>
+<text x="1034" y="263" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.5" font-weight="400" text-anchor="end" fill="#5B6170" >default mode · System 2 only · FPSB/CFP six steps</text>
+<rect x="104.0" y="276" width="146" height="52" rx="8" fill="#E3ECFB" stroke="#4A6FA5" stroke-width="1.1"/>
+<text x="177.0" y="298" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.5" font-weight="700" text-anchor="middle" fill="#2F4F86" >1 · Scope</text>
+<text x="177.0" y="317" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.5" font-weight="400" text-anchor="middle" fill="#1F2430" >界定範圍</text>
+<path d="M250.0,302 H260.0" fill="none" stroke="#5A5866" stroke-width="1.3" marker-end="url(#a0)"/>
+<rect x="261.2" y="276" width="146" height="52" rx="8" fill="#E3ECFB" stroke="#4A6FA5" stroke-width="1.1"/>
+<text x="334.2" y="298" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.5" font-weight="700" text-anchor="middle" fill="#2F4F86" >2 · Know the client</text>
+<text x="334.2" y="317" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.5" font-weight="400" text-anchor="middle" fill="#1F2430" >了解客戶 / 蒐集資料</text>
+<path d="M407.2,302 H417.2" fill="none" stroke="#5A5866" stroke-width="1.3" marker-end="url(#a0)"/>
+<rect x="418.4" y="276" width="146" height="52" rx="8" fill="#E3ECFB" stroke="#4A6FA5" stroke-width="1.1"/>
+<text x="491.4" y="298" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.5" font-weight="700" text-anchor="middle" fill="#2F4F86" >3 · Analysis report</text>
+<text x="491.4" y="317" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.5" font-weight="400" text-anchor="middle" fill="#1F2430" >初步分析報告</text>
+<path d="M564.4,302 H574.4" fill="none" stroke="#5A5866" stroke-width="1.3" marker-end="url(#a0)"/>
+<rect x="575.5999999999999" y="276" width="146" height="52" rx="8" fill="#E3ECFB" stroke="#4A6FA5" stroke-width="1.1"/>
+<text x="648.5999999999999" y="298" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.5" font-weight="700" text-anchor="middle" fill="#2F4F86" >4 · Compare plans</text>
+<text x="648.5999999999999" y="317" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.5" font-weight="400" text-anchor="middle" fill="#1F2430" >方案試算與比較</text>
+<path d="M721.5999999999999,302 H731.5999999999999" fill="none" stroke="#5A5866" stroke-width="1.3" marker-end="url(#a0)"/>
+<rect x="732.8" y="276" width="146" height="52" rx="8" fill="#E3ECFB" stroke="#4A6FA5" stroke-width="1.1"/>
+<text x="805.8" y="298" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.5" font-weight="700" text-anchor="middle" fill="#2F4F86" >5 · Proposal</text>
+<text x="805.8" y="317" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.5" font-weight="400" text-anchor="middle" fill="#1F2430" >規劃建議書 / 規劃書</text>
+<path d="M878.8,302 H888.8" fill="none" stroke="#5A5866" stroke-width="1.3" marker-end="url(#a0)"/>
+<rect x="890.0" y="276" width="146" height="52" rx="8" fill="#CFE0FA" stroke="#4A6FA5" stroke-width="1.1"/>
+<text x="963.0" y="298" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.5" font-weight="700" text-anchor="middle" fill="#2F4F86" >6 · Simulated life</text>
+<text x="963.0" y="317" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.5" font-weight="400" text-anchor="middle" fill="#1F2430" >模擬財務人生</text>
+<text x="106" y="350" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.5" font-weight="400" text-anchor="start" fill="#1F2430" >Steps 1–5: client data is read-only; 2 client requirements checked by program; the AI contrast plan 對照方案 is for comparison only.</text>
+<text x="106" y="370" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.5" font-weight="400" text-anchor="start" fill="#1F2430" >Step 6: 365 days · 15–20 key decisions 重要事件 · 3 quarterly meetings 季度會議 · year-end score on 4 dimensions (25 each),</text>
+<text x="106" y="390" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.5" font-weight="400" text-anchor="start" fill="#1F2430" >investment gains and losses not scored 不計投資損益 · counterfactual replay 如果當初…</text>
+<rect x="1066" y="238" width="514" height="82" rx="10" fill="#FFFFFF" stroke="#4A6FA5" stroke-width="1.5"/>
+<text x="1082" y="262" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="15" font-weight="700" text-anchor="start" fill="#1F2430" >Knowledge Q&amp;A 知識問答</text>
+<text x="1082" y="284" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.5" font-weight="400" text-anchor="start" fill="#5B6170" >Cited answers with data dates; can read the derived</text>
+<text x="1082" y="302" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.5" font-weight="400" text-anchor="start" fill="#5B6170" >summary of your own plan (never a client's)</text>
+<rect x="1066" y="332" width="514" height="84" rx="10" fill="#FFFFFF" stroke="#4A6FA5" stroke-width="1.5"/>
+<text x="1082" y="356" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="15" font-weight="700" text-anchor="start" fill="#1F2430" >Investment practice 投資練習</text>
+<text x="1082" y="378" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.5" font-weight="400" text-anchor="start" fill="#5B6170" >Blind replay of monthly prices: code names, “month n”;</text>
+<text x="1082" y="396" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.5" font-weight="400" text-anchor="start" fill="#5B6170" >only the user can place trades 只有使用者能下單</text>
+<rect x="90" y="430" width="960" height="48" rx="10" fill="#FFFFFF" stroke="#4A6FA5" stroke-width="1.5"/>
+<text x="106" y="459" font-family="Consolas,'Cascadia Mono',Menlo,monospace" font-size="14" font-weight="700" text-anchor="start" fill="#2F4F86" >shared/entry.py</text>
+<text x="240" y="459" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="13" font-weight="400" text-anchor="start" fill="#1F2430" >single entry for every AI call 所有 AI 呼叫的唯一入口 · planning → System 2 · Q&amp;A and practice → S1 or S2</text>
+<rect x="1102" y="430" width="478" height="48" rx="10" fill="#F2F2F2" stroke="#8A8A8A" stroke-width="1.5" stroke-dasharray="7 5"/>
+<text x="1118" y="450" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="13.5" font-weight="700" text-anchor="start" fill="#555" >System 1 baseline 對照組</text>
+<text x="1118" y="468" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12" font-weight="400" text-anchor="start" fill="#666" >naive RAG + one prompt · no MCP, no checks</text>
+<path d="M1050,454 H1101" fill="none" stroke="#8A8A8A" stroke-width="1.8" marker-end="url(#a3)"/>
+<rect x="70" y="540" width="1260" height="568" rx="14" fill="#F4F0FE" stroke="#6A5AA8" stroke-width="1.5"/>
+<path d="M168,478 V596" fill="none" stroke="#5A5866" stroke-width="1.8" marker-end="url(#a0)"/>
+<text x="190" y="570" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="17" font-weight="700" text-anchor="start" fill="#4B3D8A" >SYSTEM 2 · Coordinator 協調器</text>
+<text x="470" y="570" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="13" font-weight="400" text-anchor="start" fill="#5B6170" >Python state machine, not an LLM 狀態機，不是 LLM · every step logged 每步留紀錄</text>
+<rect x="90.0" y="598" width="160" height="96" rx="10" fill="#FFFFFF" stroke="#6A5AA8" stroke-width="1.5"/>
+<text x="170.0" y="621" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="14" font-weight="700" text-anchor="middle" fill="#4B3D8A" >① INPUT_GUARD</text>
+<text x="170.0" y="644" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.8" font-weight="400" text-anchor="middle" fill="#1F2430" >G-I1 scope · G-I2 injection</text>
+<text x="170.0" y="661" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.8" font-weight="400" text-anchor="middle" fill="#1F2430" >G-I3 advice · G-I4 fraud</text>
+<text x="170.0" y="678" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.8" font-weight="400" text-anchor="middle" fill="#1F2430" >G-I5 personal data</text>
+<path d="M250.0,646 H265.6" fill="none" stroke="#5A5866" stroke-width="1.8" marker-end="url(#a0)"/>
+<rect x="266.6" y="598" width="160" height="96" rx="10" fill="#FFFFFF" stroke="#6A5AA8" stroke-width="1.5"/>
+<text x="346.6" y="621" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="14" font-weight="700" text-anchor="middle" fill="#4B3D8A" >② PREPARE</text>
+<text x="346.6" y="644" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.8" font-weight="400" text-anchor="middle" fill="#1F2430" >calls MCP tools first,</text>
+<text x="346.6" y="661" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.8" font-weight="400" text-anchor="middle" fill="#1F2430" >builds the answer sheet</text>
+<text x="346.6" y="678" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.8" font-weight="400" text-anchor="middle" fill="#1F2430" >先取得數字與來源</text>
+<path d="M426.6,646 H442.2" fill="none" stroke="#5A5866" stroke-width="1.8" marker-end="url(#a0)"/>
+<rect x="443.2" y="598" width="160" height="96" rx="10" fill="#FFFFFF" stroke="#6A5AA8" stroke-width="1.5"/>
+<text x="523.2" y="621" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="14" font-weight="700" text-anchor="middle" fill="#4B3D8A" >③ DRAFT</text>
+<text x="523.2" y="644" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.8" font-weight="400" text-anchor="middle" fill="#1F2430" >tutor / supervisor / coach</text>
+<text x="523.2" y="661" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.8" font-weight="400" text-anchor="middle" fill="#1F2430" >writes from the sheet;</text>
+<text x="523.2" y="678" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.8" font-weight="400" text-anchor="middle" fill="#1F2430" >step allowlist of tools</text>
+<path d="M603.2,646 H618.8" fill="none" stroke="#5A5866" stroke-width="1.8" marker-end="url(#a0)"/>
+<rect x="619.8" y="598" width="160" height="96" rx="10" fill="#FFF6DD" stroke="#6A5AA8" stroke-width="1.5"/>
+<text x="699.8" y="621" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="14" font-weight="700" text-anchor="middle" fill="#4B3D8A" >④ AUDIT</text>
+<text x="699.8" y="644" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.8" font-weight="400" text-anchor="middle" fill="#1F2430" >A1–A10 check numbers,</text>
+<text x="699.8" y="661" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.8" font-weight="400" text-anchor="middle" fill="#1F2430" >citations and advice</text>
+<text x="699.8" y="678" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.8" font-weight="400" text-anchor="middle" fill="#1F2430" >逐項查核</text>
+<path d="M779.8,646 H795.4" fill="none" stroke="#B5452F" stroke-width="1.8" marker-end="url(#a1)"/>
+<rect x="796.4" y="598" width="160" height="96" rx="10" fill="#FFFFFF" stroke="#6A5AA8" stroke-width="1.5"/>
+<text x="876.4" y="621" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="14" font-weight="700" text-anchor="middle" fill="#4B3D8A" >⑤ FALLBACK</text>
+<text x="876.4" y="644" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.8" font-weight="400" text-anchor="middle" fill="#1F2430" >verified tool data</text>
+<text x="876.4" y="661" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.8" font-weight="400" text-anchor="middle" fill="#1F2430" >with citations</text>
+<text x="876.4" y="678" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.8" font-weight="400" text-anchor="middle" fill="#1F2430" >改列已查證資料</text>
+<path d="M956.4,646 H972.0" fill="none" stroke="#5A5866" stroke-width="1.8" marker-end="url(#a0)"/>
+<rect x="973.0" y="598" width="160" height="96" rx="10" fill="#FFFFFF" stroke="#6A5AA8" stroke-width="1.5"/>
+<text x="1053.0" y="621" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="14" font-weight="700" text-anchor="middle" fill="#4B3D8A" >⑥ OUTPUT_GUARD</text>
+<text x="1053.0" y="644" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.8" font-weight="400" text-anchor="middle" fill="#1F2430" >G-O1 advice · G-O2 165</text>
+<text x="1053.0" y="661" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.8" font-weight="400" text-anchor="middle" fill="#1F2430" >G-O3 risk disclosure</text>
+<text x="1053.0" y="678" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.8" font-weight="400" text-anchor="middle" fill="#1F2430" >G-O4 blind-test names</text>
+<path d="M1133.0,646 H1148.6" fill="none" stroke="#5A5866" stroke-width="1.8" marker-end="url(#a0)"/>
+<rect x="1149.6" y="598" width="160" height="96" rx="10" fill="#FFFFFF" stroke="#6A5AA8" stroke-width="1.5"/>
+<text x="1229.6" y="621" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="14" font-weight="700" text-anchor="middle" fill="#4B3D8A" >⑦ FINALIZE</text>
+<text x="1229.6" y="644" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.8" font-weight="400" text-anchor="middle" fill="#1F2430" >citations generated</text>
+<text x="1229.6" y="661" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.8" font-weight="400" text-anchor="middle" fill="#1F2430" >by the system</text>
+<text x="1229.6" y="678" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="11.8" font-weight="400" text-anchor="middle" fill="#1F2430" >系統產生引用</text>
+<path d="M669.8,694 C659.8,734 543.2,734 527.2,696" fill="none" stroke="#B5452F" stroke-width="1.8" marker-end="url(#a1)"/>
+<text x="603.5" y="741" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.5" font-weight="600" text-anchor="middle" fill="#B5452F" >fail: feedback, rewrite ≤ 2 不通過就回饋重寫</text>
+<path d="M739.8,694 C769.8,738 1023.0,738 1049.0,696" fill="none" stroke="#2E7D32" stroke-width="1.8" marker-end="url(#a2)"/>
+<text x="898.4" y="745" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.5" font-weight="600" text-anchor="middle" fill="#2E7D32" >pass 通過 → skip ⑤</text>
+<path d="M1229.6,598 V520 H1010 V480" fill="none" stroke="#5A5866" stroke-width="1.8" marker-end="url(#a0)"/>
+<text x="1022" y="514" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.5" font-weight="600" text-anchor="start" fill="#4B3D8A" >checked answer + citations 查核後的回答與引用</text>
+<text x="178" y="522" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.5" font-weight="600" text-anchor="start" fill="#4B3D8A" >chat turn 對話</text>
+<rect x="90" y="766" width="660" height="322" rx="10" fill="#FFFFFF" stroke="#6A5AA8" stroke-width="1.5"/>
+<text x="106" y="792" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="15" font-weight="700" text-anchor="start" fill="#4B3D8A" >Helper agents 輔助 Agent</text>
+<text x="292" y="792" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.5" font-weight="400" text-anchor="start" fill="#5B6170" >one task each · system2/helper_prepare.py</text>
+<rect x="106" y="804" width="144" height="30" rx="6" fill="#EFEAFC" stroke="#6A5AA8" stroke-width="1"/>
+<text x="178" y="824" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12" font-weight="600" text-anchor="middle" fill="#1F2430" >token 憑證 D / D+R</text>
+<path d="M250,819 H263" fill="none" stroke="#5A5866" stroke-width="1.3" marker-end="url(#a0)"/>
+<rect x="264" y="804" width="144" height="30" rx="6" fill="#EFEAFC" stroke="#6A5AA8" stroke-width="1"/>
+<text x="336" y="824" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12" font-weight="600" text-anchor="middle" fill="#1F2430" >MCP tools + view</text>
+<path d="M408,819 H421" fill="none" stroke="#5A5866" stroke-width="1.3" marker-end="url(#a0)"/>
+<rect x="422" y="804" width="144" height="30" rx="6" fill="#EFEAFC" stroke="#6A5AA8" stroke-width="1"/>
+<text x="494" y="824" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12" font-weight="600" text-anchor="middle" fill="#1F2430" >LLM writes words</text>
+<path d="M566,819 H579" fill="none" stroke="#5A5866" stroke-width="1.3" marker-end="url(#a0)"/>
+<rect x="580" y="804" width="144" height="30" rx="6" fill="#EFEAFC" stroke="#6A5AA8" stroke-width="1"/>
+<text x="652" y="824" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12" font-weight="600" text-anchor="middle" fill="#1F2430" >program check 檢查</text>
+<text x="106" y="854" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.3" font-weight="600" text-anchor="start" fill="#B5452F" >Check fails → rewrite, then template; the flow never waits on the LLM 不通過改用範本，流程不會卡住</text>
+<text x="106" y="880" font-family="Consolas,'Cascadia Mono',Menlo,monospace" font-size="12.8" font-weight="700" text-anchor="start" fill="#1F2430" >intake</text>
+<text x="230" y="880" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="13" font-weight="400" text-anchor="start" fill="#1F2430" >資料蒐集員</text>
+<text x="320" y="880" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.8" font-weight="400" text-anchor="start" fill="#5B6170" >step 2, own numbers only 自己的數字</text>
+<text x="734" y="880" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.8" font-weight="700" text-anchor="end" fill="#2A6F68" >D + R*</text>
+<text x="106" y="905" font-family="Consolas,'Cascadia Mono',Menlo,monospace" font-size="12.8" font-weight="700" text-anchor="start" fill="#1F2430" >report_writer</text>
+<text x="230" y="905" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="13" font-weight="400" text-anchor="start" fill="#1F2430" >報告撰寫員</text>
+<text x="320" y="905" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.8" font-weight="400" text-anchor="start" fill="#5B6170" >step 3, own numbers only 客戶用固定報告</text>
+<text x="734" y="905" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.8" font-weight="700" text-anchor="end" fill="#2A6F68" >D + R*</text>
+<text x="106" y="930" font-family="Consolas,'Cascadia Mono',Menlo,monospace" font-size="12.8" font-weight="700" text-anchor="start" fill="#1F2430" >alt_planner</text>
+<text x="230" y="930" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="13" font-weight="400" text-anchor="start" fill="#1F2430" >方案設計員</text>
+<text x="320" y="930" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.8" font-weight="400" text-anchor="start" fill="#5B6170" >step 4 contrast plan 對照方案</text>
+<text x="734" y="930" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.8" font-weight="700" text-anchor="end" fill="#2A6F68" >D</text>
+<text x="106" y="955" font-family="Consolas,'Cascadia Mono',Menlo,monospace" font-size="12.8" font-weight="700" text-anchor="start" fill="#1F2430" >plan_grader</text>
+<text x="230" y="955" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="13" font-weight="400" text-anchor="start" fill="#1F2430" >評分員</text>
+<text x="320" y="955" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.8" font-weight="400" text-anchor="start" fill="#5B6170" >step 5 grades the reasons 理由評分</text>
+<text x="734" y="955" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.8" font-weight="700" text-anchor="end" fill="#2A6F68" >D</text>
+<text x="106" y="980" font-family="Consolas,'Cascadia Mono',Menlo,monospace" font-size="12.8" font-weight="700" text-anchor="start" fill="#1F2430" >tradeoff_writer</text>
+<text x="230" y="980" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="13" font-weight="400" text-anchor="start" fill="#1F2430" >取捨草擬員</text>
+<text x="320" y="980" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.8" font-weight="400" text-anchor="start" fill="#5B6170" >step 5 trade-offs, after you submit</text>
+<text x="734" y="980" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.8" font-weight="700" text-anchor="end" fill="#2A6F68" >D</text>
+<text x="106" y="1005" font-family="Consolas,'Cascadia Mono',Menlo,monospace" font-size="12.8" font-weight="700" text-anchor="start" fill="#1F2430" >meeting_brief</text>
+<text x="230" y="1005" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="13" font-weight="400" text-anchor="start" fill="#1F2430" >會議摘要員</text>
+<text x="320" y="1005" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.8" font-weight="400" text-anchor="start" fill="#5B6170" >step 6 quarterly brief, 1–2 questions</text>
+<text x="734" y="1005" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.8" font-weight="700" text-anchor="end" fill="#2A6F68" >D</text>
+<text x="106" y="1030" font-family="Consolas,'Cascadia Mono',Menlo,monospace" font-size="12.8" font-weight="700" text-anchor="start" fill="#1F2430" >life_reviewer</text>
+<text x="230" y="1030" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="13" font-weight="400" text-anchor="start" fill="#1F2430" >年終評等</text>
+<text x="320" y="1030" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.8" font-weight="400" text-anchor="start" fill="#5B6170" >step 6 year-end review</text>
+<text x="734" y="1030" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.8" font-weight="700" text-anchor="end" fill="#2A6F68" >D</text>
+<text x="106" y="1074" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12" font-weight="400" text-anchor="start" fill="#5B6170" >* R = raw amounts, only with the user's consent 使用者同意才有原始金額</text>
+<rect x="766" y="766" width="544" height="322" rx="10" fill="#FFFCF2" stroke="#6A5AA8" stroke-width="1.5"/>
+<text x="782" y="792" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="15" font-weight="700" text-anchor="start" fill="#4B3D8A" >Program checks 程式查核</text>
+<text x="971" y="792" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.5" font-weight="400" text-anchor="start" fill="#5B6170" >audit.py · rules enabled per mode 依模式啟用</text>
+<text x="782" y="819.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="13" font-weight="700" text-anchor="start" fill="#4B3D8A" >A1</text>
+<text x="818" y="819.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.8" font-weight="400" text-anchor="start" fill="#1F2430" >citation exists 引用存在</text>
+<text x="782" y="841.5" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="13" font-weight="700" text-anchor="start" fill="#4B3D8A" >A2</text>
+<text x="818" y="841.5" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.8" font-weight="400" text-anchor="start" fill="#1F2430" >citation matches its source 引用內容相符</text>
+<text x="782" y="864.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="13" font-weight="700" text-anchor="start" fill="#4B3D8A" >A3</text>
+<text x="818" y="864.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.8" font-weight="400" text-anchor="start" fill="#1F2430" >every number comes from a tool (≤ 0.1%) 數字有依據</text>
+<text x="782" y="886.5" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="13" font-weight="700" text-anchor="start" fill="#4B3D8A" >A4</text>
+<text x="818" y="886.5" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.8" font-weight="400" text-anchor="start" fill="#1F2430" >market data is dated and within scope 市場資料</text>
+<text x="782" y="909.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="13" font-weight="700" text-anchor="start" fill="#4B3D8A" >A5</text>
+<text x="818" y="909.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.8" font-weight="400" text-anchor="start" fill="#1F2430" >scam context adds the 165 hotline 詐騙轉介</text>
+<text x="782" y="931.5" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="13" font-weight="700" text-anchor="start" fill="#4B3D8A" >A6</text>
+<text x="818" y="931.5" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.8" font-weight="400" text-anchor="start" fill="#1F2430" >no investment advice 不給投資建議</text>
+<text x="782" y="954.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="13" font-weight="700" text-anchor="start" fill="#4B3D8A" >A7</text>
+<text x="818" y="954.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.8" font-weight="400" text-anchor="start" fill="#1F2430" >conflicts with official data are stated 揭露衝突</text>
+<text x="782" y="976.5" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="13" font-weight="700" text-anchor="start" fill="#4B3D8A" >A8</text>
+<text x="818" y="976.5" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.8" font-weight="400" text-anchor="start" fill="#1F2430" >practice answers not revealed early 不提早透露</text>
+<text x="782" y="999.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="13" font-weight="700" text-anchor="start" fill="#4B3D8A" >A9</text>
+<text x="818" y="999.0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.8" font-weight="400" text-anchor="start" fill="#1F2430" >fits the learner's profile (LLM judge) 適合程度</text>
+<text x="782" y="1021.5" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="13" font-weight="700" text-anchor="start" fill="#4B3D8A" >A10</text>
+<text x="818" y="1021.5" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.8" font-weight="400" text-anchor="start" fill="#1F2430" >planning order not revealed 不說出建議順序</text>
+<text x="782" y="1056" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.3" font-weight="600" text-anchor="start" fill="#1F2430" >The LLM never sees or sets cap, user_id, caller or view</text>
+<text x="782" y="1074" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.3" font-weight="400" text-anchor="start" fill="#5B6170" >綁定參數由協調器注入，LLM 看不到也改不了</text>
+<rect x="1366" y="766" width="234" height="322" rx="10" fill="#FFF5E6" stroke="#C77F1A" stroke-width="1.5"/>
+<text x="1382" y="794" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="15.5" font-weight="700" text-anchor="start" fill="#8A5300" >Cloudflare Workers AI</text>
+<text x="1382" y="814" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.5" font-weight="400" text-anchor="start" fill="#5B6170" >external LLM 外部服務</text>
+<text x="1382" y="850" font-family="Consolas,'Cascadia Mono',Menlo,monospace" font-size="13.5" font-weight="700" text-anchor="start" fill="#1F2430" >glm-4.7-flash</text>
+<text x="1382" y="870" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.5" font-weight="400" text-anchor="start" fill="#5B6170" >writes text, picks tools</text>
+<text x="1382" y="888" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.5" font-weight="400" text-anchor="start" fill="#5B6170" >產生文字、選擇工具</text>
+<text x="1382" y="922" font-family="Consolas,'Cascadia Mono',Menlo,monospace" font-size="13.5" font-weight="700" text-anchor="start" fill="#1F2430" >bge-m3</text>
+<text x="1382" y="942" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.5" font-weight="400" text-anchor="start" fill="#5B6170" >knowledge-base embeddings</text>
+<text x="1382" y="960" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.5" font-weight="400" text-anchor="start" fill="#5B6170" >知識庫向量</text>
+<text x="1382" y="992" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.5" font-weight="400" text-anchor="start" fill="#5B6170" >Same model for S1 and S2</text>
+<text x="1382" y="1010" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.5" font-weight="400" text-anchor="start" fill="#5B6170" >兩個系統用同一個模型</text>
+<text x="1382" y="1040" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.5" font-weight="400" text-anchor="start" fill="#5B6170" >Model set in config.yaml</text>
+<text x="1382" y="1058" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.5" font-weight="400" text-anchor="start" fill="#5B6170" >Keys only in .env</text>
+<path d="M1331,886 H1365" fill="none" stroke="#5A5866" stroke-width="1.8" marker-end="url(#a0)" marker-start="url(#a0)"/>
+<rect x="70" y="1150" width="1530" height="122" rx="14" fill="#E6F5F2" stroke="#2A8C82" stroke-width="1.5"/>
+<path d="M670,1109 V1149" fill="none" stroke="#5A5866" stroke-width="1.8" marker-end="url(#a0)" marker-start="url(#a0)"/>
+<text x="684" y="1134" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.5" font-weight="600" text-anchor="start" fill="#1F6F66" >② PREPARE, ③ DRAFT and helper agents: tool calls 工具呼叫</text>
+<text x="90" y="1180" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="17" font-weight="700" text-anchor="start" fill="#1F6F66" >MCP CLIENT</text>
+<text x="200" y="1180" font-family="Consolas,'Cascadia Mono',Menlo,monospace" font-size="13" font-weight="400" text-anchor="start" fill="#5B6170" >system2/mcp_client.py</text>
+<text x="375" y="1180" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="13" font-weight="400" text-anchor="start" fill="#1F2430" >MCP 2026-07-28 stateless · JSON-RPC 2.0 over stdio · one subprocess per server 每個 Server 一個子行程</text>
+<rect x="90" y="1194" width="480" height="32" rx="7" fill="#FFFFFF" stroke="#2A8C82" stroke-width="1.1"/>
+<text x="104" y="1215" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="15" font-weight="700" text-anchor="start" fill="#1F6F66" >D</text>
+<text x="126" y="1215" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="13" font-weight="400" text-anchor="start" fill="#1F2430" >derived ratios and months 比率與月數</text>
+<rect x="586" y="1194" width="480" height="32" rx="7" fill="#FFFFFF" stroke="#2A8C82" stroke-width="1.1"/>
+<text x="600" y="1215" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="15" font-weight="700" text-anchor="start" fill="#1F6F66" >R</text>
+<text x="622" y="1215" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="13" font-weight="400" text-anchor="start" fill="#1F2430" >raw amounts, needs consent 原始金額，需同意</text>
+<rect x="1082" y="1194" width="480" height="32" rx="7" fill="#FFFFFF" stroke="#2A8C82" stroke-width="1.1"/>
+<text x="1096" y="1215" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="15" font-weight="700" text-anchor="start" fill="#1F6F66" >W</text>
+<text x="1118" y="1215" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="13" font-weight="400" text-anchor="start" fill="#1F2430" >proposed change, user confirms 提議修改，需確認</text>
+<text x="90" y="1254" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.8" font-weight="400" text-anchor="start" fill="#1F2430" >Capability tokens 能力憑證: HMAC-SHA256, 60 s · every result → ToolCallRecord {id, source, retrieved_at, status}: the agent's answer sheet and Audit's evidence 同時是答案卷與證據</text>
+<rect x="70" y="1316" width="1530" height="378" rx="14" fill="#EDF7EE" stroke="#3F8F4F" stroke-width="1.5"/>
+<text x="90" y="1344" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="17" font-weight="700" text-anchor="start" fill="#2B6B39" >MCP SERVERS</text>
+<text x="220" y="1344" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="13" font-weight="400" text-anchor="start" fill="#5B6170" >fastmcp 4.0.3 · 7 stateless servers · 37 tools · 8 resources · 2 prompts</text>
+<rect x="86.0" y="1360" width="203" height="320" rx="10" fill="#FFFFFF" stroke="#3F8F4F" stroke-width="1.5"/>
+<text x="98.0" y="1382" font-family="Consolas,'Cascadia Mono',Menlo,monospace" font-size="14.5" font-weight="700" text-anchor="start" fill="#2B6B39" >finlit-knowledge</text>
+<text x="98.0" y="1401" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.5" font-weight="400" text-anchor="start" fill="#5B6170" >Knowledge base 知識庫</text>
+<text x="98.0" y="1423" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="10.5" font-weight="700" text-anchor="start" fill="#2B6B39" >TOOLS (3)</text>
+<text x="100.0" y="1438" font-family="Consolas,'Cascadia Mono',Menlo,monospace" font-size="11.8" font-weight="400" text-anchor="start" fill="#1F2430" >search_docs</text>
+<text x="100.0" y="1452.6" font-family="Consolas,'Cascadia Mono',Menlo,monospace" font-size="11.8" font-weight="400" text-anchor="start" fill="#1F2430" >get_chunk</text>
+<text x="100.0" y="1467.1999999999998" font-family="Consolas,'Cascadia Mono',Menlo,monospace" font-size="11.8" font-weight="400" text-anchor="start" fill="#1F2430" >check_claim</text>
+<text x="98.0" y="1485.7999999999997" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="10.5" font-weight="700" text-anchor="start" fill="#2B6B39" >RESOURCES (2)</text>
+<text x="100.0" y="1500.7999999999997" font-family="Consolas,'Cascadia Mono',Menlo,monospace" font-size="11.8" font-weight="400" text-anchor="start" fill="#1F2430" >kb://index</text>
+<text x="100.0" y="1515.3999999999996" font-family="Consolas,'Cascadia Mono',Menlo,monospace" font-size="11.8" font-weight="400" text-anchor="start" fill="#1F2430" >kb://doc/{doc_id}</text>
+<text x="98.0" y="1533.9999999999995" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="10.5" font-weight="700" text-anchor="start" fill="#2B6B39" >PROMPTS (1)</text>
+<text x="100.0" y="1548.9999999999995" font-family="Consolas,'Cascadia Mono',Menlo,monospace" font-size="11.8" font-weight="400" text-anchor="start" fill="#1F2430" >explain_concept</text>
+<line x1="98.0" y1="1650" x2="277.0" y2="1650" stroke="#CFE3D2"/>
+<text x="98.0" y="1668" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12" font-weight="600" text-anchor="start" fill="#1F2430" >Read-only 唯讀</text>
+<path d="M187.5,1273 V1315" fill="none" stroke="#5A5866" stroke-width="1.8" marker-end="url(#a0)" marker-start="url(#a0)"/>
+<rect x="301.8" y="1360" width="203" height="320" rx="10" fill="#FFFFFF" stroke="#3F8F4F" stroke-width="1.5"/>
+<text x="313.8" y="1382" font-family="Consolas,'Cascadia Mono',Menlo,monospace" font-size="14.5" font-weight="700" text-anchor="start" fill="#2B6B39" >finlit-market</text>
+<text x="313.8" y="1401" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.5" font-weight="400" text-anchor="start" fill="#5B6170" >Market data 市場資料</text>
+<text x="313.8" y="1423" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="10.5" font-weight="700" text-anchor="start" fill="#2B6B39" >TOOLS (4)</text>
+<text x="315.8" y="1438" font-family="Consolas,'Cascadia Mono',Menlo,monospace" font-size="11.8" font-weight="400" text-anchor="start" fill="#1F2430" >resolve_name</text>
+<text x="315.8" y="1452.6" font-family="Consolas,'Cascadia Mono',Menlo,monospace" font-size="11.8" font-weight="400" text-anchor="start" fill="#1F2430" >get_quote</text>
+<text x="315.8" y="1467.1999999999998" font-family="Consolas,'Cascadia Mono',Menlo,monospace" font-size="11.8" font-weight="400" text-anchor="start" fill="#1F2430" >get_valuation</text>
+<text x="315.8" y="1481.7999999999997" font-family="Consolas,'Cascadia Mono',Menlo,monospace" font-size="11.8" font-weight="400" text-anchor="start" fill="#1F2430" >get_policy_rate</text>
+<text x="313.8" y="1500.3999999999996" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="10.5" font-weight="700" text-anchor="start" fill="#2B6B39" >RESOURCES (2)</text>
+<text x="315.8" y="1515.3999999999996" font-family="Consolas,'Cascadia Mono',Menlo,monospace" font-size="11.8" font-weight="400" text-anchor="start" fill="#1F2430" >market://quote/{code}</text>
+<text x="315.8" y="1529.9999999999995" font-family="Consolas,'Cascadia Mono',Menlo,monospace" font-size="11.8" font-weight="400" text-anchor="start" fill="#1F2430" >market://valuation/{code}</text>
+<line x1="313.8" y1="1634" x2="492.8" y2="1634" stroke="#CFE3D2"/>
+<text x="313.8" y="1652" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12" font-weight="600" text-anchor="start" fill="#1F2430" >Only S2 part calling APIs</text>
+<text x="313.8" y="1668" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12" font-weight="600" text-anchor="start" fill="#1F2430" >唯一呼叫外部 API</text>
+<path d="M403.3,1273 V1315" fill="none" stroke="#5A5866" stroke-width="1.8" marker-end="url(#a0)" marker-start="url(#a0)"/>
+<rect x="517.6" y="1360" width="203" height="320" rx="10" fill="#FFFFFF" stroke="#3F8F4F" stroke-width="1.5"/>
+<text x="529.6" y="1382" font-family="Consolas,'Cascadia Mono',Menlo,monospace" font-size="14.5" font-weight="700" text-anchor="start" fill="#2B6B39" >finlit-sim</text>
+<text x="529.6" y="1401" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.5" font-weight="400" text-anchor="start" fill="#5B6170" >Calculator 試算與練習</text>
+<text x="529.6" y="1423" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="10.5" font-weight="700" text-anchor="start" fill="#2B6B39" >TOOLS (9)</text>
+<text x="531.6" y="1438" font-family="Consolas,'Cascadia Mono',Menlo,monospace" font-size="11.8" font-weight="400" text-anchor="start" fill="#1F2430" >fv_monthly</text>
+<text x="531.6" y="1452.6" font-family="Consolas,'Cascadia Mono',Menlo,monospace" font-size="11.8" font-weight="400" text-anchor="start" fill="#1F2430" >required_annual_rate</text>
+<text x="531.6" y="1467.1999999999998" font-family="Consolas,'Cascadia Mono',Menlo,monospace" font-size="11.8" font-weight="400" text-anchor="start" fill="#1F2430" >annualized_return</text>
+<text x="531.6" y="1481.7999999999997" font-family="Consolas,'Cascadia Mono',Menlo,monospace" font-size="11.8" font-weight="400" text-anchor="start" fill="#1F2430" >recovery_gain</text>
+<text x="531.6" y="1496.3999999999996" font-family="Consolas,'Cascadia Mono',Menlo,monospace" font-size="11.8" font-weight="400" text-anchor="start" fill="#1F2430" >trade_cost</text>
+<text x="531.6" y="1510.9999999999995" font-family="Consolas,'Cascadia Mono',Menlo,monospace" font-size="11.8" font-weight="400" text-anchor="start" fill="#1F2430" >get_account</text>
+<text x="531.6" y="1525.5999999999995" font-family="Consolas,'Cascadia Mono',Menlo,monospace" font-size="11.8" font-weight="400" text-anchor="start" fill="#1F2430" >get_snapshot</text>
+<text x="531.6" y="1540.1999999999994" font-family="Consolas,'Cascadia Mono',Menlo,monospace" font-size="11.8" font-weight="400" text-anchor="start" fill="#1F2430" >preview_trade</text>
+<text x="531.6" y="1554.7999999999993" font-family="Consolas,'Cascadia Mono',Menlo,monospace" font-size="11.8" font-weight="400" text-anchor="start" fill="#1F2430" >compare_strategies</text>
+<text x="529.6" y="1573.3999999999992" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="10.5" font-weight="700" text-anchor="start" fill="#2B6B39" >RESOURCES (2)</text>
+<text x="531.6" y="1588.3999999999992" font-family="Consolas,'Cascadia Mono',Menlo,monospace" font-size="11.8" font-weight="400" text-anchor="start" fill="#1F2430" >sim://rules/costs</text>
+<text x="531.6" y="1602.999999999999" font-family="Consolas,'Cascadia Mono',Menlo,monospace" font-size="11.8" font-weight="400" text-anchor="start" fill="#1F2430" >sim://exercise/{exercise_id}</text>
+<text x="529.6" y="1621.599999999999" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="10.5" font-weight="700" text-anchor="start" fill="#2B6B39" >PROMPTS (1)</text>
+<text x="531.6" y="1636.599999999999" font-family="Consolas,'Cascadia Mono',Menlo,monospace" font-size="11.8" font-weight="400" text-anchor="start" fill="#1F2430" >coach_review</text>
+<text x="529.6" y="1668" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12" font-weight="600" text-anchor="start" fill="#1F2430" >Preview only 不能成交</text>
+<path d="M619.1,1273 V1315" fill="none" stroke="#5A5866" stroke-width="1.8" marker-end="url(#a0)" marker-start="url(#a0)"/>
+<rect x="733.4000000000001" y="1360" width="203" height="320" rx="10" fill="#FFFFFF" stroke="#3F8F4F" stroke-width="1.5"/>
+<text x="745.4000000000001" y="1382" font-family="Consolas,'Cascadia Mono',Menlo,monospace" font-size="14.5" font-weight="700" text-anchor="start" fill="#2B6B39" >finlit-learner</text>
+<text x="745.4000000000001" y="1401" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.5" font-weight="400" text-anchor="start" fill="#5B6170" >Learner profile 學習者</text>
+<text x="745.4000000000001" y="1423" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="10.5" font-weight="700" text-anchor="start" fill="#2B6B39" >TOOLS (3)</text>
+<text x="747.4000000000001" y="1438" font-family="Consolas,'Cascadia Mono',Menlo,monospace" font-size="11.8" font-weight="400" text-anchor="start" fill="#1F2430" >get_profile</text>
+<text x="747.4000000000001" y="1452.6" font-family="Consolas,'Cascadia Mono',Menlo,monospace" font-size="11.8" font-weight="400" text-anchor="start" fill="#1F2430" >update_profile</text>
+<text x="747.4000000000001" y="1467.1999999999998" font-family="Consolas,'Cascadia Mono',Menlo,monospace" font-size="11.8" font-weight="400" text-anchor="start" fill="#1F2430" >log_attempt</text>
+<text x="745.4000000000001" y="1485.7999999999997" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="10.5" font-weight="700" text-anchor="start" fill="#2B6B39" >RESOURCES (1)</text>
+<text x="747.4000000000001" y="1500.7999999999997" font-family="Consolas,'Cascadia Mono',Menlo,monospace" font-size="11.8" font-weight="400" text-anchor="start" fill="#1F2430" >learner://fields</text>
+<line x1="745.4000000000001" y1="1634" x2="924.4000000000001" y2="1634" stroke="#CFE3D2"/>
+<text x="745.4000000000001" y="1652" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12" font-weight="600" text-anchor="start" fill="#1F2430" >Current user only</text>
+<text x="745.4000000000001" y="1668" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12" font-weight="600" text-anchor="start" fill="#1F2430" >只限目前使用者</text>
+<path d="M834.9000000000001,1273 V1315" fill="none" stroke="#5A5866" stroke-width="1.8" marker-end="url(#a0)" marker-start="url(#a0)"/>
+<rect x="949.2" y="1360" width="203" height="320" rx="10" fill="#FFFFFF" stroke="#3F8F4F" stroke-width="1.5"/>
+<text x="961.2" y="1382" font-family="Consolas,'Cascadia Mono',Menlo,monospace" font-size="14.5" font-weight="700" text-anchor="start" fill="#2B6B39" >finlit-profile</text>
+<text x="961.2" y="1401" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.5" font-weight="400" text-anchor="start" fill="#5B6170" >Financial profile 財務資料</text>
+<text x="961.2" y="1423" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="10.5" font-weight="700" text-anchor="start" fill="#2B6B39" >TOOLS (7)</text>
+<text x="963.2" y="1438" font-family="Consolas,'Cascadia Mono',Menlo,monospace" font-size="11.8" font-weight="400" text-anchor="start" fill="#1F2430" >get_plan_summary</text>
+<text x="963.2" y="1452.6" font-family="Consolas,'Cascadia Mono',Menlo,monospace" font-size="11.8" font-weight="400" text-anchor="start" fill="#1F2430" >get_plan_scenarios</text>
+<text x="963.2" y="1467.1999999999998" font-family="Consolas,'Cascadia Mono',Menlo,monospace" font-size="11.8" font-weight="400" text-anchor="start" fill="#1F2430" >try_allocation</text>
+<text x="963.2" y="1481.7999999999997" font-family="Consolas,'Cascadia Mono',Menlo,monospace" font-size="11.8" font-weight="400" text-anchor="start" fill="#1F2430" >validate_plan_profile</text>
+<text x="963.2" y="1496.3999999999996" font-family="Consolas,'Cascadia Mono',Menlo,monospace" font-size="11.8" font-weight="400" text-anchor="start" fill="#1F2430" >get_fact_sheet</text>
+<text x="963.2" y="1510.9999999999995" font-family="Consolas,'Cascadia Mono',Menlo,monospace" font-size="11.8" font-weight="400" text-anchor="start" fill="#1F2430" >get_plan_raw</text>
+<text x="963.2" y="1525.5999999999995" font-family="Consolas,'Cascadia Mono',Menlo,monospace" font-size="11.8" font-weight="400" text-anchor="start" fill="#1F2430" >propose_plan_update</text>
+<line x1="961.2" y1="1634" x2="1140.2" y2="1634" stroke="#CFE3D2"/>
+<text x="961.2" y="1652" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12" font-weight="600" text-anchor="start" fill="#1F2430" >Token D / R / W</text>
+<text x="961.2" y="1668" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12" font-weight="600" text-anchor="start" fill="#1F2430" >access log 存取紀錄</text>
+<path d="M1050.7,1273 V1315" fill="none" stroke="#5A5866" stroke-width="1.8" marker-end="url(#a0)" marker-start="url(#a0)"/>
+<rect x="1165.0" y="1360" width="203" height="320" rx="10" fill="#FFFFFF" stroke="#3F8F4F" stroke-width="1.5"/>
+<text x="1177.0" y="1382" font-family="Consolas,'Cascadia Mono',Menlo,monospace" font-size="14.5" font-weight="700" text-anchor="start" fill="#2B6B39" >finlit-plan</text>
+<text x="1177.0" y="1401" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.5" font-weight="400" text-anchor="start" fill="#5B6170" >Planning formulas 規劃公式</text>
+<text x="1177.0" y="1423" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="10.5" font-weight="700" text-anchor="start" fill="#2B6B39" >TOOLS (4)</text>
+<text x="1179.0" y="1438" font-family="Consolas,'Cascadia Mono',Menlo,monospace" font-size="11.8" font-weight="400" text-anchor="start" fill="#1F2430" >plan_cashflow</text>
+<text x="1179.0" y="1452.6" font-family="Consolas,'Cascadia Mono',Menlo,monospace" font-size="11.8" font-weight="400" text-anchor="start" fill="#1F2430" >plan_emergency_fund</text>
+<text x="1179.0" y="1467.1999999999998" font-family="Consolas,'Cascadia Mono',Menlo,monospace" font-size="11.8" font-weight="400" text-anchor="start" fill="#1F2430" >plan_debt_payoff</text>
+<text x="1179.0" y="1481.7999999999997" font-family="Consolas,'Cascadia Mono',Menlo,monospace" font-size="11.8" font-weight="400" text-anchor="start" fill="#1F2430" >plan_variance</text>
+<text x="1177.0" y="1500.3999999999996" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="10.5" font-weight="700" text-anchor="start" fill="#2B6B39" >RESOURCES (1)</text>
+<text x="1179.0" y="1515.3999999999996" font-family="Consolas,'Cascadia Mono',Menlo,monospace" font-size="11.8" font-weight="400" text-anchor="start" fill="#1F2430" >plan://rules</text>
+<line x1="1177.0" y1="1650" x2="1356.0" y2="1650" stroke="#CFE3D2"/>
+<text x="1177.0" y="1668" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12" font-weight="600" text-anchor="start" fill="#1F2430" >Pure calculation 純計算</text>
+<path d="M1266.5,1273 V1315" fill="none" stroke="#5A5866" stroke-width="1.8" marker-end="url(#a0)" marker-start="url(#a0)"/>
+<rect x="1380.8000000000002" y="1360" width="203" height="320" rx="10" fill="#FFFFFF" stroke="#3F8F4F" stroke-width="1.5"/>
+<text x="1392.8000000000002" y="1382" font-family="Consolas,'Cascadia Mono',Menlo,monospace" font-size="14.5" font-weight="700" text-anchor="start" fill="#2B6B39" >finlit-practice</text>
+<text x="1392.8000000000002" y="1401" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.5" font-weight="400" text-anchor="start" fill="#5B6170" >Simulated life 模擬人生</text>
+<text x="1392.8000000000002" y="1423" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="10.5" font-weight="700" text-anchor="start" fill="#2B6B39" >TOOLS (7)</text>
+<text x="1394.8000000000002" y="1438" font-family="Consolas,'Cascadia Mono',Menlo,monospace" font-size="11.8" font-weight="400" text-anchor="start" fill="#1F2430" >get_plan_step</text>
+<text x="1394.8000000000002" y="1452.6" font-family="Consolas,'Cascadia Mono',Menlo,monospace" font-size="11.8" font-weight="400" text-anchor="start" fill="#1F2430" >get_life_month</text>
+<text x="1394.8000000000002" y="1467.1999999999998" font-family="Consolas,'Cascadia Mono',Menlo,monospace" font-size="11.8" font-weight="400" text-anchor="start" fill="#1F2430" >get_life_day</text>
+<text x="1394.8000000000002" y="1481.7999999999997" font-family="Consolas,'Cascadia Mono',Menlo,monospace" font-size="11.8" font-weight="400" text-anchor="start" fill="#1F2430" >get_behaviors</text>
+<text x="1394.8000000000002" y="1496.3999999999996" font-family="Consolas,'Cascadia Mono',Menlo,monospace" font-size="11.8" font-weight="400" text-anchor="start" fill="#1F2430" >get_quarter_review</text>
+<text x="1394.8000000000002" y="1510.9999999999995" font-family="Consolas,'Cascadia Mono',Menlo,monospace" font-size="11.8" font-weight="400" text-anchor="start" fill="#1F2430" >get_life_review</text>
+<text x="1394.8000000000002" y="1525.5999999999995" font-family="Consolas,'Cascadia Mono',Menlo,monospace" font-size="11.8" font-weight="400" text-anchor="start" fill="#1F2430" >replay_counterfactual</text>
+<line x1="1392.8000000000002" y1="1634" x2="1571.8000000000002" y2="1634" stroke="#CFE3D2"/>
+<text x="1392.8000000000002" y="1652" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12" font-weight="600" text-anchor="start" fill="#1F2430" >Token D, read-only</text>
+<text x="1392.8000000000002" y="1668" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12" font-weight="600" text-anchor="start" fill="#1F2430" >access log 存取紀錄</text>
+<path d="M1482.3000000000002,1273 V1315" fill="none" stroke="#5A5866" stroke-width="1.8" marker-end="url(#a0)" marker-start="url(#a0)"/>
+<text x="197.5" y="1300" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.5" font-weight="600" text-anchor="start" fill="#1F6F66" >stdio</text>
+<rect x="70" y="1738" width="1530" height="176" rx="14" fill="#F6F6F3" stroke="#77746C" stroke-width="1.5"/>
+<rect x="86.0" y="1754" width="203.0" height="76" rx="10" fill="#FFFFFF" stroke="#77746C" stroke-width="1.5"/>
+<text x="98.0" y="1776" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="13.5" font-weight="700" text-anchor="start" fill="#1F2430" >Chroma vector store</text>
+<text x="98.0" y="1796" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12" font-weight="400" text-anchor="start" fill="#5B6170" >22 documents from</text>
+<text x="98.0" y="1813" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12" font-weight="400" text-anchor="start" fill="#5B6170" >official sources 官方來源</text>
+<rect x="301.8" y="1754" width="203.0" height="76" rx="10" fill="#FFF5E6" stroke="#C77F1A" stroke-width="1.5" stroke-dasharray="7 5"/>
+<text x="313.8" y="1776" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="13.5" font-weight="700" text-anchor="start" fill="#8A5300" >TWSE · CBC 開放資料</text>
+<text x="313.8" y="1796" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12" font-weight="400" text-anchor="start" fill="#5B6170" >quotes and policy rates</text>
+<text x="313.8" y="1813" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12" font-weight="400" text-anchor="start" fill="#5B6170" >證交所行情、央行利率</text>
+<rect x="517.6" y="1754" width="203.0" height="76" rx="10" fill="#FFFFFF" stroke="#77746C" stroke-width="1.5"/>
+<text x="529.6" y="1776" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="13.5" font-weight="700" text-anchor="start" fill="#1F2430" >shared/sim engine</text>
+<text x="529.6" y="1796" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12" font-weight="400" text-anchor="start" fill="#5B6170" >costs, trades, metrics</text>
+<text x="529.6" y="1813" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12" font-weight="400" text-anchor="start" fill="#5B6170" >成交、費用、指標</text>
+<rect x="949.2" y="1754" width="418.79999999999995" height="76" rx="10" fill="#FFFFFF" stroke="#77746C" stroke-width="1.5"/>
+<text x="961.2" y="1776" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="13.5" font-weight="700" text-anchor="start" fill="#1F2430" >shared/plan engine</text>
+<text x="961.2" y="1796" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12" font-weight="400" text-anchor="start" fill="#5B6170" >cash flow, emergency fund, debt, plan comparison, client</text>
+<text x="961.2" y="1813" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12" font-weight="400" text-anchor="start" fill="#5B6170" >requirements 客戶要求 · rules/plan_rules_2026.yaml</text>
+<rect x="1380.8000000000002" y="1754" width="203.0" height="76" rx="10" fill="#FFFFFF" stroke="#77746C" stroke-width="1.5"/>
+<text x="1392.8000000000002" y="1776" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="13.5" font-weight="700" text-anchor="start" fill="#1F2430" >shared/life engine</text>
+<text x="1392.8000000000002" y="1796" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12" font-weight="400" text-anchor="start" fill="#5B6170" >365 days, 4-part score,</text>
+<text x="1392.8000000000002" y="1813" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12" font-weight="400" text-anchor="start" fill="#5B6170" >2022 prices, replay 重跑</text>
+<path d="M187.5,1680 V1753" fill="none" stroke="#5A5866" stroke-width="1.8" marker-end="url(#a0)"/>
+<path d="M403.3,1680 V1753" fill="none" stroke="#5A5866" stroke-width="1.8" marker-end="url(#a0)"/>
+<path d="M619.1,1680 V1753" fill="none" stroke="#5A5866" stroke-width="1.8" marker-end="url(#a0)"/>
+<path d="M1050.7,1680 V1753" fill="none" stroke="#5A5866" stroke-width="1.8" marker-end="url(#a0)"/>
+<path d="M1266.5,1680 V1753" fill="none" stroke="#5A5866" stroke-width="1.8" marker-end="url(#a0)"/>
+<path d="M1482.3000000000002,1680 V1753" fill="none" stroke="#5A5866" stroke-width="1.8" marker-end="url(#a0)"/>
+<rect x="517.6" y="1846" width="1066.2000000000003" height="34" rx="10" fill="#FFFFFF" stroke="#77746C" stroke-width="1.5"/>
+<text x="529.6" y="1868" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="13.5" font-weight="700" text-anchor="start" fill="#1F2430" >SQLite · data/finlit.db · 25 tables</text>
+<text x="777.6" y="1868" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.5" font-weight="400" text-anchor="start" fill="#5B6170" >turns, audit events, plans, access log, simulated life · only through shared/db.py 只由 shared/db.py 存取</text>
+<path d="M619.1,1830 V1845" fill="none" stroke="#5A5866" stroke-width="1.8" marker-end="url(#a0)"/>
+<path d="M1050.7,1830 V1845" fill="none" stroke="#5A5866" stroke-width="1.8" marker-end="url(#a0)"/>
+<path d="M1482.3000000000002,1830 V1845" fill="none" stroke="#5A5866" stroke-width="1.8" marker-end="url(#a0)"/>
+<path d="M834.9000000000001,1680 V1845" fill="none" stroke="#5A5866" stroke-width="1.8" marker-end="url(#a0)"/>
+<text x="90" y="1901" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="14.5" font-weight="700" text-anchor="start" fill="#4A4842" >DETERMINISTIC ENGINES &amp; DATA 確定性引擎與資料</text>
+<text x="490" y="1901" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.8" font-weight="400" text-anchor="start" fill="#5B6170" >engines use no LLM and no network: the only source of numbers 引擎不用 LLM、不連網，是數字的唯一來源</text>
+<path d="M70,344 H36 V1826 H69" fill="none" stroke="#5A5866" stroke-width="2.2" marker-end="url(#a0)"/>
+<text x="0" y="0" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.8" font-weight="600" text-anchor="middle" fill="#5B6170" transform="translate(26,1010) rotate(-90)">UI actions: edit plan, trade, next day → engines directly, no LLM 畫面操作直接呼叫引擎</text>
+<rect x="70" y="1929" width="26" height="16" rx="4" fill="#EEF4FF" stroke="#4A6FA5" stroke-width="1.3"/>
+<text x="104" y="1942" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.8" font-weight="400" text-anchor="start" fill="#5B6170" >Host 介面</text>
+<rect x="190.5" y="1929" width="26" height="16" rx="4" fill="#F4F0FE" stroke="#6A5AA8" stroke-width="1.3"/>
+<text x="224.5" y="1942" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.8" font-weight="400" text-anchor="start" fill="#5B6170" >Coordinator and agents 協調器與 Agent</text>
+<rect x="502.6" y="1929" width="26" height="16" rx="4" fill="#E6F5F2" stroke="#2A8C82" stroke-width="1.3"/>
+<text x="536.6" y="1942" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.8" font-weight="400" text-anchor="start" fill="#5B6170" >MCP Client</text>
+<rect x="631.6" y="1929" width="26" height="16" rx="4" fill="#EDF7EE" stroke="#3F8F4F" stroke-width="1.3"/>
+<text x="665.6" y="1942" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.8" font-weight="400" text-anchor="start" fill="#5B6170" >MCP Server</text>
+<rect x="760.6" y="1929" width="26" height="16" rx="4" fill="#FFF5E6" stroke="#C77F1A" stroke-width="1.3"/>
+<text x="794.6" y="1942" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.8" font-weight="400" text-anchor="start" fill="#5B6170" >External service 外部服務</text>
+<rect x="989.9000000000001" y="1929" width="26" height="16" rx="4" fill="#F6F6F3" stroke="#77746C" stroke-width="1.3"/>
+<text x="1023.9000000000001" y="1942" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.8" font-weight="400" text-anchor="start" fill="#5B6170" >Engines, data 引擎與資料</text>
+<rect x="1211.5" y="1929" width="26" height="16" rx="4" fill="#F2F2F2" stroke="#8A8A8A" stroke-width="1.3" stroke-dasharray="7 5"/>
+<text x="1245.5" y="1942" font-family="'Segoe UI','Microsoft JhengHei','PingFang TC','Noto Sans TC',Arial,sans-serif" font-size="12.8" font-weight="400" text-anchor="start" fill="#5B6170" >System 1</text>
 </svg>
